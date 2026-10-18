@@ -44,7 +44,7 @@ impl Session {
         if !std::fs::read_to_string(root.join("integrations/nvim/bootstrap.lua"))
             .is_ok_and(|s| s.contains("LumenIced"))
         {
-            return Err("Native Neovim integration missing. Use the complete Iced 0.2 portable package, not the stable runtime directory.".into());
+            return Err("Native Neovim integration missing. Use the complete Iced 0.3 portable package, not the stable runtime directory.".into());
         }
         let mut cmd = match shell {
             "powershell" => {
@@ -63,6 +63,7 @@ impl Session {
         if testing {
             cmd.env("TEMP", cwd.join("temp"));
             cmd.env("TMP", cwd.join("temp"));
+            cmd.env("LUMEN_NVIM_STATE", cwd.join("editor-state"));
         }
         let mut paths = vec![root.join("bin")];
         if let Some(path) = std::env::var_os("PATH") {

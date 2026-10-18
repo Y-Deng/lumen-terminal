@@ -20,6 +20,42 @@ local function emit(items, force)
   end
 end
 
+local function escaped(line, pos)
+  local n = 0
+  while pos > 1 and line:sub(pos - 1, pos - 1) == "\\" do n = n + 1; pos = pos - 1 end
+  return n % 2 == 1
+end
+
+-- Byte columns are intentional: screenpos() accepts UTF-8 byte indices.
+local function inline_math(line, row, blocks)
+  local pos = 1
+  while pos <= #line do
+    local ch = line:sub(pos, pos)
+    if ch == "`" and not escaped(line, pos) then
+      local ticks = line:match("^`+", pos)
+      local close = line:find(ticks, pos + #ticks, true)
+      pos = close and close + #ticks or #line + 1
+    elseif not escaped(line, pos) and (ch == "$" or line:sub(pos, pos + 1) == "\\(") then
+      local dollar = ch == "$"
+      local size = dollar and 1 or 2
+      local closing = dollar and "$" or "\\)"
+      local start = pos + size
+      local finish = line:find(closing, start, true)
+      while finish and escaped(line, finish) do finish = line:find(closing, finish + size, true) end
+      local source = finish and line:sub(start, finish - 1) or ""
+      -- No $$, whitespace delimiters, or currency-only pairs such as $5 and $10.
+      if finish and #source > 0 and #source <= 4096 and not source:find("$", 1, true)
+        and (not dollar or (not source:match("^%s") and not source:match("%s$")
+          and not line:sub(finish + 1, finish + 1):match("%d") and line:sub(pos - 1, pos - 1) ~= "$"
+          and line:sub(finish + 1, finish + 1) ~= "$")) then
+        blocks[#blocks + 1] = { first = row, last = row, kind = "math", source = source,
+          inline = true, start_col = pos, end_col = finish + size - 1, extra = 0 }
+        pos = finish + size
+      else pos = pos + size end
+    else pos = pos + 1 end
+  end
+end
+
 function M.scan_lines(lines)
   local blocks, i, fence = {}, 1, nil
   while i <= #lines do
@@ -44,6 +80,8 @@ function M.scan_lines(lines)
         if #source > 0 and #source <= 4096 then blocks[#blocks + 1] = { first = i, last = ending, kind = "math", source = source } end
         i = ending
       end
+    else
+      inline_math(line, i, blocks)
     end
     i = i + 1
   end
@@ -62,7 +100,7 @@ local function blocks_for(buf)
   local usable = {}
   for _, block in ipairs(blocks) do
     if block.kind == "math" then
-      local desired = options.math_rows
+      local desired = block.inline and 1 or options.math_rows
       block.extra = math.max(0, desired - (block.last - block.first + 1))
       local virtual = {}
       for _ = 1, block.extra do virtual[#virtual + 1] = { { "", "Normal" } } end
@@ -98,19 +136,32 @@ local function update()
       local win_info = vim.fn.getwininfo(win)[1]
       local width = vim.api.nvim_win_get_width(win) - win_info.textoff
       for _, block in ipairs(info.blocks) do
-        local first = vim.fn.screenpos(win, block.first, 1)
+        local first = vim.fn.screenpos(win, block.first, block.start_col or 1)
         local last_line = vim.api.nvim_buf_get_lines(info.buf, block.last - 1, block.last, false)[1] or ""
-        local last = vim.fn.screenpos(win, block.last, math.max(1, #last_line))
+        local last = vim.fn.screenpos(win, block.last, block.end_col or math.max(1, #last_line))
         local height = last.row - first.row + 1 + block.extra
         local col = origin[2] - 1 + win_info.textoff
+        local item_width = width
+        local visible = true
+        if block.inline then
+          item_width = last.endcol - first.col + 1
+          col = first.col - 1
+          -- Never cover neighboring prose, wrapped source, folds, or a concealed span.
+          local source_text = last_line:sub(block.start_col, block.end_col)
+          visible = first.row == last.row and item_width == vim.fn.strdisplaywidth(source_text)
+            and col >= origin[2] - 1 + win_info.textoff and col + item_width <= origin[2] - 1 + win_info.textoff + width
+          local cursor = vim.api.nvim_win_get_cursor(win)
+          if win == vim.api.nvim_get_current_win() and cursor[1] == block.first
+            and cursor[2] + 1 >= block.start_col and cursor[2] + 1 <= block.end_col then visible = false end
+        end
         if first.row > 0 and last.row > 0 and first.row >= origin[1] and first.row - 1 + height <= bottom
-          and height > 0 and height <= 40 and width > 0 and #items < 24 then
+          and visible and height > 0 and height <= 40 and item_width > 0 and #items < 24 then
           local cost = #(block.source or "")
           if budget + cost <= 900000 then
             budget = budget + cost
             items[#items + 1] = { id = win .. ":" .. info.buf .. ":" .. block.first, kind = block.kind,
-              row = first.row - 1, col = col, width = width, height = height,
-              source = block.source }
+              row = first.row - 1, col = col, width = item_width, height = height,
+              source = block.source, inline = block.inline or false }
           end
         end
       end

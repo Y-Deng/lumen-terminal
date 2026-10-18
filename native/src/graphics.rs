@@ -116,8 +116,19 @@ pub struct Picture {
     /// Visible slice in cell rows, relative to the original image anchor.
     pub top: f32,
     pub bottom: f32,
+    pub left: f32,
+    pub right: f32,
 }
 impl Picture {
+    pub fn cell_width(&self) -> f32 {
+        if self.columns > 0 {
+            self.columns as f32
+        } else if self.rows > 0 {
+            self.rows as f32 * 20. * self.width as f32 / self.height as f32 / 9.
+        } else {
+            self.width as f32 / 9.
+        }
+    }
     pub fn cell_height(&self) -> f32 {
         if self.rows > 0 {
             self.rows as f32
@@ -218,21 +229,47 @@ impl Graphics {
         self.images.clear();
         self.pending = None;
     }
-    pub fn erase_display(&mut self) {
-        self.pictures.clear();
-    }
     pub fn erase_line(&mut self, row: i32, start: usize, end: usize) {
-        self.pictures.retain(|im| {
-            let cols = if im.columns > 0 {
-                im.columns
-            } else {
-                im.width.div_ceil(9)
-            } as usize;
-            !((row as f32 + 1.) > im.row as f32 + im.top
-                && (row as f32) < im.row as f32 + im.bottom.min(im.cell_height())
-                && end >= im.column
-                && start < im.column + cols)
-        });
+        self.erase_rect(
+            start as f32,
+            row as f32,
+            end.saturating_add(1) as f32,
+            row as f32 + 1.,
+        );
+    }
+    /// Subtract a cell rectangle, retaining un-erased slices without stretching.
+    pub fn erase_rect(&mut self, left: f32, top: f32, right: f32, bottom: f32) {
+        let mut out = Vec::new();
+        for im in self.pictures.drain(..) {
+            let x = im.column as f32;
+            let y = im.row as f32;
+            let (l, r) = (x + im.left, x + im.right.min(im.cell_width()));
+            let (t, b) = (y + im.top, y + im.bottom.min(im.cell_height()));
+            let (il, ir, it, ib) = (l.max(left), r.min(right), t.max(top), b.min(bottom));
+            if il >= ir || it >= ib {
+                out.push(im);
+                continue;
+            }
+            for (l, t, r, b) in [
+                (l, t, r, it),
+                (l, ib, r, b),
+                (l, it, il, ib),
+                (ir, it, r, ib),
+            ] {
+                if l < r && t < b {
+                    let mut part = im.clone();
+                    part.left = l - x;
+                    part.right = r - x;
+                    part.top = t - y;
+                    part.bottom = b - y;
+                    out.push(part);
+                }
+            }
+        }
+        if out.len() > 256 {
+            out.drain(..out.len() - 256);
+        }
+        self.pictures = out;
     }
     pub fn kitty(&mut self, bytes: &[u8], column: usize, row: i32) -> Option<Vec<u8>> {
         let text = std::str::from_utf8(bytes).ok()?;
@@ -375,7 +412,15 @@ impl Graphics {
                     return Ok(());
                 }
                 if id == 0 {
-                    self.next_id = self.next_id.wrapping_add(1).max(1);
+                    if action == "f" {
+                        return Err("ENOENT:frame requires image id".into());
+                    }
+                    loop {
+                        self.next_id = self.next_id.wrapping_add(1).max(1);
+                        if !self.images.contains_key(&self.next_id) {
+                            break;
+                        }
+                    }
                     id = self.next_id;
                 }
                 let total: usize = self.images.values().map(|im| im.bytes()).sum();
@@ -419,6 +464,8 @@ impl Graphics {
                     placement: number(&p, "p", 0),
                     top: 0.,
                     bottom: f32::INFINITY,
+                    left: 0.,
+                    right: f32::INFINITY,
                 });
                 self.pictures.sort_by_key(|im| im.z);
             }
@@ -438,9 +485,11 @@ impl Graphics {
             Ok((w, h, pixels)) => {
                 // Client-driven SIXEL animation replaces the previous frame at this anchor.
                 self.pictures
-                    .retain(|im| im.row != row || im.column != column);
-                if self.pictures.len() >= 8 {
-                    self.pictures.remove(0);
+                    .retain(|im| im.id != 0 || im.row != row || im.column != column);
+                if self.pictures.iter().filter(|im| im.id == 0).count() >= 8 {
+                    if let Some(first) = self.pictures.iter().position(|im| im.id == 0) {
+                        self.pictures.remove(first);
+                    }
                 }
                 self.pictures.push(Picture {
                     id: 0,
@@ -455,6 +504,8 @@ impl Graphics {
                     placement: 0,
                     top: 0.,
                     bottom: f32::INFINITY,
+                    left: 0.,
+                    right: f32::INFINITY,
                 });
             }
             Err(_) => self.errors += 1,

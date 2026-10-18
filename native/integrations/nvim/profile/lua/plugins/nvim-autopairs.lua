@@ -1,0 +1,19 @@
+-- return {
+--   "windwp/nvim-autopairs",
+--   opts = {
+--     -- 将回车键也映射为跳转（经常与Tab搭配）
+--     map_cr = true,
+--     -- 将Tab键映射为跳转到右括号
+--     map_tab = true,
+--     -- 明确指定 Tab 键要跳过的字符，这里包括了字符串和注释的结束符
+--     fast_wrap = {
+--       map = "<Tab>",
+--       chars = { "{", "[", "(", '"', "'" },
+--       pattern = [=[[%'%"%)%>%]%)%}%,]]=],
+--       end_key = "$",
+--       before_key = "h",
+--       after_key = "l",
+--     },
+--   },
+-- }
+return {}

@@ -1,0 +1,206 @@
+[
+  {
+    "name": "LazyVim",
+    "repository": "https://github.com/LazyVim/LazyVim",
+    "commit": "c10948c50b18fae7f256433afdef09e432410480",
+    "archiveSha256": "53084547e73b07cae7075d2b8b4717363840d1f25f2461f7e1a5b7e05a886490"
+  },
+  {
+    "name": "blink.cmp",
+    "repository": "https://github.com/saghen/blink.cmp",
+    "commit": "78336bc89ee5365633bcf754d93df01678b5c08f",
+    "archiveSha256": "eaf9415121ef633ee65682b25204818cd33a25b85367915d587dbefcd149a191"
+  },
+  {
+    "name": "bufferline.nvim",
+    "repository": "https://github.com/akinsho/bufferline.nvim",
+    "commit": "655133c3b4c3e5e05ec549b9f8cc2894ac6f51b3",
+    "archiveSha256": "a30e85f26e363691c55153e9015d29cf994c8b662db97fc41f819d431fd2d279"
+  },
+  {
+    "name": "catppuccin",
+    "repository": "https://github.com/catppuccin/nvim",
+    "commit": "79e2049a0fdf7ec840f8463fe1d962c94493196b",
+    "archiveSha256": "1c624c0b8e2ead26bed758b0a2e891d82bce46bbaa79090f9e64b0ef19412826"
+  },
+  {
+    "name": "conform.nvim",
+    "repository": "https://github.com/stevearc/conform.nvim",
+    "commit": "619363c30309d29ffa631e67c8183f2a72caa373",
+    "archiveSha256": "afc87ef85a602bb75a92f111e09fc3a4152d38b8d776d3e221af84dc61f2e0c0"
+  },
+  {
+    "name": "flash.nvim",
+    "repository": "https://github.com/folke/flash.nvim",
+    "commit": "b6346946d10d07998efee029fb0f7a593806d0cd",
+    "archiveSha256": "512b7f047a532f2794560fe7e95e4584811870ea81a2e921a3fc4ff759467e54"
+  },
+  {
+    "name": "friendly-snippets",
+    "repository": "https://github.com/rafamadriz/friendly-snippets",
+    "commit": "6cd7280adead7f586db6fccbd15d2cac7e2188b9",
+    "archiveSha256": "caf6122831c1fbafe4c642cb43458656e5df20319d69ce359781faf1af6ccca9"
+  },
+  {
+    "name": "gitsigns.nvim",
+    "repository": "https://github.com/lewis6991/gitsigns.nvim",
+    "commit": "31d6fb2d618bca1482b9f274751ead5f03461408",
+    "archiveSha256": "171996173d50759d5fc7484cf7aae856bb2f61593f494088b2a3261e05245cf9"
+  },
+  {
+    "name": "grug-far.nvim",
+    "repository": "https://github.com/MagicDuck/grug-far.nvim",
+    "commit": "0f6a5d0d7a70659b11bbcd6b3673ee0fe61b6024",
+    "archiveSha256": "40f614e7547affdcde60f8bda59ee60a83026a1b722f0a20322a6e40b001dfcc"
+  },
+  {
+    "name": "lazy.nvim",
+    "repository": "https://github.com/folke/lazy.nvim",
+    "commit": "85c7ff3711b730b4030d03144f6db6375044ae82",
+    "archiveSha256": "42a2790fa177273b356703f85dbbe6ead0ec5cd283bbec7a2ce03862c5eb30d9"
+  },
+  {
+    "name": "lazydev.nvim",
+    "repository": "https://github.com/folke/lazydev.nvim",
+    "commit": "ff2cbcba459b637ec3fd165a2be59b7bbaeedf0d",
+    "archiveSha256": "85be7379143b0c5c8ee06243b34108e88c047dfef474f2a3f1fcd03a088cf997"
+  },
+  {
+    "name": "lualine.nvim",
+    "repository": "https://github.com/nvim-lualine/lualine.nvim",
+    "commit": "221ce6b2d999187044529f49da6554a92f740a96",
+    "archiveSha256": "219eaa45402df512e6da80650e2db53dc0e3b33caa08ee10f4d20038a08131d3"
+  },
+  {
+    "name": "mason-lspconfig.nvim",
+    "repository": "https://github.com/mason-org/mason-lspconfig.nvim",
+    "commit": "7adc933dabcc7c86ae6b07aff7ee68eac398491f",
+    "archiveSha256": "51ba9caea4a5f2574dc5be6f53cd3ceee7c40f79c0c178301451f21402e64ce5"
+  },
+  {
+    "name": "mason.nvim",
+    "repository": "https://github.com/mason-org/mason.nvim",
+    "commit": "2a6940af80375532e5e9e7c1f2fc6319a1b7a69d",
+    "archiveSha256": "31dcdfddf5f33a9043083987311b3834da7960f46b25ece91685c2f11e9467aa"
+  },
+  {
+    "name": "mini.ai",
+    "repository": "https://github.com/echasnovski/mini.ai",
+    "commit": "25248c6aa002391936a6200f12d1466015987133",
+    "archiveSha256": "e36df86420426cdda2e35caf0593c3bf632aaa3a0e7ca9865988e5228840ff67"
+  },
+  {
+    "name": "mini.icons",
+    "repository": "https://github.com/echasnovski/mini.icons",
+    "commit": "98faae31e9be1cc054ae63485e58ceb185efcad0",
+    "archiveSha256": "8e1a1004e34ab5a411f9149a8185e8c588e5356b6a527aaf2b8fc684fd0183e4"
+  },
+  {
+    "name": "mini.pairs",
+    "repository": "https://github.com/echasnovski/mini.pairs",
+    "commit": "b1c5a726921b7a8c9321e9a7a208aa0571de5810",
+    "archiveSha256": "f9f2ab95390cc31f0d63659d35abb09908852264414330e1de175ee1ef2e1dd4"
+  },
+  {
+    "name": "noice.nvim",
+    "repository": "https://github.com/folke/noice.nvim",
+    "commit": "7bfd942445fb63089b59f97ca487d605e715f155",
+    "archiveSha256": "85395d70ad192b866a3905492d207a15aeaf5bedd1f8040e0d9bbf0cbe10546b"
+  },
+  {
+    "name": "nui.nvim",
+    "repository": "https://github.com/MunifTanjim/nui.nvim",
+    "commit": "de740991c12411b663994b2860f1a4fd0937c130",
+    "archiveSha256": "0ccc71e61eec5cc0399c7865ce336f1142d76b44484e8a85baff1e67b3e911c2"
+  },
+  {
+    "name": "nvim-lint",
+    "repository": "https://github.com/mfussenegger/nvim-lint",
+    "commit": "a219b2c9e5b4765e5c845aba119dad55806fcaf1",
+    "archiveSha256": "940ebccd7d472639c8cd0adedbfdb62b9a511e5ba449f8f84430184ee5088150"
+  },
+  {
+    "name": "nvim-lspconfig",
+    "repository": "https://github.com/neovim/nvim-lspconfig",
+    "commit": "d592c1e6ad9a0a01b3d5ed3f0345d68407167181",
+    "archiveSha256": "f3c49d979a86270a2eb1b3da61b8b950cbddcb9ebcf66e472f567d17d117b26a"
+  },
+  {
+    "name": "nvim-treesitter",
+    "repository": "https://github.com/nvim-treesitter/nvim-treesitter",
+    "commit": "8b3a191c015dd66a92d51a112ed96af0aac13b63",
+    "archiveSha256": "841ea7bd4fe7a4fa5a9dcfe3fcb38550e355ac435b1ae3e64e3e2499c8068c72"
+  },
+  {
+    "name": "nvim-treesitter-textobjects",
+    "repository": "https://github.com/nvim-treesitter/nvim-treesitter-textobjects",
+    "commit": "898ee307df58f854d11cd7edd06472574d48014e",
+    "archiveSha256": "7ea58a5db48227d847e1fe98a8ce5a4503e70b9ca13a8e8b013756e5683ae767"
+  },
+  {
+    "name": "nvim-ts-autotag",
+    "repository": "https://github.com/windwp/nvim-ts-autotag",
+    "commit": "88c1453db4ba7dd24131086fe51fdf74e587d275",
+    "archiveSha256": "5b28d3ebb4e71dea4525bae4c5bd90524cb4fc963f3162221499de27998d99c4"
+  },
+  {
+    "name": "opencode.nvim",
+    "repository": "https://github.com/nickjvandyke/opencode.nvim",
+    "commit": "427dd9c64c90dfa05479c52e5d6c9febdf31f83c",
+    "archiveSha256": "df072fd509f5810428e044a3d9967585227b48ea0e73f7b8259cf4680bf34c23"
+  },
+  {
+    "name": "persistence.nvim",
+    "repository": "https://github.com/folke/persistence.nvim",
+    "commit": "b20b2a7887bd39c1a356980b45e03250f3dce49c",
+    "archiveSha256": "0a6773195f36e901f3da7eaa0780d96ca8053eca183e86e793a9f1ced2d6c733"
+  },
+  {
+    "name": "plenary.nvim",
+    "repository": "https://github.com/nvim-lua/plenary.nvim",
+    "commit": "74b06c6c75e4eeb3108ec01852001636d85a932b",
+    "archiveSha256": "b54d41e1ffa4109768805987db2d280f694c659a2b738638be808515cc5c799c"
+  },
+  {
+    "name": "snacks.nvim",
+    "repository": "https://github.com/folke/snacks.nvim",
+    "commit": "882c996cf28183f4d63640de0b4c02ec886d01f2",
+    "archiveSha256": "b0970ca750adeea749cf80e1f9fc4d7acf6b412320e5d77901fe5e467134e4de"
+  },
+  {
+    "name": "todo-comments.nvim",
+    "repository": "https://github.com/folke/todo-comments.nvim",
+    "commit": "31e3c38ce9b29781e4422fc0322eb0a21f4e8668",
+    "archiveSha256": "1c55636686612212375569a8a584797b0915d630b39a61b3d83aaa726e124309"
+  },
+  {
+    "name": "tokyonight.nvim",
+    "repository": "https://github.com/folke/tokyonight.nvim",
+    "commit": "cdc07ac78467a233fd62c493de29a17e0cf2b2b6",
+    "archiveSha256": "bc14d43d2579d91b2d6b4775d44f2055f8718f738815f0d45ae9ebfd08d960c7"
+  },
+  {
+    "name": "trouble.nvim",
+    "repository": "https://github.com/folke/trouble.nvim",
+    "commit": "bd67efe408d4816e25e8491cc5ad4088e708a69a",
+    "archiveSha256": "ebbe979ffad17d2e4921af5ca7ec7d077699a7a9af106ba4b0992082bfd66d1d"
+  },
+  {
+    "name": "ts-comments.nvim",
+    "repository": "https://github.com/folke/ts-comments.nvim",
+    "commit": "a59d6092213447450191122c9346f309161504cb",
+    "archiveSha256": "2741347ad293a6b3ce7a7607c8b9ab579fc7a4b6eb1a0a3bdc5298970456d52f"
+  },
+  {
+    "name": "vim-mma",
+    "repository": "https://github.com/voldikss/vim-mma",
+    "commit": "de52480a4183d7a7f79fe45e9c03d8676a84c16e",
+    "archiveSha256": "59897e87d41c8eb0a036de57f12740e3196fe177333b99dde273fd92fd13afe6"
+  },
+  {
+    "name": "which-key.nvim",
+    "repository": "https://github.com/folke/which-key.nvim",
+    "commit": "3aab2147e74890957785941f0c1ad87d0a44c15a",
+    "archiveSha256": "6ee6bec17e723ed3dc97fec5976f0bef8794ba6e451b8e401b9ab6e05d44c46f"
+  }
+]

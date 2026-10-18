@@ -1,7 +1,9 @@
--- Used by both `nvim [files...]` and the desktop example profile.
--- --clean/-n/-i NONE are supplied by the native launcher, without editing host config.
-if vim.env.TERM_PROGRAM ~= "LumenIced" then return end
-vim.opt.termguicolors = true
-vim.opt.number = true
-vim.api.nvim_set_hl(0, "Normal", { fg = "#d6dedc", bg = "#14181b" })
-dofile(assert(vim.env.LUMEN_NVIM_PLUGIN, "Missing Lumen plugin path")).setup()
+-- LumenIced isolated LazyVim entry, before the supplied init.lua.
+assert(vim.env.TERM_PROGRAM == "LumenIced", "Use the bundled Lumen launcher")
+assert(vim.env.LUMEN_NVIM_PROFILE and vim.env.LUMEN_NVIM_PLUGINS, "Missing isolated runtime")
+vim.opt.runtimepath = { vim.env.LUMEN_NVIM_PROFILE, vim.env.VIMRUNTIME }
+vim.opt.packpath = { vim.env.VIMRUNTIME }
+vim.o.exrc = false
+vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = function()
+  dofile(vim.env.LUMEN_NVIM_PLUGIN).setup()
+end })

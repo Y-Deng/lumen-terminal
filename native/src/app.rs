@@ -135,7 +135,7 @@ impl App {
             pointer: Point::ORIGIN,
             drag: None,
             area: Size::new(1200., 700.),
-            status: "Native preview: static images; formula renderer pending".into(),
+            status: "Native preview: inline math · Kitty/SIXEL · isolated LazyVim".into(),
             state_file,
             smoke: None,
             testing,
@@ -674,7 +674,7 @@ impl App {
         tabs = tabs
             .push(button("+").padding([2, 8]).on_press(Message::NewTab))
             .push(Space::new().width(Length::Fill))
-            .push(text("LUMEN / ICED 0.2 PREVIEW").size(11));
+            .push(text("LUMEN / ICED 0.3 PREVIEW").size(11));
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
                 .width(Length::Fill)

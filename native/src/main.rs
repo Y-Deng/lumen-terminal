@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod anchors;
 mod animation;
 mod app;
 mod backend;

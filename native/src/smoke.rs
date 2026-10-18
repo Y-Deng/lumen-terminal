@@ -112,7 +112,7 @@ impl Smoke {
                 let _ = app.update(Message::Write(1, format!("nvim '{path}'\r").into_bytes()));
                 self.next();
             }
-            2 if delay && alt => {
+            2 if delay && alt && text.contains("Lumen native Neovim check") => {
                 self.pass("Bundled Neovim enters its real alternate screen in the native terminal");
                 self.next();
                 return self.capture("01-native-neovim.png");
@@ -488,6 +488,125 @@ impl Smoke {
             }
             44 if delay && app.panes[&1].core.graphics.pictures.is_empty() => {
                 self.pass("Display and scrollback erase clear all native image placements");
+                let path = self
+                    .dir
+                    .join("inline.md")
+                    .to_string_lossy()
+                    .replace('\'', "''");
+                let _ = app.update(Message::Write(1, format!("nvim '{path}'\r").into_bytes()));
+                self.next();
+            }
+            45 if delay
+                && alt
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .filter(|o| o.item.inline)
+                    .count()
+                    >= 4 =>
+            {
+                self.pass("Supplied LazyVim profile emits four inline formulas with English and Chinese neighbors");
+                self.next();
+                return self.capture("16-native-inline.png");
+            }
+            46 if delay => {
+                let _ = app.update(Message::Write(1, b":vsplit\r".to_vec()));
+                self.next();
+            }
+            47 if delay && app.panes[&1].core.formulas.overlays.len() >= 8 => {
+                self.pass(
+                    "Neovim vertical splits place independent inline overlays in both windows",
+                );
+                self.next();
+                return self.capture("17-native-inline-vsplit.png");
+            }
+            48 if delay => {
+                let _ = app.update(Message::Write(1, b"\x17o:call cursor(3, 10)\r".to_vec()));
+                self.next();
+            }
+            49 if delay && app.panes[&1].core.formulas.overlays.len() == 3 => {
+                self.pass("Closing a Neovim split cleans old overlays; cursor inside inline math reveals its source");
+                let _ = app.update(Message::Write(1, b"gg".to_vec()));
+                let _ = app.update(Message::NewPane(Axis::Vertical));
+                let _ = app.update(Message::Focus(1));
+                self.next();
+            }
+            50 if delay && app.panes[&1].core.formulas.overlays.len() >= 4 => {
+                let _ = app.update(Message::Zoom);
+                self.next();
+            }
+            51 if delay && app.panes[&1].core.formulas.overlays.len() >= 4 => {
+                self.pass("Outer terminal split and zoom re-anchor inline formulas without restarting Neovim");
+                self.next();
+                return self.capture("18-native-inline-zoom.png");
+            }
+            52 if delay => {
+                let _ = app.update(Message::Zoom);
+                let _ = app.update(Message::Write(1, b"G".to_vec()));
+                self.next();
+            }
+            53 if delay && app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.pass("Inline overlays disappear when scrolled outside the Neovim viewport");
+                let _ = app.update(Message::Write(1, b"gg".to_vec()));
+                self.next();
+            }
+            54 if delay && app.panes[&1].core.formulas.overlays.len() >= 4 => {
+                let _ = app.update(Message::Write(1, b":q!\r".to_vec()));
+                self.next();
+            }
+            55 if delay && !alt && app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.pass("Inline scrollback return and editor exit leave no formula residue");
+                self.pid = app.panes[&1].session.as_ref().and_then(|s| s.pid);
+                self.emit(app,format!("\x1b[?1049h\x1b[2J\x1b[3;3H\x1b_Ga=T,i=303,f=24,s=1,v=1,c=12,r=6,q=2;/wAA\x1b\\\x1b[10;3H\x1bPq#1;2;0;100;0{}\x1b\\\x1b[1;1H", "!108~-".repeat(20)).as_bytes());
+                self.next();
+            }
+            56 if delay && app.panes[&1].core.graphics.pictures.len() == 2 => {
+                let _ = app.update(Message::NewPane(Axis::Horizontal));
+                let _ = app.update(Message::Focus(1));
+                self.next();
+            }
+            57 if delay && app.panes[&1].core.graphics.pictures.len() == 2 => {
+                self.next();
+                return self.capture("19-native-images-split.png");
+            }
+            58 if delay && self.colored_pixels > 5000 && self.green_pixels > 1000 => {
+                self.pass("Static Kitty and SIXEL images survive nested terminal splits without client retransmission");
+                let _ = app.update(Message::Zoom);
+                self.next();
+            }
+            59 if delay => {
+                self.next();
+                return self.capture("20-native-images-zoom.png");
+            }
+            60 if delay && self.colored_pixels > 5000 && self.green_pixels > 5000 => {
+                self.pass(
+                    "Zoom keeps both static image anchors and reveals previously clipped pixels",
+                );
+                let _ = app.update(Message::Zoom);
+                let _ = app.update(Message::Float);
+                self.next();
+            }
+            61 if delay => {
+                self.next();
+                return self.capture("21-native-images-float.png");
+            }
+            62 if delay && self.colored_pixels > 5000 && self.green_pixels > 5000 => {
+                if self.pid != app.panes[&1].session.as_ref().and_then(|s| s.pid) {
+                    return self.finish(app, Some("Image resize restarted process".into()));
+                }
+                self.pass(
+                    "Floating and docking retain both protocol images and the original Shell PID",
+                );
+                let _ = app.update(Message::Float);
+                self.emit(app, b"\x1b[?1049l\x1b[2J\x1b[3J");
+                self.next();
+            }
+            63 if delay && !alt && app.panes[&1].core.graphics.pictures.is_empty() => {
+                self.pass(
+                    "Exiting resized alternate screen cleans Kitty and SIXEL placements together",
+                );
                 return self.finish(app, None);
             }
             _ => {}
@@ -525,6 +644,7 @@ pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
         "Lumen native Neovim check\n中文显示 / terminal\n",
     )
     .map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("inline.md"),format!("# Inline native math\n\nEnglish $x^2+y^2$ neighbors\n\n中文公式 \\(\\alpha+\\beta\\) 相邻文字\n\nEnergy $E=mc^2$ stays inline\n\nFraction $\\frac{{a+b}}{{c}}$ end\n\n{}", "Plain text for scrolling\n".repeat(80))).map_err(|e|e.to_string())?;
     std::fs::write(dir.join("math.md"),format!("# Native math preview\n\n$$\\frac{{a+b}}{{c}}$$\n\n$$\\int_0^\\infty e^{{-x^2}}\\,dx = \\frac{{\\sqrt{{\\pi}}}}{{2}}$$\n\n$$\\sum_{{n=1}}^{{\\infty}}\\frac{{1}}{{n^2}}$$\n\n$$\\begin{{pmatrix}}a&b\\\\c&d\\end{{pmatrix}}$$\n\n{}", "Plain text for scrolling\n".repeat(80))).map_err(|e|e.to_string())?;
     image::RgbImage::from_pixel(320, 200, image::Rgb([240, 40, 30]))
         .save(dir.join("photos/01-red.png"))

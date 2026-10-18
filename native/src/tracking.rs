@@ -173,9 +173,10 @@ impl Handler for Tracking<'_> {
         match mode {
             ClearMode::All => self
                 .graphics
-                .pictures
-                .retain(|im| im.row as f32 + im.cell_height() <= 0.),
-            ClearMode::Saved => self.graphics.pictures.retain(|im| im.row >= 0),
+                .erase_rect(0., 0., f32::INFINITY, f32::INFINITY),
+            ClearMode::Saved => self
+                .graphics
+                .erase_rect(0., f32::NEG_INFINITY, f32::INFINITY, 0.),
             ClearMode::Above => {
                 for row in 0..p.line.0 {
                     self.graphics.erase_line(row, 0, self.cols as usize);

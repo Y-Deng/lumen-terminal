@@ -165,6 +165,14 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         );
         let content = self.core.term.renderable_content();
         let origin = Point::new(bounds.x + 4., bounds.y + 4.);
+        let grid_clip = Rectangle {
+            x: origin.x,
+            y: origin.y,
+            width: self.core.cols as f32 * CELL_W,
+            height: self.core.rows as f32 * CELL_H,
+        }
+        .intersection(&clip)
+        .unwrap_or_default();
         // Initial native layer compositing: negative images under glyphs, positive over.
         let draw_images = |renderer: &mut Renderer, negative: bool| {
             for im in &self.core.graphics.pictures {
@@ -189,12 +197,12 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 }
                 let y = origin.y + (im.row + content.display_offset as i32) as f32 * CELL_H;
                 let slice = Rectangle {
-                    x: origin.x + im.column as f32 * CELL_W,
+                    x: origin.x + (im.column as f32 + im.left) * CELL_W,
                     y: y + im.top * CELL_H,
-                    width: w,
+                    width: (im.right.min(im.cell_width()) - im.left) * CELL_W,
                     height: (im.bottom.min(im.cell_height()) - im.top) * CELL_H,
                 };
-                let Some(image_clip) = slice.intersection(&clip) else {
+                let Some(image_clip) = slice.intersection(&grid_clip) else {
                     continue;
                 };
                 renderer.with_layer(image_clip, |renderer| {
@@ -318,8 +326,9 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     continue;
                 };
                 let raster = &overlay.raster;
-                let scale = ((area.width - 12.) / raster.width as f32)
-                    .min((area.height - 6.) / raster.height as f32)
+                let pad = if i.inline { 1. } else { 6. };
+                let scale = ((area.width - pad * 2.) / raster.width as f32)
+                    .min((area.height - if i.inline { 2. } else { 6. }) / raster.height as f32)
                     .min(1.);
                 if scale <= 0. {
                     continue;
@@ -335,7 +344,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     renderer.draw_image(
                         image::Image::new(raster.handle.clone()),
                         Rectangle {
-                            x: area.x + 6.,
+                            x: area.x + pad,
                             y: area.y + (area.height - raster.height as f32 * scale) / 2.,
                             width: raster.width as f32 * scale,
                             height: raster.height as f32 * scale,

@@ -77,7 +77,7 @@ fn color(s: &str) -> Option<[u8; 3]> {
         u8::from_str_radix(&s[5..7], 16).ok()?,
     ])
 }
-pub fn render(source: &str, foreground: &str) -> Result<Raster, String> {
+pub fn render(source: &str, foreground: &str, inline: bool) -> Result<Raster, String> {
     if source.is_empty() || source.len() > 4096 || color(foreground).is_none() {
         return Err("Math input limit".into());
     }
@@ -137,7 +137,15 @@ pub fn render(source: &str, foreground: &str) -> Result<Raster, String> {
     if converted.len() > 32768 || converted.contains('#') {
         return Err("Converted math limit".into());
     }
-    let document = format!("#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text(size: 18pt, fill: rgb(\"{foreground}\"))\n$ {converted} $");
+    let margin = if inline { 0 } else { 5 };
+    let math = if inline {
+        // Keep text-style math metrics, but use a block's full vertical bounds:
+        // inline paragraphs on auto-height pages may clip fraction descenders.
+        format!("$ inline({converted}) $")
+    } else {
+        format!("$ {converted} $")
+    };
+    let document = format!("#set page(width: auto, height: auto, margin: {margin}pt, fill: none)\n#set text(size: 18pt, fill: rgb(\"{foreground}\"))\n{math}");
     let world = MathWorld {
         source: Source::detached(document),
     };
@@ -179,6 +187,8 @@ pub struct Item {
     pub height: u16,
     #[serde(default)]
     pub source: String,
+    #[serde(default)]
+    pub inline: bool,
 }
 #[derive(Deserialize)]
 struct Frame {
@@ -238,6 +248,7 @@ impl Formulas {
                     || i.source.len() > 4096
                     || i.width == 0
                     || i.height == 0
+                    || (i.inline && i.height != 1)
                     || i.col as u32 + i.width as u32 > cols as u32
                     || i.row as u32 + i.height as u32 > rows as u32
             }) {
@@ -258,7 +269,7 @@ impl Formulas {
             std::thread::Builder::new()
                 .name("native-math".into())
                 .spawn(move || {
-                    let mut cache: Vec<(String, String, Raster)> = Vec::new();
+                    let mut cache: Vec<(String, String, bool, Raster)> = Vec::new();
                     while let Ok((generation, frame)) = jobs.recv() {
                         let mut overlays = Vec::new();
                         let mut errors = 0;
@@ -266,21 +277,27 @@ impl Formulas {
                         for item in frame.items {
                             let raster = cache
                                 .iter()
-                                .find(|(s, c, _)| s == &item.source && c == &frame.foreground)
-                                .map(|(_, _, r)| r.clone());
-                            let result = raster
-                                .map(Ok)
-                                .unwrap_or_else(|| render(&item.source, &frame.foreground));
+                                .find(|(s, c, inline, _)| {
+                                    s == &item.source
+                                        && c == &frame.foreground
+                                        && *inline == item.inline
+                                })
+                                .map(|(_, _, _, r)| r.clone());
+                            let result = raster.map(Ok).unwrap_or_else(|| {
+                                render(&item.source, &frame.foreground, item.inline)
+                            });
                             match result {
                                 Ok(raster) => {
-                                    cache.retain(|(s, c, _)| {
-                                        s != &item.source || c != &frame.foreground
+                                    cache.retain(|(s, c, inline, _)| {
+                                        s != &item.source
+                                            || c != &frame.foreground
+                                            || *inline != item.inline
                                     });
                                     while !cache.is_empty()
                                         && (cache.len() >= 16
                                             || cache
                                                 .iter()
-                                                .map(|(_, _, r)| {
+                                                .map(|(_, _, _, r)| {
                                                     r.width as usize * r.height as usize * 4
                                                 })
                                                 .sum::<usize>()
@@ -294,6 +311,7 @@ impl Formulas {
                                     cache.push((
                                         item.source.clone(),
                                         frame.foreground.clone(),
+                                        item.inline,
                                         raster.clone(),
                                     ));
                                     overlays.push(Overlay {
@@ -345,7 +363,7 @@ mod tests {
             r"\sum_{n=1}^{\infty}\frac{1}{n^2}",
             r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
         ] {
-            let r = render(s, "#d6dedc").unwrap_or_else(|e| panic!("{s}: {e}"));
+            let r = render(s, "#d6dedc", false).unwrap_or_else(|e| panic!("{s}: {e}"));
             assert!(r.width > 10 && r.height > 10);
         }
     }
@@ -357,9 +375,46 @@ mod tests {
             r"\def\x{\x}\x",
             &"{".repeat(80),
         ] {
-            assert!(render(s, "#d6dedc").is_err());
+            assert!(render(s, "#d6dedc", false).is_err());
         }
-        assert!(render("x", "red").is_err());
+        assert!(render("x", "red", false).is_err());
+    }
+    #[test]
+    fn inline_math_uses_compact_text_style() {
+        let inline = render(r"\sum_{n=1}^{N}x_n", "#ffffff", true).unwrap();
+        let display = render(r"\sum_{n=1}^{N}x_n", "#ffffff", false).unwrap();
+        assert!(inline.height < display.height);
+        assert!(inline.width > 10);
+    }
+    #[test]
+    fn inline_fraction_keeps_pixels_below_fraction_bar() {
+        let r = render(r"\frac{a+b}{c}", "#ffffff", true).unwrap();
+        let iced::advanced::image::Handle::Rgba { pixels, .. } = &r.handle else {
+            panic!("RGBA expected")
+        };
+        let ink: Vec<_> = pixels
+            .chunks_exact(r.width as usize * 4)
+            .map(|row| row.chunks_exact(4).filter(|p| p[3] > 32).count())
+            .collect();
+        let bar = ink.iter().enumerate().max_by_key(|(_, n)| *n).unwrap().0;
+        let bottom = ink.iter().rposition(|&n| n > 0).unwrap();
+        if let Some(dir) = std::env::var_os("LUMEN_MATH_DEBUG_DIR") {
+            image::save_buffer(
+                std::path::Path::new(&dir).join("inline-fraction.png"),
+                pixels,
+                r.width,
+                r.height,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        assert!(
+            bottom > bar + 3,
+            "Denominator clipped: bar={bar} bottom={bottom} size={}x{} converted={}",
+            r.width,
+            r.height,
+            mitex::convert_math_no_macro(r"\frac{a+b}{c}", None).unwrap()
+        );
     }
     #[test]
     fn stale_results_never_restore_cleared_overlay() {

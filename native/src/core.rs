@@ -24,6 +24,7 @@ pub struct Core {
     events: Events,
     pub graphics: Graphics,
     inactive_graphics: Graphics,
+    saved_primary: Option<alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>>,
     region: std::ops::Range<i32>,
     pub formulas: crate::formula::Formulas,
     pub cols: u16,
@@ -48,6 +49,7 @@ impl Core {
             events,
             graphics: Graphics::default(),
             inactive_graphics: Graphics::default(),
+            saved_primary: None,
             region: 0..rows as i32,
             formulas: crate::formula::Formulas::default(),
             cols,
@@ -81,6 +83,11 @@ impl Core {
                         continue;
                     }
                     let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
+                    let primary = (!alt
+                        && !self.graphics.pictures.is_empty()
+                        && v.starts_with(b"\x1b[?")
+                        && v.ends_with(b"h"))
+                    .then(|| self.term.grid().clone());
                     self.parser.advance(
                         &mut crate::tracking::Tracking {
                             term: &mut self.term,
@@ -95,11 +102,14 @@ impl Core {
                         if v == b"\x1bc" {
                             self.graphics.clear();
                             self.inactive_graphics.clear();
+                            self.saved_primary = None;
                         } else {
                             std::mem::swap(&mut self.graphics, &mut self.inactive_graphics);
                             if self.term.mode().contains(TermMode::ALT_SCREEN) {
+                                self.saved_primary = primary;
                                 self.graphics.clear();
                             } else {
+                                self.saved_primary = None;
                                 self.inactive_graphics.clear();
                             }
                         }
@@ -137,29 +147,35 @@ impl Core {
     }
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.formulas.clear();
-        let old_cols = self.cols;
-        let old_row = self.term.grid().cursor.point.line.0;
         self.cols = cols.clamp(2, 500);
         self.rows = rows.clamp(2, 300);
+        let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
+        crate::anchors::resize(
+            self.term.grid(),
+            &mut self.graphics,
+            !alt,
+            self.cols,
+            self.rows,
+        );
+        if let Some(primary) = &mut self.saved_primary {
+            crate::anchors::resize(
+                primary,
+                &mut self.inactive_graphics,
+                true,
+                self.cols,
+                self.rows,
+            );
+            primary.resize(true, self.rows as usize, self.cols as usize);
+        }
         self.term
             .resize(TermSize::new(self.cols as usize, self.rows as usize));
         self.region = 0..self.rows as i32;
-        // Pixel images do not reflow like glyphs. Discard placements on column
-        // reflow; interactive clients (Yazi/Neovim) redraw on the PTY resize.
-        if old_cols != self.cols {
-            self.graphics.erase_display();
-            self.inactive_graphics.erase_display();
-        } else {
-            let delta = self.term.grid().cursor.point.line.0 - old_row;
-            for im in &mut self.graphics.pictures {
-                im.row += delta;
-            }
-        }
     }
     pub fn clear_media(&mut self) {
         self.graphics.clear();
         self.inactive_graphics.clear();
         self.formulas.clear();
+        self.saved_primary = None;
     }
     pub fn color(&self, c: Color) -> iced::Color {
         let rgb = match c {
@@ -305,7 +321,7 @@ mod tests {
         c.feed(b"\x1b[2M");
         assert_eq!(c.graphics.pictures[0].row, 3);
         c.resize(30, 10);
-        assert!(c.graphics.pictures.is_empty());
+        assert_eq!(c.graphics.pictures[0].row, 3);
         c.feed(b"\x1b_Ga=p,i=10,q=2\x1b\\");
         assert_eq!(c.graphics.pictures.len(), 1);
     }
@@ -354,5 +370,101 @@ mod tests {
         assert_eq!(c.graphics.pictures.len(), 1);
         c.feed(b"\x1b[3;1H\x1b[2K");
         assert!(c.graphics.pictures.is_empty());
+    }
+    #[test]
+    fn picture_reflows_with_text_then_restores_at_original_width() {
+        use alacritty_terminal::index::{Column, Line};
+        let mut c = Core::new(20, 10);
+        c.feed(b"0123456789abcdefghijKLMNOP");
+        picture(&mut c, 2, 2);
+        c.resize(10, 10);
+        let p = &c.graphics.pictures[0];
+        assert_eq!(c.term.grid()[Line(p.row)][Column(p.column)].c, 'K');
+        c.resize(20, 10);
+        let p = &c.graphics.pictures[0];
+        assert_eq!((p.row, p.column), (1, 0));
+    }
+    #[test]
+    fn resize_in_editor_reflows_saved_shell_images_and_cleans_editor() {
+        let mut c = Core::new(20, 10);
+        picture(&mut c, 4, 3);
+        c.feed(b"\x1b[?1049h");
+        c.feed(b"\x1b[2;3H\x1bPq#1;2;0;100;0!10~\x1b\\");
+        c.resize(10, 6);
+        assert_eq!(
+            (c.graphics.pictures[0].row, c.graphics.pictures[0].column),
+            (1, 2)
+        );
+        c.resize(40, 14);
+        assert_eq!(c.graphics.pictures.len(), 1);
+        c.feed(b"\x1b[?1049l");
+        assert_eq!(
+            (c.graphics.pictures[0].id, c.graphics.pictures[0].row),
+            (10, 3)
+        );
+        assert!(c.inactive_graphics.pictures.is_empty());
+    }
+    #[test]
+    fn blank_column_anchor_is_clipped_not_deleted_on_narrowing() {
+        let mut c = Core::new(40, 10);
+        c.feed(b"\x1b[2;30H\x1bPq#1;2;100;0;0!20~\x1b\\\x1b[1;1H");
+        c.resize(20, 10);
+        assert_eq!(c.graphics.pictures[0].column, 29);
+        c.resize(40, 10);
+        assert_eq!(
+            (c.graphics.pictures[0].row, c.graphics.pictures[0].column),
+            (1, 29)
+        );
+    }
+    #[test]
+    fn partial_erase_preserves_uncovered_image_slices() {
+        let mut c = Core::new(20, 10);
+        picture(&mut c, 2, 4);
+        c.feed(b"\x1b[3;4H\x1b[2X");
+        assert_eq!(c.graphics.pictures.len(), 4);
+        for p in &c.graphics.pictures {
+            let (top, bottom) = (
+                p.row as f32 + p.top,
+                p.row as f32 + p.bottom.min(p.cell_height()),
+            );
+            let (left, right) = (
+                p.column as f32 + p.left,
+                p.column as f32 + p.right.min(p.cell_width()),
+            );
+            assert!(bottom <= 2. || top >= 3. || right <= 3. || left >= 5.);
+        }
+        c.feed(b"\x1b[2J\x1b[3J");
+        assert!(c.graphics.pictures.is_empty());
+    }
+    #[test]
+    fn erase_history_clips_straddling_image_instead_of_deleting_visible_slice() {
+        let mut c = Core::new(20, 6);
+        picture(&mut c, 1, 4);
+        c.feed(b"\x1b[6;1H\n\n\x1b[3J");
+        let p = &c.graphics.pictures[0];
+        assert_eq!((p.row, p.top, p.bottom), (-2, 2., 4.));
+        c.feed(b"\x1b[2J");
+        assert!(c.graphics.pictures.is_empty());
+    }
+    #[test]
+    fn anonymous_kitty_ids_do_not_replace_explicit_images_or_sixel() {
+        let mut c = Core::new(20, 10);
+        c.feed(b"\x1b_Ga=T,i=1,f=24,s=1,v=1,q=2;/wAA\x1b\\\x1b_Ga=T,f=24,s=1,v=1,q=2;AP8A\x1b\\\x1bPq#1;2;100;0;0!10~\x1b\\");
+        assert_eq!(c.graphics.pictures.len(), 3);
+        c.feed(b"\x1b_Ga=d,d=I,i=1,q=2\x1b\\");
+        assert_eq!(c.graphics.pictures.len(), 2);
+    }
+    #[test]
+    fn alternate_images_below_shrunken_view_return_on_zoom_and_exit_cleans() {
+        let mut c = Core::new(40, 20);
+        c.feed(b"\x1b[?1049h");
+        picture(&mut c, 16, 3);
+        c.feed(b"\x1b[1;1H");
+        c.resize(20, 6);
+        assert_eq!(c.graphics.pictures[0].row, 15);
+        c.resize(40, 20);
+        assert_eq!(c.graphics.pictures[0].row, 15);
+        c.feed(b"\x1b[?1049l");
+        assert!(c.graphics.pictures.is_empty() && c.inactive_graphics.pictures.is_empty());
     }
 }
