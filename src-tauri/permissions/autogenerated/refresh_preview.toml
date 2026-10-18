@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-refresh-preview"
+description = "Enables the refresh_preview command without any pre-configured scope."
+commands.allow = ["refresh_preview"]
+
+[[permission]]
+identifier = "deny-refresh-preview"
+description = "Denies the refresh_preview command without any pre-configured scope."
+commands.deny = ["refresh_preview"]

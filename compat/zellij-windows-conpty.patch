@@ -1,0 +1,27 @@
+diff --git a/zellij-server/Cargo.toml b/zellij-server/Cargo.toml
+--- a/zellij-server/Cargo.toml
++++ b/zellij-server/Cargo.toml
+@@ -69,5 +69,6 @@ windows-sys = { workspace = true, features = [
+     "Win32_Storage_FileSystem",
+     "Win32_System_Console",
++    "Win32_System_LibraryLoader",
+     "Win32_System_Pipes",
+     "Win32_System_Threading",
+ ] }
+diff --git a/zellij-server/src/os_input_output_windows.rs b/zellij-server/src/os_input_output_windows.rs
+--- a/zellij-server/src/os_input_output_windows.rs
++++ b/zellij-server/src/os_input_output_windows.rs
+@@ -21,9 +21,12 @@ use windows_sys::Win32::Storage::FileSystem::{
+     CreateFileW, FlushFileBuffers, WriteFile, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+ };
+ use windows_sys::Win32::System::Console::{
+-    ClosePseudoConsole, CreatePseudoConsole, GenerateConsoleCtrlEvent, ResizePseudoConsole, COORD,
++    GenerateConsoleCtrlEvent, COORD,
+     CTRL_C_EVENT, HPCON,
+ };
++#[path = "conpty_runtime.rs"]
++mod conpty_runtime;
++use conpty_runtime::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole};
+ use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, CreatePipe};
+ use windows_sys::Win32::System::Threading::{
+     CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,

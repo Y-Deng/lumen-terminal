@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Only the bundled main window can access its PTY sessions and user-selected preview files.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-profiles", "allow-create-session", "allow-write-session", "allow-resize-session",
+    "allow-ack-output", "allow-close-session", "allow-pick-preview", "allow-refresh-preview",
+    "allow-release-preview", "allow-read-graphics-resource"
+  ]
+}

@@ -1,0 +1,38 @@
+diff --git a/zellij-server/src/panes/sixel.rs b/zellij-server/src/panes/sixel.rs
+index b5cf0bc..52c7ae1 100644
+--- a/zellij-server/src/panes/sixel.rs
++++ b/zellij-server/src/panes/sixel.rs
+@@ -167,8 +167,9 @@ impl SixelGrid {
+                     if let Some(intersecting_rect) =
+                         pixel_rect.intersecting_rect(&image_size_and_coordinates)
+                     {
+-                        if intersecting_rect.x == pixel_rect.x
+-                            && intersecting_rect.y == pixel_rect.y
++                        // intersecting_rect is relative to pixel_rect, not the viewport.
++                        if intersecting_rect.x == 0
++                            && intersecting_rect.y == 0
+                             && intersecting_rect.height == pixel_rect.height
+                             && intersecting_rect.width == pixel_rect.width
+                         {
+@@ -262,7 +263,12 @@ impl SixelGrid {
+         }
+     }
+     pub fn next_image_id(&self) -> usize {
+-        self.sixel_image_store.borrow().sixel_images.keys().len()
++        // The store is shared across panes. Its length is not a unique ID:
++        // reaping an older entry leaves holes and can alias a live placement.
++        let mut store = self.sixel_image_store.borrow_mut();
++        let id = store.next_image_id;
++        store.next_image_id = id.checked_add(1).expect("SIXEL image ID space exhausted");
++        id
+     }
+     pub fn new_sixel_image(&mut self, sixel_image_id: usize, sixel_image: SixelImage) {
+         self.sixel_image_store
+@@ -428,6 +434,7 @@ type SixelImageCache = HashMap<PixelRect, String>;
+ #[derive(Debug, Clone, Default)]
+ pub struct SixelImageStore {
+     sixel_images: HashMap<usize, (SixelImage, SixelImageCache)>,
++    next_image_id: usize,
+ }
+ 
+ impl SixelImageStore {

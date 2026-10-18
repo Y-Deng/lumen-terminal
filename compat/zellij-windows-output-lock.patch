@@ -1,0 +1,106 @@
+diff --git a/zellij-client/src/os_input_output.rs b/zellij-client/src/os_input_output.rs
+index 692a160..90bad21 100644
+--- a/zellij-client/src/os_input_output.rs
++++ b/zellij-client/src/os_input_output.rs
+@@ -76,7 +76,11 @@ pub trait AsyncSignals: Send {
+ }
+ 
+ pub(crate) fn get_terminal_size() -> Size {
+-    match crossterm::terminal::size() {
++    #[cfg(windows)]
++    let result = crate::os_input_output_windows::terminal_size();
++    #[cfg(not(windows))]
++    let result = crossterm::terminal::size();
++    match result {
+         Ok((cols, rows)) => {
+             // fallback to default values when rows/cols == 0: https://github.com/zellij-org/zellij/issues/1551
+             let rows = if rows != 0 { rows as usize } else { 24 };
+@@ -227,8 +231,15 @@ impl ClientOsApi for ClientOsInputOutput {
+         }
+     }
+     fn get_stdout_writer(&self) -> Box<dyn io::Write> {
++        // Lock each complete write_all + flush, including buffered tails, not
++        // the writer lifetime (startup keeps a writer alive through the loop).
++        #[cfg(windows)]
++        { return Box::new(crate::os_input_output_windows::ConsoleFrameWriter); }
++        #[cfg(not(windows))]
++        {
+         let stdout = ::std::io::stdout();
+         Box::new(stdout)
++        }
+     }
+ 
+     fn get_stdin_reader(&self) -> Box<dyn io::BufRead> {
+diff --git a/zellij-client/src/os_input_output_windows.rs b/zellij-client/src/os_input_output_windows.rs
+index a152fa8..45f9a1e 100644
+--- a/zellij-client/src/os_input_output_windows.rs
++++ b/zellij-client/src/os_input_output_windows.rs
+@@ -9,6 +9,32 @@ use std::io::Write;
+ use std::path::Path;
+ use zellij_utils::ipc::{IpcReceiverWithContext, IpcSenderWithContext};
+ 
++// ConPTY can inject a CPR query/restore when GetConsoleScreenBufferInfo runs.
++// Serialize the console query with complete flushed stdout frames; otherwise a
++// resize poll can splice CSI bytes into a partially written APC/DCS payload.
++pub(crate) fn terminal_size() -> io::Result<(u16, u16)> {
++    let _stdout = io::stdout().lock();
++    crossterm::terminal::size()
++}
++
++pub(crate) struct ConsoleFrameWriter;
++impl Write for ConsoleFrameWriter {
++    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
++        let mut stdout = io::stdout().lock();
++        let written = stdout.write(bytes)?;
++        stdout.flush()?;
++        Ok(written)
++    }
++    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
++        let mut stdout = io::stdout().lock();
++        stdout.write_all(bytes)?;
++        stdout.flush()
++    }
++    fn flush(&mut self) -> io::Result<()> {
++        io::stdout().flush()
++    }
++}
++
+ /// Whether zellij should use the VT byte path on Windows (raw stdin via
+ /// `ReadFile` + termwiz/kitty parsing) instead of the native-console path
+ /// (crossterm `INPUT_RECORD`s).
+@@ -47,7 +73,7 @@ pub(crate) struct AsyncSignalListener {
+ 
+ impl AsyncSignalListener {
+     pub fn new() -> io::Result<Self> {
+-        let size = crossterm::terminal::size().unwrap_or((80, 24));
++        let size = terminal_size().unwrap_or((80, 24));
+         Ok(Self {
+             interval: tokio::time::interval(std::time::Duration::from_millis(100)),
+             last_size: size,
+@@ -64,7 +90,7 @@ impl crate::os_input_output::AsyncSignals for AsyncSignalListener {
+         loop {
+             tokio::select! {
+                 _ = self.interval.tick() => {
+-                    if let Ok(new_size) = crossterm::terminal::size() {
++                    if let Ok(new_size) = terminal_size() {
+                         if new_size != self.last_size {
+                             self.last_size = new_size;
+                             return Some(SignalEvent::Resize);
+@@ -130,7 +156,7 @@ impl BlockingSignalIterator {
+             return Err(io::Error::last_os_error());
+         }
+ 
+-        let size = crossterm::terminal::size().unwrap_or((80, 24));
++        let size = terminal_size().unwrap_or((80, 24));
+         Ok(Self {
+             last_size: size,
+             resize_receiver,
+@@ -167,7 +193,7 @@ impl Iterator for BlockingSignalIterator {
+                 // Poll mode: used on the VT reader path where crossterm's
+                 // event::read() isn't used, so resize events don't come through
+                 // the channel. Periodically compare the terminal size instead.
+-                if let Ok(new_size) = crossterm::terminal::size() {
++                if let Ok(new_size) = terminal_size() {
+                     if new_size != self.last_size {
+                         self.last_size = new_size;
+                         return Some(SignalEvent::Resize);

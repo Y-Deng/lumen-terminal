@@ -1,0 +1,109 @@
+Lumen Terminal 0.10.0 — 内置 Yazi 文件管理器和图片预览（Windows x64 开发版）
+
+新建 PowerShell 或 CMD 后直接输入：
+  yazi                   浏览当前文件夹
+  yazi "C:/照片目录"     浏览指定文件夹（中文、空格路径请加引号）
+
+↑/↓ 或 j/k 选择文件，←/→ 或 h/l 进出目录，q 退出回到 Shell。
+选中图片就会自动预览，不必按 Enter；Enter 可能调用系统默认应用。
+PNG/JPEG/WebP 已实测；不需安装 Git 或配置 file.exe。内置 Yazi 26.9.1。
+系统 Yazi 配置不加载、不改写；只对 Lumen 子终端添加启动器 PATH。
+正常退出清理独立临时配置/图片缓存；强制关闭可能留下临时目录。
+Yazi 原生系统状态/日志仍按其默认规则存储，不是完整沙箱。
+不捆绑 HEIC/SVG/PDF/视频缩略图需要的额外解码工具。
+q 不改变父 Shell 的工作目录，若需切换请回到 Shell 使用 cd。
+请保留 yazi/、bin/、integrations/ 等全部随包目录。
+
+Shell 输入 exit 正常退出后，自动关闭窗格、合并分屏；浮窗也自动关闭。
+最后一个窗格退出后保留空工作区，可 Alt N 新建，不退出整个程序。
+从 Shell 内退出 nvim / Yazi 只返回 Shell，不关闭窗格。
+启动/连接错误、非零或未知退出码保留提示，可 Ctrl P → x 手动关闭。
+
+默认终端占满客户区，隐藏外围导航；平铺无标题栏，浮窗只有 19px 拖动条。
+Ctrl Shift H 恢复完整界面；Ctrl Shift P 打开操作面板；底部有当前模式提示。
+
+常用快捷键（→ 表示松开前缀后再按后一个键）：
+  Ctrl P → r / d       右分屏 / 下分屏
+  Alt N                新建窗格（浮窗显示时新增浮窗）
+  Alt F                显示 / 隐藏浮窗，没有浮窗则创建
+  Ctrl P → e           当前窗格浮动 / 平铺，进程不中断
+  Ctrl P → f           最大化 / 还原
+  Ctrl P → x           关闭窗格，Enter 确认、Esc 取消
+  Ctrl P → hjkl        焦点切换；也可直接 Alt hjkl / 方向键
+  Ctrl N → hjkl        向该边扩大；Shift hjkl 缩小；+/- 缩放
+  Ctrl H → hjkl        移动；平铺交换位置，浮窗移动
+  Ctrl T → n           新建标签及默认终端
+  Ctrl T → h/l, 1–8    切换标签；Tab 切上次标签
+  Ctrl T → r / x       重命名 / 关闭标签
+  Alt i / o            标签向左 / 向右排序
+  Ctrl P → z           显示 / 隐藏平铺标题
+  Esc / Enter          退出窗口操作模式
+  Ctrl G               按键透传开关；透传模式只有 Ctrl G 被拦截
+  Ctrl Shift S         保存布局；顶栏或操作面板中恢复
+
+Neovim 中使用 Ctrl P/N/H 等编辑器快捷键前，请 Ctrl G 切到透传模式。
+这里只对齐 Zellij 窗口管理键位，不提供 detach、同步输入或堆叠布局。
+Ctrl O 仍打开文件。旧版快捷键仍可用，以下侧栏/工具栏操作需先 Ctrl Shift H。
+
+双击 Lumen.exe。请保留完整目录，不要单独移动 exe。
+请从新版本目录启动，并新建终端；旧窗口不会自动更新。
+这一版实现 Lumen 自己的窗口管理，不依赖、不捆绑 Zellij。
+
+直接使用 Neovim（Lumen 内的 PowerShell / CMD）：
+  nvim                          打开空编辑器
+  nvim notes.md                 打开当前目录中的文件
+  nvim "C:/工作目录/笔记.md"     打开指定文件
+  公式和图片插件自动加载，不用复制初始化命令。
+  按 i 编辑，Esc 返回普通模式，:w 保存，:q 退出后回到 Shell。
+  默认不读取或修改系统 Neovim 配置，不改系统 PATH，不写 ShaDa/交换文件。
+  必须保留 bin/、nvim/、integrations/ 等完整目录，缺失时不会回退到系统 nvim。
+  如果此前在同一 PowerShell 手动定义了 nvim 函数，请新建一个终端再使用。
+
+浮动窗口：
+  Ctrl Alt N     新建默认 PowerShell 浮窗
+  Ctrl Alt F     当前终端浮动 / 停靠
+  Ctrl Alt H     隐藏 / 显示所有浮窗（后台进程继续运行）
+  Ctrl Alt ←/→   在可见终端间切换焦点
+  拖动标题栏移动；拖动四边或四角缩放。
+  双击标题栏最大化 / 还原，或使用标题栏按钮。
+  点击 ×，确认后只结束该终端。关闭整个应用会结束所有会话。
+  最多 8 个工作区，全应用共 8 个会话；侧栏可选择、置顶任意会话。
+  浮动、隐藏、停靠和缩放保留原来的 Shell/TUI，不会重启进程。
+
+每个浮窗都是一个独立的真实终端，可运行 nvim、Yazi、OpenCode 等工具。
+平铺与工作区：
+  Ctrl Alt V / S  对选中窗格左右 / 上下分屏，可继续嵌套。
+  拖动分隔条调整大小；双击窗格标题栏最大化 / 还原。
+  Ctrl Alt T     新建空工作区；点击顶部标签切换，双击名称重命名。
+  顶部下拉框可将当前终端移到另一工作区，不重启进程。
+  标签 × 确认后结束该工作区全部会话，不影响其他工作区。
+  保存按钮记录全部标签、分屏比例、浮窗位置和 Shell 类型。
+  本次运行中恢复布局保留原进程，多余会话保留为浮窗。
+  下次启动只恢复布局并创建新进程，不恢复命令、目录、输出或编辑状态。
+  垃圾桶只清除布局记录，不影响当前会话。只有一个本机布局槽位。
+
+非默认 Shell：先用「新建终端」选择配置，再按 Ctrl Alt F 浮动。
+Yazi 和 Neovim 已随包内置；OpenCode 仍需自行安装。
+
+原位公式和图片：
+1. 点击左侧「原位编辑示例」，打开干净配置的真实 Neovim。
+2. 按 i 编辑源码，Esc 后公式原位渲染。按 u 撤销。
+3. 输入 :18 并回车，再按 zt，查看文档里的原位图片。
+4. 按 Ctrl Alt F 即可把这个编辑器变为浮窗。
+5. :e C:/path/to/notes.md 打开自己的文档，:w 保存，:q! 放弃修改并退出。
+
+内置 Neovim v0.12.6 和 Microsoft ConPTY，不修改系统 Neovim/Zellij 配置。
+需要 Microsoft Edge WebView2 Runtime，无需 Node.js 或 Rust。
+
+命令行看图（在 Lumen 内部的 PowerShell 中）：
+& "$env:LUMEN_HOME/lumen-cli.exe" image "C:/path/to/plot.png" --protocol kitty --width 28
+& "$env:LUMEN_HOME/lumen-cli.exe" image "C:/path/to/plot.png" --protocol sixel --width 28
+
+每个窗口独立渲染和清理图片。负层级、索引色、动画保持可用。
+视频通过「打开文件」在侧栏预览。Ctrl Shift B 显示 / 隐藏侧栏。
+不会把所有 TUI 输出的 LaTeX 自动变成公式；Neovim 原位渲染使用配套插件。
+
+边界：这是应用内窗口，不能拖出为系统窗口。尚无 detach/attach 或跨重启进程恢复。
+当前只验证 Windows。WSL、Linux 和 macOS 暂缓。
+这是未签名的开发版，不是 Kitty/Zellij 全功能复刻，也不是安全沙箱。
+关闭前请先保存文件。完整边界与证据见 README.md 和 test-evidence/。

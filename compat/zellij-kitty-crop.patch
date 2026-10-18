@@ -1,0 +1,550 @@
+diff --git a/zellij-server/src/output/mod.rs b/zellij-server/src/output/mod.rs
+index ee2138f..e3da798 100644
+--- a/zellij-server/src/output/mod.rs
++++ b/zellij-server/src/output/mod.rs
+@@ -4,7 +4,7 @@ use crate::panes::Row;
+ 
+ use crate::panes::Selection;
+ use crate::{
+-    panes::kitty_graphics::store::{InternalImageId, KittyImageStore},
++    panes::kitty_graphics::store::{InternalImageId, KittyImageStore, KittyVariantKey},
+     panes::sixel::SixelImageStore,
+     panes::terminal_character::{AnsiCode, CharacterStyles},
+     panes::{LinkHandler, PaneId, TerminalCharacter, DEFAULT_STYLES, EMPTY_TERMINAL_CHARACTER},
+@@ -371,13 +371,13 @@ pub struct KittyChunkKey {
+ pub struct HostPlacementRecord {
+     pub host_image_id: u32,
+     pub host_placement_id: u32,
+-    pub image_key: (InternalImageId, Option<(u16, u16)>),
++    pub image_key: (InternalImageId, Option<KittyVariantKey>),
+     pub geometry: KittyImageChunk,
+ }
+ 
+ #[derive(Debug, Clone)]
+ pub struct HostKittyState {
+-    pub transmitted: HashMap<(InternalImageId, Option<(u16, u16)>), u32>,
++    pub transmitted: HashMap<(InternalImageId, Option<KittyVariantKey>), u32>,
+     pub live_placements: HashMap<KittyChunkKey, HostPlacementRecord>,
+     next_host_image_id: u32,
+     next_host_placement_id: u32,
+@@ -469,7 +469,7 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
+         host_state.live_placements.clear();
+         host_state.transmitted.clear();
+     }
+-    let mut freed: Vec<((InternalImageId, Option<(u16, u16)>), u32)> = host_state
++    let mut freed: Vec<((InternalImageId, Option<KittyVariantKey>), u32)> = host_state
+         .transmitted
+         .iter()
+         .filter(|(image_key, _)| kitty_image_store.get(image_key.0).is_none())
+@@ -542,18 +542,14 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
+             host_state.live_placements.remove(&key);
+         }
+         for (key, chunk) in current {
+-            let variant = if chunk.scaled_px.is_some() {
+-                Some(chunk.dest_cells)
+-            } else {
+-                None
+-            };
++            let variant = chunk.variant_key();
+             let image_key = (chunk.internal_image_id, variant);
+             let host_image_id = match host_state.transmitted.get(&image_key) {
+                 Some(host_image_id) => *host_image_id,
+                 None => {
+                     let raster_dims = match variant {
+-                        Some(cells) => {
+-                            match kitty_image_store.scaled_variant(chunk.internal_image_id, cells) {
++                        Some(key) => {
++                            match kitty_image_store.scaled_variant(chunk.internal_image_id, key) {
+                                 Some(_) => chunk.scaled_px,
+                                 None => None,
+                             }
+@@ -590,7 +586,15 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
+                 {
+                     continue;
+                 },
+-                Some((host_placement_id, _, _)) => host_placement_id,
++                Some((host_placement_id, _, old_image_id)) => {
++                    // Placement IDs are scoped to an image ID. A new crop or
++                    // pixel size uses a new host image; retire the old pair.
++                    if old_image_id != host_image_id {
++                        write!(out, "\u{1b}_Ga=d,q=2,d=i,i={},p={}\u{1b}\\", old_image_id, host_placement_id)
++                            .context(err_context)?;
++                    }
++                    host_placement_id
++                },
+                 None => {
+                     let host_placement_id = host_state.next_host_placement_id;
+                     host_state.next_host_placement_id += 1;
+diff --git a/zellij-server/src/output/unit/output_tests.rs b/zellij-server/src/output/unit/output_tests.rs
+index 928efad..4707a89 100644
+--- a/zellij-server/src/output/unit/output_tests.rs
++++ b/zellij-server/src/output/unit/output_tests.rs
+@@ -6,7 +6,7 @@ use crate::panes::kitty_graphics::parser::{
+     DecodedImage, KittyAction, KittyCommandParser, KittyFormat,
+ };
+ use crate::panes::kitty_graphics::store::{InternalImageId, KittyImageStore};
+-use crate::panes::sixel::SixelImageStore;
++use crate::panes::sixel::{PixelRect, SixelImageStore};
+ use crate::panes::terminal_character::AnsiCode;
+ use crate::panes::{LinkHandler, PaneId, Row, TerminalCharacter};
+ use crate::ClientId;
+@@ -1189,6 +1189,12 @@ fn kitty_chunk(
+         cell_offset_y: 0,
+         z_index: 0,
+         dest_cells: (3, 2),
++        source_crop: PixelRect {
++            x: 0,
++            y: 0,
++            width: 30,
++            height: 40,
++        },
+         scaled_px: None,
+         placement_uid,
+     }
+@@ -1283,6 +1289,36 @@ fn parse_kitty_placement_crops(output: &str) -> Vec<(usize, usize, usize, usize,
+     crops
+ }
+ 
++#[test]
++fn kitty_scaled_chunks_with_different_crops_transmit_separately() {
++    let parts = create_test_kitty_parts();
++    let internal = store_test_kitty_image(&parts.0, 20, 20);
++    let mut chunks = vec![];
++    for (cell_x, crop_x, fill) in [(0, 0, 1u8), (1, 10, 2u8)] {
++        let mut chunk = kitty_chunk(internal, cell_x as u64 + 1, cell_x, 0);
++        chunk.source_px_width = 10;
++        chunk.source_px_height = 20;
++        chunk.dest_cells = (1, 1);
++        chunk.scaled_px = Some((10, 20));
++        chunk.source_crop = PixelRect {
++            x: crop_x,
++            y: 0,
++            width: 10,
++            height: 20,
++        };
++        parts.0.borrow_mut().add_scaled_variant(
++            internal,
++            chunk.variant_key().unwrap(),
++            vec![fill; 10 * 20 * 4],
++        );
++        chunks.push(chunk);
++    }
++    let output = run_kitty_frame(&parts, chunks, None);
++    assert_eq!(output.matches("\u{1b}_Ga=t").count(), 2);
++    assert!(output.contains("i=2000000000,p=1,"));
++    assert!(output.contains("i=2000000001,p=2,"));
++}
++
+ #[test]
+ fn kitty_transmit_only_once_across_frames() {
+     let parts = create_test_kitty_parts();
+diff --git a/zellij-server/src/panes/kitty_graphics/grid_state.rs b/zellij-server/src/panes/kitty_graphics/grid_state.rs
+index 7a1d9f7..6342d79 100644
+--- a/zellij-server/src/panes/kitty_graphics/grid_state.rs
++++ b/zellij-server/src/panes/kitty_graphics/grid_state.rs
+@@ -1,5 +1,5 @@
+ use super::parser::{DecodedImage, KittyCommand, KittyError, KittyErrorCode};
+-use super::store::{InternalImageId, KittyImageStore};
++use super::store::{InternalImageId, KittyImageStore, KittyVariantKey};
+ use crate::panes::sixel::PixelRect;
+ use std::cell::RefCell;
+ use std::collections::HashMap;
+@@ -19,10 +19,21 @@ pub struct KittyImageChunk {
+     pub cell_offset_y: u32,
+     pub z_index: i32,
+     pub dest_cells: (u16, u16),
++    pub source_crop: PixelRect,
+     pub scaled_px: Option<(usize, usize)>,
+     pub placement_uid: u64,
+ }
+ 
++impl KittyImageChunk {
++    pub fn variant_key(&self) -> Option<KittyVariantKey> {
++        self.scaled_px.map(|scaled_px| KittyVariantKey {
++            dest_cells: self.dest_cells,
++            source_rect: self.source_crop,
++            scaled_px,
++        })
++    }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct KittyVerticalAnchor {
+     pub canonical_line: usize,
+@@ -348,7 +359,16 @@ impl KittyGrid {
+             };
+             self.kitty_image_store.borrow_mut().add_scaled_variant(
+                 internal,
+-                dest_cells,
++                KittyVariantKey {
++                    dest_cells,
++                    scaled_px: (dst_w, dst_h),
++                    source_rect: PixelRect {
++                        x: source_x,
++                        y: source_y as isize,
++                        width: source_w,
++                        height: source_h,
++                    },
++                },
+                 scaled_bytes,
+             );
+         }
+@@ -881,7 +901,11 @@ impl KittyGrid {
+                     if let Some(scaled_bytes) = scaled_bytes {
+                         self.kitty_image_store.borrow_mut().add_scaled_variant(
+                             internal,
+-                            dest_cells,
++                            KittyVariantKey {
++                                dest_cells,
++                                source_rect,
++                                scaled_px: (dest_cells.0 as usize * character_cell_size.width, dest_cells.1 as usize * character_cell_size.height),
++                            },
+                             scaled_bytes,
+                         );
+                     }
+@@ -1063,6 +1087,7 @@ impl KittyGrid {
+                             cell_offset_y: placement.cell_offset.1,
+                             z_index: placement.z_index,
+                             dest_cells: placement.dest_cells,
++                            source_crop: placement.source_rect,
+                             scaled_px: placement.scaled_px,
+                             placement_uid: placement.placement_uid,
+                         });
+diff --git a/zellij-server/src/panes/kitty_graphics/store.rs b/zellij-server/src/panes/kitty_graphics/store.rs
+index f41966d..04e0f26 100644
+--- a/zellij-server/src/panes/kitty_graphics/store.rs
++++ b/zellij-server/src/panes/kitty_graphics/store.rs
+@@ -2,18 +2,28 @@ use base64::engine::general_purpose::STANDARD as BASE64_ENCODER;
+ use base64::engine::Engine as _;
+ 
+ use super::parser::{DecodedImage, KittyError, KittyErrorCode, KittyFormat};
++use crate::panes::sixel::PixelRect;
+ use std::collections::HashMap;
+ 
+ pub const DEFAULT_KITTY_STORE_QUOTA_BYTES: usize = 335_544_320;
+ 
+ pub type InternalImageId = u64;
+ 
++// Placements scaled to the same cell size may crop different source regions of one image.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
++pub struct KittyVariantKey {
++    pub dest_cells: (u16, u16),
++    pub source_rect: PixelRect,
++    // Font/DPI changes can keep the cell count while changing actual pixels.
++    pub scaled_px: (usize, usize),
++}
++
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct KittyImage {
+     pub rgba: Vec<u8>,
+     pub width: u32,
+     pub height: u32,
+-    pub scaled_variants: HashMap<(u16, u16), Vec<u8>>,
++    pub scaled_variants: HashMap<KittyVariantKey, Vec<u8>>,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -21,7 +31,7 @@ struct StoredImage {
+     image: KittyImage,
+     refcount: usize,
+     lru_stamp: u64,
+-    base64_cache: HashMap<Option<(u16, u16)>, String>,
++    base64_cache: HashMap<Option<KittyVariantKey>, String>,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -93,10 +103,10 @@ impl KittyImageStore {
+     pub fn get(&self, id: InternalImageId) -> Option<&KittyImage> {
+         self.images.get(&id).map(|stored| &stored.image)
+     }
+-    pub fn scaled_variant(&self, id: InternalImageId, cells: (u16, u16)) -> Option<&[u8]> {
++    pub fn scaled_variant(&self, id: InternalImageId, key: KittyVariantKey) -> Option<&[u8]> {
+         self.images
+             .get(&id)
+-            .and_then(|stored| stored.image.scaled_variants.get(&cells))
++            .and_then(|stored| stored.image.scaled_variants.get(&key))
+             .map(|bytes| bytes.as_slice())
+     }
+     pub fn touch(&mut self, id: InternalImageId) {
+@@ -132,21 +142,26 @@ impl KittyImageStore {
+     pub fn base64_for(
+         &mut self,
+         id: InternalImageId,
+-        variant: Option<(u16, u16)>,
++        variant: Option<KittyVariantKey>,
+     ) -> Option<String> {
+         let stored = self.images.get_mut(&id)?;
+         if let Some(cached) = stored.base64_cache.get(&variant) {
+             return Some(cached.clone());
+         }
+         let bytes = match variant {
+-            Some(cells) => stored.image.scaled_variants.get(&cells)?,
++            Some(key) => stored.image.scaled_variants.get(&key)?,
+             None => &stored.image.rgba,
+         };
+         let encoded = BASE64_ENCODER.encode(bytes);
+         stored.base64_cache.insert(variant, encoded.clone());
+         Some(encoded)
+     }
+-    pub fn add_scaled_variant(&mut self, id: InternalImageId, cells: (u16, u16), bytes: Vec<u8>) {
++    pub fn add_scaled_variant(
++        &mut self,
++        id: InternalImageId,
++        key: KittyVariantKey,
++        bytes: Vec<u8>,
++    ) {
+         let lru_stamp = self.bump_lru();
+         let inserted = match self.images.get_mut(&id) {
+             Some(stored) => {
+@@ -154,10 +169,10 @@ impl KittyImageStore {
+                 let old_len = stored
+                     .image
+                     .scaled_variants
+-                    .insert(cells, bytes)
++                    .insert(key, bytes)
+                     .map(|old| old.len())
+                     .unwrap_or(0);
+-                stored.base64_cache.remove(&Some(cells));
++                stored.base64_cache.remove(&Some(key));
+                 stored.lru_stamp = lru_stamp;
+                 Some((old_len, new_len))
+             },
+diff --git a/zellij-server/src/panes/kitty_graphics/unit/store_tests.rs b/zellij-server/src/panes/kitty_graphics/unit/store_tests.rs
+index 28397d4..f77131b 100644
+--- a/zellij-server/src/panes/kitty_graphics/unit/store_tests.rs
++++ b/zellij-server/src/panes/kitty_graphics/unit/store_tests.rs
+@@ -98,17 +98,56 @@ fn byte_accounting_matches_hand_computed_total_with_scaled_variants() {
+     let mut store = KittyImageStore::default();
+     let id_a = store.store_image(rgba_image(10, 10)).unwrap();
+     let id_b = store.store_image(rgba_image(4, 5)).unwrap();
+-    store.add_scaled_variant(id_a, (3, 2), vec![0; 120]);
+-    store.add_scaled_variant(id_a, (5, 4), vec![0; 60]);
+-    store.add_scaled_variant(id_a, (3, 2), vec![0; 100]);
++    store.add_scaled_variant(id_a, variant_key((3, 2), 0), vec![0; 120]);
++    store.add_scaled_variant(id_a, variant_key((5, 4), 0), vec![0; 60]);
++    store.add_scaled_variant(id_a, variant_key((3, 2), 0), vec![0; 100]);
+     assert_eq!(store.total_bytes(), 640);
+-    assert_eq!(store.scaled_variant(id_a, (3, 2)).unwrap().len(), 100);
++    assert_eq!(
++        store
++            .scaled_variant(id_a, variant_key((3, 2), 0))
++            .unwrap()
++            .len(),
++        100
++    );
+     store.free(id_a);
+     assert_eq!(store.total_bytes(), 80);
+     store.free(id_b);
+     assert_eq!(store.total_bytes(), 0);
+ }
+ 
++fn variant_key(dest_cells: (u16, u16), source_x: usize) -> KittyVariantKey {
++    KittyVariantKey {
++        dest_cells,
++        scaled_px: (dest_cells.0 as usize * 10, dest_cells.1 as usize * 20),
++        source_rect: PixelRect {
++            x: source_x,
++            y: 0,
++            width: 10,
++            height: 10,
++        },
++    }
++}
++
++#[test]
++fn variants_with_same_cells_but_different_crops_are_kept_apart() {
++    let mut store = KittyImageStore::default();
++    let id = store.store_image(rgba_image(20, 10)).unwrap();
++    store.add_scaled_variant(id, variant_key((1, 1), 0), vec![1; 40]);
++    store.add_scaled_variant(id, variant_key((1, 1), 10), vec![2; 40]);
++    assert_eq!(
++        store.scaled_variant(id, variant_key((1, 1), 0)).unwrap()[0],
++        1
++    );
++    assert_eq!(
++        store.scaled_variant(id, variant_key((1, 1), 10)).unwrap()[0],
++        2
++    );
++    assert_ne!(
++        store.base64_for(id, Some(variant_key((1, 1), 0))),
++        store.base64_for(id, Some(variant_key((1, 1), 10)))
++    );
++}
++
+ #[test]
+ fn remove_placement_ref_keeps_data_but_makes_image_evictable() {
+     let mut store = KittyImageStore::with_quota(1000);
+diff --git a/zellij-server/src/panes/unit/grid_tests.rs b/zellij-server/src/panes/unit/grid_tests.rs
+index fa221da..458bfb6 100644
+--- a/zellij-server/src/panes/unit/grid_tests.rs
++++ b/zellij-server/src/panes/unit/grid_tests.rs
+@@ -6595,7 +6595,9 @@ fn ui_component_flag_prefixes_parse_order_independently() {
+     }
+ }
+ 
+-use crate::panes::kitty_graphics::{InterceptorResult, KittyApcInterceptor, KittyHostSupport};
++use crate::panes::kitty_graphics::{
++    InterceptorResult, KittyApcInterceptor, KittyHostSupport, KittyPlacement, KittyVariantKey,
++};
+ use crate::panes::sixel::PixelRect;
+ 
+ const KITTY_PNG_2X2: [u8; 75] = [
+@@ -7250,7 +7252,19 @@ fn kitty_c_r_scaling_produces_exact_cell_rect_and_variant() {
+     assert_eq!(
+         kitty_image_store
+             .borrow()
+-            .scaled_variant(internal_id, (3, 2))
++            .scaled_variant(
++                internal_id,
++                KittyVariantKey {
++                    dest_cells: (3, 2),
++                    scaled_px: (30, 40),
++                    source_rect: PixelRect {
++                        x: 0,
++                        y: 0,
++                        width: 10,
++                        height: 10,
++                    },
++                },
++            )
+             .unwrap()
+             .len(),
+         30 * 40 * 4
+@@ -7317,6 +7331,137 @@ fn kitty_yazi_kgpold_stream_roundtrip() {
+     assert_eq!(kitty_image_store.borrow().image_count(), 0);
+ }
+ 
++fn scaled_bytes_for(store: &KittyImageStore, placement: &KittyPlacement) -> Vec<u8> {
++    let key = KittyVariantKey {
++        dest_cells: placement.dest_cells,
++        source_rect: placement.source_rect,
++        scaled_px: placement.scaled_px.unwrap(),
++    };
++    store
++        .scaled_variant(placement.internal_id, key)
++        .unwrap()
++        .to_vec()
++}
++
++#[test]
++fn kitty_per_cell_scaled_placements_keep_their_own_crop() {
++    // yazi >= 26.9.1 transmits once, then places each cell with its own crop and c=1,r=1
++    let (mut grid, kitty_image_store) = new_kitty_grid(20, 40);
++    let mut vte_parser = vte::Parser::new();
++    let mut interceptor = KittyApcInterceptor::new();
++    let red = [255, 0, 0];
++    let blue = [0, 0, 255];
++    let raster: Vec<u8> = (0..20 * 20)
++        .flat_map(|i| if i % 20 < 10 { red } else { blue })
++        .collect();
++    let mut stream = Vec::new();
++    stream.extend_from_slice(&kitty_apc("q=2,a=t,i=7,f=24,s=20,v=20", &raster));
++    stream.extend_from_slice(b"\x1b[1;1H");
++    stream.extend_from_slice(&kitty_apc(
++        "q=2,a=p,i=7,p=1,x=0,y=0,w=10,h=20,c=1,r=1,z=-1,C=1",
++        b"",
++    ));
++    stream.extend_from_slice(b"\x1b[1;2H");
++    stream.extend_from_slice(&kitty_apc(
++        "q=2,a=p,i=7,p=2,x=10,y=0,w=10,h=20,c=1,r=1,z=-1,C=1",
++        b"",
++    ));
++    feed_kitty_bytes(&mut grid, &mut vte_parser, &mut interceptor, &stream);
++    assert_eq!(grid.kitty_placement_count(), 2);
++    let store = kitty_image_store.borrow();
++    let mut placements = grid.kitty_placements().to_vec();
++    placements.sort_by_key(|placement| placement.placement_id);
++    let left = scaled_bytes_for(&store, &placements[0]);
++    let right = scaled_bytes_for(&store, &placements[1]);
++    assert_eq!(
++        &left[..4],
++        &[255, 0, 0, 255],
++        "left cell must show the red crop"
++    );
++    assert_eq!(
++        &right[..4],
++        &[0, 0, 255, 255],
++        "right cell must show the blue crop"
++    );
++}
++
++#[test]
++fn kitty_explicit_placement_ids_render_move_and_delete() {
++    // repro from https://github.com/zellij-org/zellij/issues/5573
++    let (mut grid, kitty_image_store) = new_kitty_grid(20, 40);
++    let mut vte_parser = vte::Parser::new();
++    let mut interceptor = KittyApcInterceptor::new();
++    let place = |row: usize, col: usize, p: u32, x: u32, y: u32| {
++        let mut bytes = format!("\x1b[{};{}H", row, col).into_bytes();
++        bytes.extend_from_slice(
++            format!(
++                "\x1b_Gq=2,a=p,i=42,p={},x={},y={},w=1,h=1,c=1,r=1,z=-1,C=1\x1b\\",
++                p, x, y
++            )
++            .as_bytes(),
++        );
++        bytes
++    };
++    let mut stream = b"\x1b_Gq=2,a=t,i=42,f=24,s=2,v=2,m=0;/wAAAP8AAAD/////\x1b\\".to_vec();
++    stream.extend(place(1, 1, 1, 0, 0));
++    stream.extend(place(1, 2, 2, 1, 0));
++    stream.extend(place(2, 1, 3, 0, 1));
++    stream.extend(place(2, 2, 4, 1, 1));
++    feed_kitty_bytes(&mut grid, &mut vte_parser, &mut interceptor, &stream);
++
++    let colors = |grid: &Grid| -> Vec<(u32, [u8; 4])> {
++        let store = kitty_image_store.borrow();
++        let mut colors: Vec<(u32, [u8; 4])> = grid
++            .kitty_placements()
++            .iter()
++            .map(|placement| {
++                let bytes = scaled_bytes_for(&store, placement);
++                (placement.placement_id, bytes[..4].try_into().unwrap())
++            })
++            .collect();
++        colors.sort_by_key(|(p, _)| *p);
++        colors
++    };
++    assert_eq!(
++        colors(&grid),
++        vec![
++            (1, [255, 0, 0, 255]),
++            (2, [0, 255, 0, 255]),
++            (3, [0, 0, 255, 255]),
++            (4, [255, 255, 255, 255]),
++        ]
++    );
++
++    feed_kitty_bytes(
++        &mut grid,
++        &mut vte_parser,
++        &mut interceptor,
++        &place(4, 4, 1, 0, 0),
++    );
++    assert_eq!(grid.kitty_placement_count(), 4);
++    let moved = grid
++        .kitty_placements()
++        .iter()
++        .find(|placement| placement.placement_id == 1)
++        .unwrap();
++    assert_eq!((moved.display_rect.x, moved.display_rect.y), (30, 60));
++
++    feed_kitty_bytes(
++        &mut grid,
++        &mut vte_parser,
++        &mut interceptor,
++        b"\x1b_Gq=2,a=d,d=i,i=42,p=2\x1b\\",
++    );
++    assert_eq!(
++        colors(&grid),
++        vec![
++            (1, [255, 0, 0, 255]),
++            (3, [0, 0, 255, 255]),
++            (4, [255, 255, 255, 255]),
++        ]
++    );
++}
++
+ #[test]
+ fn kitty_csi_2j_clears_placements() {
+     let (mut grid, kitty_image_store) = new_kitty_grid(20, 40);
