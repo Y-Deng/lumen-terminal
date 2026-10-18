@@ -184,6 +184,7 @@ impl App {
     }
     fn write(&mut self, id: Id, bytes: Vec<u8>) {
         if let Some(p) = self.panes.get_mut(&id) {
+            p.core.formulas.clear();
             p.core.term.scroll_display(Scroll::Bottom);
             if let Some(s) = &p.session {
                 if let Err(e) = s.write(bytes) {
@@ -205,6 +206,8 @@ impl App {
             Message::Tick => {
                 let mut closed = vec![];
                 for (&id, pane) in &mut self.panes {
+                    pane.core.formulas.poll();
+                    pane.core.graphics.tick(std::time::Instant::now());
                     let mut end = None;
                     if let Some(session) = &pane.session {
                         for _ in 0..32 {
@@ -226,7 +229,7 @@ impl App {
                         }
                     }
                     if let Some(code) = end {
-                        pane.core.graphics.clear();
+                        pane.core.clear_media();
                         pane.session = None;
                         if code == Some(0) && pane.error.is_none() {
                             closed.push(id);
@@ -671,7 +674,7 @@ impl App {
         tabs = tabs
             .push(button("+").padding([2, 8]).on_press(Message::NewTab))
             .push(Space::new().width(Length::Fill))
-            .push(text("LUMEN / ICED 0.1 PREVIEW").size(11));
+            .push(text("LUMEN / ICED 0.2 PREVIEW").size(11));
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
                 .width(Length::Fill)

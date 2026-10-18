@@ -41,6 +41,11 @@ impl Session {
                     .into(),
             );
         }
+        if !std::fs::read_to_string(root.join("integrations/nvim/bootstrap.lua"))
+            .is_ok_and(|s| s.contains("LumenIced"))
+        {
+            return Err("Native Neovim integration missing. Use the complete Iced 0.2 portable package, not the stable runtime directory.".into());
+        }
         let mut cmd = match shell {
             "powershell" => {
                 let mut c = CommandBuilder::new("powershell.exe");
@@ -69,7 +74,7 @@ impl Session {
         );
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        // Do not impersonate Kitty or enable the Web-only Neovim formula plugin.
+        // Distinct identity activates only our bundled native Neovim integration.
         cmd.env("TERM_PROGRAM", "LumenIced");
         cmd.env("LUMEN_HOME", root);
         let pair = native_pty_system()

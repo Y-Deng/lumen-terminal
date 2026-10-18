@@ -1,7 +1,10 @@
-//! Bounded, frontend-independent graphics stream. Initial static-image subset.
-//! No file/shared-memory transport, animation or Unicode placeholder claims.
+//! Bounded native Kitty/SIXEL stream, placements, scroll clipping and animation.
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{collections::HashMap, io::Cursor};
+use std::{
+    collections::HashMap,
+    io::{Cursor, Read},
+    time::Instant,
+};
 
 const MAX_SEQUENCE: usize = 12 * 1024 * 1024;
 const MAX_PIXELS: usize = 4 * 1024 * 1024;
@@ -10,6 +13,7 @@ pub enum Token {
     Ansi(Vec<u8>),
     Kitty(Vec<u8>),
     Sixel(Vec<u8>),
+    Rich(Vec<u8>),
 }
 #[derive(Default)]
 pub struct Stream {
@@ -74,6 +78,11 @@ impl Stream {
                         } else {
                             tokens.push(Token::Ansi(seq));
                         }
+                    } else if self.state == 5 && seq.starts_with(b"\x1b]777;lumen;") {
+                        let end = seq.len() - if seq.ends_with(b"\x1b\\") { 2 } else { 1 };
+                        if seq.ends_with(b"\x1b\\") || seq.ends_with(&[7]) {
+                            tokens.push(Token::Rich(seq[12..end].to_vec()));
+                        }
                     } else {
                         tokens.push(Token::Ansi(seq));
                     }
@@ -103,19 +112,107 @@ pub struct Picture {
     pub columns: u32,
     pub rows: u32,
     pub z: i32,
+    pub placement: u32,
+    /// Visible slice in cell rows, relative to the original image anchor.
+    pub top: f32,
+    pub bottom: f32,
+}
+impl Picture {
+    pub fn cell_height(&self) -> f32 {
+        if self.rows > 0 {
+            self.rows as f32
+        } else if self.columns > 0 {
+            self.columns as f32 * 9. * self.height as f32 / self.width as f32 / 20.
+        } else {
+            self.height as f32 / 20.
+        }
+    }
 }
 #[derive(Default)]
 pub struct Graphics {
     pub pictures: Vec<Picture>,
-    images: HashMap<u32, (u32, u32, Vec<u8>)>,
+    images: HashMap<u32, crate::animation::Animation>,
     pending: Option<(HashMap<String, String>, Vec<u8>)>,
     next_id: u32,
     pub errors: usize,
 }
-fn number(p: &HashMap<String, String>, key: &str, default: u32) -> u32 {
+pub(crate) fn number(p: &HashMap<String, String>, key: &str, default: u32) -> u32 {
     p.get(key).and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 impl Graphics {
+    pub fn tick(&mut self, now: Instant) {
+        let mut changed = Vec::new();
+        for (&id, im) in &mut self.images {
+            if im.tick(now) {
+                changed.push(id);
+            }
+        }
+        for id in changed {
+            self.refresh(id);
+        }
+    }
+    fn refresh(&mut self, id: u32) {
+        if let Some(image) = self.images.get(&id) {
+            for p in &mut self.pictures {
+                if p.id == id {
+                    p.handle = image.handle();
+                    p.width = image.width;
+                    p.height = image.height;
+                }
+            }
+        }
+    }
+    /// Split at scrolling margins; full main-screen scroll retains history.
+    pub fn scroll(&mut self, start: i32, end: i32, delta: i32, history: bool) {
+        if delta == 0 || start >= end {
+            return;
+        }
+        let mut out = Vec::new();
+        for im in self.pictures.drain(..) {
+            let height = im.cell_height();
+            let top = im.row as f32 + im.top;
+            let bottom = im.row as f32 + im.bottom.min(height);
+            if history && delta < 0 {
+                let mut im = im;
+                im.row += delta;
+                if im.row as f32 + im.bottom.min(height) > -5000. {
+                    out.push(im);
+                }
+                continue;
+            }
+            let lo = top.max(start as f32);
+            let hi = bottom.min(end as f32);
+            if lo >= hi {
+                out.push(im);
+                continue;
+            }
+            if top < lo {
+                let mut part = im.clone();
+                part.bottom = lo - im.row as f32;
+                out.push(part);
+            }
+            if bottom > hi {
+                let mut part = im.clone();
+                part.top = hi - im.row as f32;
+                part.bottom = bottom - im.row as f32;
+                out.push(part);
+            }
+            let mut moved = im;
+            moved.top = lo - moved.row as f32;
+            moved.bottom = hi - moved.row as f32;
+            moved.row += delta;
+            moved.top = moved.top.max(start as f32 - moved.row as f32);
+            moved.bottom = moved.bottom.min(end as f32 - moved.row as f32);
+            if moved.top < moved.bottom {
+                out.push(moved);
+            }
+        }
+        if out.len() > 256 {
+            out.drain(..out.len() - 256);
+        }
+        out.sort_by_key(|im| im.z);
+        self.pictures = out;
+    }
     pub fn clear(&mut self) {
         self.pictures.clear();
         self.images.clear();
@@ -126,17 +223,15 @@ impl Graphics {
     }
     pub fn erase_line(&mut self, row: i32, start: usize, end: usize) {
         self.pictures.retain(|im| {
-            let rows = if im.rows > 0 {
-                im.rows
-            } else {
-                im.height.div_ceil(20)
-            } as i32;
             let cols = if im.columns > 0 {
                 im.columns
             } else {
                 im.width.div_ceil(9)
             } as usize;
-            !(row >= im.row && row < im.row + rows && end >= im.column && start < im.column + cols)
+            !((row as f32 + 1.) > im.row as f32 + im.top
+                && (row as f32) < im.row as f32 + im.bottom.min(im.cell_height())
+                && end >= im.column
+                && start < im.column + cols)
         });
     }
     pub fn kitty(&mut self, bytes: &[u8], column: usize, row: i32) -> Option<Vec<u8>> {
@@ -150,6 +245,40 @@ impl Graphics {
         let action = p.get("a").map(String::as_str).unwrap_or("t").to_owned();
         let id = number(&p, "i", 0);
         let quiet = number(&p, "q", 0);
+        if action == "a"
+            || action == "c"
+            || (action == "d" && p.get("d").is_some_and(|s| s == "f" || s == "F"))
+        {
+            let result = (|| -> Result<(), String> {
+                let image = self.images.get_mut(&id).ok_or("ENOENT:image")?;
+                if action == "a" {
+                    image.control(&p, Instant::now())?;
+                } else if action == "c" {
+                    image.compose(&p)?;
+                } else if image.delete_frame(number(&p, "r", 1) as usize)?
+                    && p.get("d").is_some_and(|s| s == "F")
+                {
+                    self.images.remove(&id);
+                    self.pictures.retain(|im| im.id != id);
+                }
+                self.refresh(id);
+                Ok(())
+            })();
+            if result.is_err() {
+                self.errors += 1;
+            }
+            return if quiet >= 2 || (quiet == 1 && result.is_ok()) {
+                None
+            } else {
+                Some(
+                    format!(
+                        "\x1b_Gi={id};{}\x1b\\",
+                        result.err().unwrap_or_else(|| "OK".into())
+                    )
+                    .into_bytes(),
+                )
+            };
+        }
         if action == "d" {
             match p.get("d").map(String::as_str).unwrap_or("a") {
                 "a" | "A" => {
@@ -159,8 +288,13 @@ impl Graphics {
                     }
                 }
                 "i" | "I" => {
-                    self.pictures.retain(|im| im.id != id);
-                    if p.get("d").is_some_and(|d| d == "I") {
+                    self.pictures.retain(|im| {
+                        im.id != id
+                            || (number(&p, "p", 0) != 0 && im.placement != number(&p, "p", 0))
+                    });
+                    if p.get("d").is_some_and(|d| d == "I")
+                        && !self.pictures.iter().any(|im| im.id == id)
+                    {
                         self.images.remove(&id);
                     }
                 }
@@ -195,17 +329,28 @@ impl Graphics {
         let mut id = number(&p, "i", 0);
         let quiet = number(&p, "q", 0);
         let result = (|| -> Result<(), String> {
-            if !matches!(action, "t" | "T" | "q" | "p") {
-                return Err("ENOTSUP:animation/action".into());
+            if !matches!(action, "t" | "T" | "q" | "p" | "f") {
+                return Err("ENOTSUP:action".into());
             }
             if number(&p, "U", 0) != 0
-                || p.contains_key("o")
+                || p.get("o").is_some_and(|s| s != "z")
                 || p.get("t").is_some_and(|v| v != "d")
             {
                 return Err("ENOTSUP:transport/compression/placeholders".into());
             }
             if action != "p" {
-                let raw = STANDARD.decode(&data).map_err(|_| "EINVAL:base64")?;
+                let mut raw = STANDARD.decode(&data).map_err(|_| "EINVAL:base64")?;
+                if p.get("o").is_some_and(|s| s == "z") {
+                    let mut decoded = Vec::new();
+                    flate2::read::ZlibDecoder::new(raw.as_slice())
+                        .take((MAX_PIXELS * 4 + 1) as u64)
+                        .read_to_end(&mut decoded)
+                        .map_err(|_| "EINVAL:zlib")?;
+                    if decoded.len() > MAX_PIXELS * 4 {
+                        return Err("E2BIG:zlib".into());
+                    }
+                    raw = decoded;
+                }
                 let (w, h, rgba) = match number(&p, "f", 32) {
                     100 => decode_image(&raw)?,
                     f @ (24 | 32) => {
@@ -233,35 +378,47 @@ impl Graphics {
                     self.next_id = self.next_id.wrapping_add(1).max(1);
                     id = self.next_id;
                 }
-                let total: usize = self
-                    .images
-                    .iter()
-                    .filter(|(i, _)| **i != id)
-                    .map(|(_, (_, _, v))| v.len())
-                    .sum();
-                if total + rgba.len() > MAX_STORE
-                    || (!self.images.contains_key(&id) && self.images.len() >= 64)
-                {
-                    return Err("ENOMEM:image limit".into());
+                let total: usize = self.images.values().map(|im| im.bytes()).sum();
+                if action == "f" {
+                    let image = self.images.get_mut(&id).ok_or("ENOENT:image")?;
+                    if total + image.width as usize * image.height as usize * 8 > MAX_STORE {
+                        return Err("ENOMEM:frame limit".into());
+                    }
+                    image.add(&p, w, h, rgba)?;
+                    self.refresh(id);
+                } else {
+                    let old = self.images.get(&id).map_or(0, |im| im.bytes());
+                    if total - old + rgba.len() * 2 > MAX_STORE
+                        || (!self.images.contains_key(&id) && self.images.len() >= 64)
+                    {
+                        return Err("ENOMEM:image limit".into());
+                    }
+                    self.images
+                        .insert(id, crate::animation::Animation::new(w, h, rgba));
+                    self.refresh(id);
                 }
-                self.images.insert(id, (w, h, rgba));
             }
             if matches!(action, "T" | "p") {
-                let (w, h, rgba) = self.images.get(&id).ok_or("ENOENT:image")?;
-                self.pictures.retain(|im| im.id != id);
+                let image = self.images.get(&id).ok_or("ENOENT:image")?;
+                let (w, h) = (image.width, image.height);
+                self.pictures
+                    .retain(|im| im.id != id || im.placement != number(&p, "p", 0));
                 if self.pictures.len() >= 64 {
                     return Err("ENOMEM:placement limit".into());
                 }
                 self.pictures.push(Picture {
                     id,
-                    handle: iced::advanced::image::Handle::from_rgba(*w, *h, rgba.clone()),
-                    width: *w,
-                    height: *h,
+                    handle: image.handle(),
+                    width: w,
+                    height: h,
                     column,
                     row,
                     columns: number(&p, "c", 0),
                     rows: number(&p, "r", 0),
                     z: p.get("z").and_then(|v| v.parse().ok()).unwrap_or(0),
+                    placement: number(&p, "p", 0),
+                    top: 0.,
+                    bottom: f32::INFINITY,
                 });
                 self.pictures.sort_by_key(|im| im.z);
             }
@@ -279,7 +436,7 @@ impl Graphics {
     pub fn sixel(&mut self, bytes: &[u8], column: usize, row: i32) {
         match decode_sixel(bytes) {
             Ok((w, h, pixels)) => {
-                // Initial sixel policy replaces an overlapping placement, bounded to 8.
+                // Client-driven SIXEL animation replaces the previous frame at this anchor.
                 self.pictures
                     .retain(|im| im.row != row || im.column != column);
                 if self.pictures.len() >= 8 {
@@ -295,6 +452,9 @@ impl Graphics {
                     columns: 0,
                     rows: 0,
                     z: 0,
+                    placement: 0,
+                    top: 0.,
+                    bottom: f32::INFINITY,
                 });
             }
             Err(_) => self.errors += 1,
@@ -417,6 +577,56 @@ fn read_number(bytes: &[u8], i: &mut usize) -> Result<Option<usize>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chunked_rich_frame_is_not_terminal_text() {
+        let input = b"a\x1b]777;lumen;e30=\x07z";
+        for cut in 0..input.len() {
+            let mut stream = Stream::default();
+            let mut t = stream.feed(&input[..cut]);
+            t.extend(stream.feed(&input[cut..]));
+            assert_eq!(
+                t.iter()
+                    .filter(|v| matches!(v,Token::Rich(v) if v==b"e30="))
+                    .count(),
+                1
+            );
+        }
+    }
+    #[test]
+    fn animated_frames_chunking_control_delete_and_placements() {
+        let mut g = Graphics::default();
+        g.kitty(b"a=T,i=7,f=24,s=1,v=1,c=12,r=6;/wAA", 0, 0);
+        let original = g.pictures[0].handle.clone();
+        g.kitty(b"a=f,i=7,f=24,s=1,v=1,z=50,m=1;AP", 0, 0);
+        g.kitty(b"a=f,m=0;8A", 0, 0);
+        assert_eq!(g.images[&7].frames.len(), 2);
+        g.kitty(b"a=p,i=7,p=2,c=10,r=5", 12, 0);
+        assert_eq!(g.pictures.len(), 2);
+        g.kitty(b"a=a,i=7,s=3,v=2", 0, 0);
+        g.tick(Instant::now());
+        assert_ne!(g.pictures[0].handle, original);
+        assert_eq!(g.pictures[0].handle, g.pictures[1].handle);
+        g.kitty(b"a=d,i=7,d=f,r=2", 0, 0);
+        assert_eq!(g.images[&7].frames.len(), 1);
+        g.kitty(b"a=d,i=7,d=I", 0, 0);
+        assert!(g.pictures.is_empty());
+        assert!(g.images.is_empty());
+    }
+    #[test]
+    fn compressed_rgb_uses_bounded_inflate() {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&[255, 0, 0]).unwrap();
+        let payload = STANDARD.encode(z.finish().unwrap());
+        let mut g = Graphics::default();
+        g.kitty(
+            format!("a=T,i=1,f=24,s=1,v=1,o=z;{payload}").as_bytes(),
+            0,
+            0,
+        );
+        assert_eq!(g.pictures.len(), 1);
+        assert_eq!(g.errors, 0);
+    }
     #[test]
     fn every_split_preserves_graphics_and_utf8() {
         let sample = "中\x1b_Ga=q,i=42,f=24,s=1,v=1;AAAA\x1b\\后".as_bytes();

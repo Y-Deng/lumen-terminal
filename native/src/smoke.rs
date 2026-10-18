@@ -51,9 +51,14 @@ impl Smoke {
             .and_then(window::screenshot)
             .map(move |s| Message::Screenshot(path.clone(), s))
     }
+    fn emit(&self, app: &mut App, bytes: &[u8]) {
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let _=app.update(Message::Write(1,format!("[Console]::Write([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data}')))\r").into_bytes()));
+    }
     fn finish(&mut self, app: &mut App, error: Option<String>) -> Task<Message> {
         self.finished = true;
-        let panes:Vec<_>=app.panes.iter().map(|(id,p)|serde_json::json!({"id":id,"pid":p.session.as_ref().and_then(|s|s.pid),"text":p.core.plain_text(),"images":p.core.graphics.pictures.len(),"graphicsErrors":p.core.graphics.errors,"error":p.error})).collect();
+        let panes:Vec<_>=app.panes.iter().map(|(id,p)|serde_json::json!({"id":id,"pid":p.session.as_ref().and_then(|s|s.pid),"text":p.core.plain_text(),"images":p.core.graphics.pictures.len(),"graphicsErrors":p.core.graphics.errors,"formulas":p.core.formulas.overlays.len(),"formulaErrors":p.core.formulas.errors,"error":p.error})).collect();
         let report = serde_json::json!({"passed":self.passed,"failure":error,"stage":self.stage,"panes":panes,"osKeyboardAndImeTested":false,"renderer":"Iced/wgpu (no WebView)","coloredPixels":self.colored_pixels});
         std::fs::write(
             self.dir.join("result.json"),
@@ -312,6 +317,177 @@ impl Smoke {
                 let _ = app.update(Message::Zoom);
                 let _ = app.update(Message::Zoom);
                 self.pass("Zoom toggling uses the same retained terminal process");
+                self.pid = app.panes[&1].session.as_ref().and_then(|s| s.pid);
+                let path = self
+                    .dir
+                    .join("math.md")
+                    .to_string_lossy()
+                    .replace('\'', "''");
+                let _ = app.update(Message::Write(1, format!("nvim '{path}'\r").into_bytes()));
+                self.next();
+            }
+            22 if delay && alt && app.panes[&1].core.formulas.overlays.len() >= 4 => {
+                self.pass(
+                    "Real isolated Neovim emits four LaTeX blocks rendered natively by MiTeX/Typst",
+                );
+                self.next();
+                return self.capture("08-native-neovim-math.png");
+            }
+            23 if delay => {
+                let _ = app.update(Message::Write(1, b"i".to_vec()));
+                if !app.panes[&1].core.formulas.overlays.is_empty() {
+                    return self.finish(app, Some("Input did not hide stale math".into()));
+                }
+                self.next();
+            }
+            24 if delay && app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.pass("Insert mode exposes editable source instead of covering the editor");
+                let _ = app.update(Message::Write(
+                    1,
+                    b"\x1b:call setline(3, '$$\\frac{a-b}{c}$$')\r".to_vec(),
+                ));
+                self.next();
+            }
+            25 if delay
+                && app.panes[&1].core.formulas.overlays.len() >= 4
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.item.source.contains("a-b")) =>
+            {
+                self.pass(
+                    "Editing a real Neovim buffer refreshes the formula on return to normal mode",
+                );
+                let _ = app.update(Message::Float);
+                self.next();
+            }
+            26 if delay && !app.panes[&1].core.formulas.overlays.is_empty() => {
+                if self.pid != app.panes[&1].session.as_ref().and_then(|s| s.pid) {
+                    return self.finish(app, Some("Math float restarted shell".into()));
+                }
+                self.pass("Formula overlays re-anchor after float and PTY resize without restarting Neovim");
+                self.next();
+                return self.capture("09-native-math-float.png");
+            }
+            27 if delay => {
+                let _ = app.update(Message::Float);
+                let _ = app.update(Message::Write(1, b"G".to_vec()));
+                self.next();
+            }
+            28 if delay && app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.pass("Neovim viewport scrolling removes offscreen formulas");
+                let _ = app.update(Message::Write(1, b"gg".to_vec()));
+                self.next();
+            }
+            29 if delay && app.panes[&1].core.formulas.overlays.len() >= 4 => {
+                let _ = app.update(Message::Write(1, b":q!\r".to_vec()));
+                self.next();
+            }
+            30 if delay && !alt && app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.pass("Neovim exit clears native formulas and preserves the parent Shell");
+                self.emit(app,b"\x1b[2J\x1b[3;3H\x1b_Ga=T,i=202,f=24,s=1,v=1,c=12,r=6,q=2;/wAA\x1b\\\x1b_Ga=f,i=202,f=24,s=1,v=1,z=2000,q=2;AP8A\x1b\\\x1b_Ga=a,i=202,r=1,z=2000,s=3,v=2,q=2\x1b\\");
+                self.next();
+            }
+            31 if delay
+                && app.panes[&1]
+                    .core
+                    .graphics
+                    .pictures
+                    .iter()
+                    .any(|p| p.id == 202) =>
+            {
+                self.next();
+                return self.capture("10-native-animation-red.png");
+            }
+            32 if self.since.elapsed() > Duration::from_millis(2200) => {
+                if self.colored_pixels < 5000 {
+                    return self
+                        .finish(app, Some("Animation initial red frame not visible".into()));
+                }
+                self.next();
+                return self.capture("11-native-animation-green.png");
+            }
+            33 if delay && self.green_pixels > 5000 && self.colored_pixels < 500 => {
+                self.pass(
+                    "Real ConPTY Kitty animation advances red to green in wgpu, finite loop stops",
+                );
+                let rows = app.panes[&1].core.rows;
+                self.emit(app,format!("\x1b_Ga=d,d=I,i=202,q=2\x1b\\\x1b[2J\x1b[10;3H\x1b_Ga=T,i=203,f=24,s=1,v=1,c=12,r=6,q=2;/wAA\x1b\\\x1b[{rows};1H{}","\n".repeat(12)).as_bytes());
+                self.next();
+            }
+            34 if delay
+                && app.panes[&1]
+                    .core
+                    .graphics
+                    .pictures
+                    .iter()
+                    .any(|p| p.id == 203 && p.row < 0) =>
+            {
+                let _ = app.update(Message::Scroll(1, 5));
+                self.next();
+            }
+            35 if delay => {
+                self.next();
+                return self.capture("12-native-image-scrollback.png");
+            }
+            36 if delay && self.colored_pixels > 5000 => {
+                self.pass("Kitty placement follows output into history and is visible when scrolling back");
+                let sixel = format!(
+                    "\x1b_Ga=d,d=I,i=203,q=2\x1b\\\x1b[2J\x1b[3;3H\x1bPq#1;2;100;0;0{}\x1b\\",
+                    "!108~-".repeat(20)
+                );
+                self.emit(app, sixel.as_bytes());
+                self.next();
+            }
+            37 if delay && !app.panes[&1].core.graphics.pictures.is_empty() => {
+                self.next();
+                return self.capture("13-native-sixel-red.png");
+            }
+            38 if delay && self.colored_pixels > 5000 => {
+                self.emit(
+                    app,
+                    format!("\x1b[3;3H\x1bPq#1;2;0;100;0{}\x1b\\", "!108~-".repeat(20)).as_bytes(),
+                );
+                self.next();
+            }
+            39 if delay => {
+                self.next();
+                return self.capture("14-native-sixel-green.png");
+            }
+            40 if delay && self.green_pixels > 5000 && self.colored_pixels < 500 => {
+                self.pass(
+                    "SIXEL client-driven frame redraw replaces red with green without residue",
+                );
+                let rows = app.panes[&1].core.rows;
+                self.emit(app, format!("\x1b[{rows};1H\n\n\n").as_bytes());
+                self.next();
+            }
+            41 if delay
+                && app.panes[&1]
+                    .core
+                    .graphics
+                    .pictures
+                    .iter()
+                    .any(|p| p.id == 0 && p.row < 0) =>
+            {
+                let _ = app.update(Message::Scroll(1, 5));
+                self.next();
+            }
+            42 if delay => {
+                self.next();
+                return self.capture("15-native-sixel-scrollback.png");
+            }
+            43 if delay && self.green_pixels > 5000 => {
+                self.pass(
+                    "SIXEL placements follow line scrolling and remain visible in scrollback",
+                );
+                self.emit(app, b"\x1b[2J\x1b[3J");
+                self.next();
+            }
+            44 if delay && app.panes[&1].core.graphics.pictures.is_empty() => {
+                self.pass("Display and scrollback erase clear all native image placements");
                 return self.finish(app, None);
             }
             _ => {}
@@ -349,6 +525,7 @@ pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
         "Lumen native Neovim check\n中文显示 / terminal\n",
     )
     .map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("math.md"),format!("# Native math preview\n\n$$\\frac{{a+b}}{{c}}$$\n\n$$\\int_0^\\infty e^{{-x^2}}\\,dx = \\frac{{\\sqrt{{\\pi}}}}{{2}}$$\n\n$$\\sum_{{n=1}}^{{\\infty}}\\frac{{1}}{{n^2}}$$\n\n$$\\begin{{pmatrix}}a&b\\\\c&d\\end{{pmatrix}}$$\n\n{}", "Plain text for scrolling\n".repeat(80))).map_err(|e|e.to_string())?;
     image::RgbImage::from_pixel(320, 200, image::Rgb([240, 40, 30]))
         .save(dir.join("photos/01-red.png"))
         .map_err(|e| e.to_string())?;

@@ -23,6 +23,9 @@ pub struct Core {
     stream: Stream,
     events: Events,
     pub graphics: Graphics,
+    inactive_graphics: Graphics,
+    region: std::ops::Range<i32>,
+    pub formulas: crate::formula::Formulas,
     pub cols: u16,
     pub rows: u16,
     pub title: String,
@@ -44,6 +47,9 @@ impl Core {
             stream: Stream::default(),
             events,
             graphics: Graphics::default(),
+            inactive_graphics: Graphics::default(),
+            region: 0..rows as i32,
+            formulas: crate::formula::Formulas::default(),
             cols,
             rows,
             title: String::new(),
@@ -52,8 +58,16 @@ impl Core {
     pub fn feed(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
         let mut responses = Vec::new();
         for token in self.stream.feed(data) {
+            // Keep parser-generated DSR replies ahead of later intercepted DA/Kitty
+            // replies, even when ConPTY batches several queries in one read.
+            self.drain_events(&mut responses);
             let point = self.term.grid().cursor.point;
             match token {
+                Token::Rich(v) => {
+                    if self.term.mode().contains(TermMode::ALT_SCREEN) {
+                        self.formulas.receive(&v, self.cols, self.rows);
+                    }
+                }
                 Token::Kitty(v) => {
                     if let Some(r) = self.graphics.kitty(&v, point.column.0, point.line.0) {
                         responses.push(r);
@@ -66,26 +80,38 @@ impl Core {
                         responses.push(b"\x1b[?62;4;22c".to_vec());
                         continue;
                     }
-                    if v.starts_with(b"\x1b[") && v.last() == Some(&b'J') {
-                        self.graphics.erase_display();
-                    }
-                    if v.starts_with(b"\x1b[") && v.last() == Some(&b'K') {
-                        let mode = v.get(2).copied().unwrap_or(b'0');
-                        let (start, end) = match mode {
-                            b'1' => (0, point.column.0),
-                            b'2' => (0, self.cols as usize),
-                            _ => (point.column.0, self.cols as usize),
-                        };
-                        self.graphics.erase_line(point.line.0, start, end);
-                    }
                     let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
-                    self.parser.advance(&mut self.term, &v);
+                    self.parser.advance(
+                        &mut crate::tracking::Tracking {
+                            term: &mut self.term,
+                            graphics: &mut self.graphics,
+                            region: &mut self.region,
+                            cols: self.cols,
+                            rows: self.rows,
+                        },
+                        &v,
+                    );
                     if v == b"\x1bc" || alt != self.term.mode().contains(TermMode::ALT_SCREEN) {
-                        self.graphics.clear();
+                        if v == b"\x1bc" {
+                            self.graphics.clear();
+                            self.inactive_graphics.clear();
+                        } else {
+                            std::mem::swap(&mut self.graphics, &mut self.inactive_graphics);
+                            if self.term.mode().contains(TermMode::ALT_SCREEN) {
+                                self.graphics.clear();
+                            } else {
+                                self.inactive_graphics.clear();
+                            }
+                        }
+                        self.formulas.clear();
                     }
                 }
             }
         }
+        self.drain_events(&mut responses);
+        responses
+    }
+    fn drain_events(&mut self, responses: &mut Vec<Vec<u8>>) {
         let events = std::mem::take(&mut *self.events.0.lock().unwrap());
         for e in events {
             match e {
@@ -108,13 +134,32 @@ impl Core {
                 _ => {}
             }
         }
-        responses
     }
     pub fn resize(&mut self, cols: u16, rows: u16) {
+        self.formulas.clear();
+        let old_cols = self.cols;
+        let old_row = self.term.grid().cursor.point.line.0;
         self.cols = cols.clamp(2, 500);
         self.rows = rows.clamp(2, 300);
         self.term
             .resize(TermSize::new(self.cols as usize, self.rows as usize));
+        self.region = 0..self.rows as i32;
+        // Pixel images do not reflow like glyphs. Discard placements on column
+        // reflow; interactive clients (Yazi/Neovim) redraw on the PTY resize.
+        if old_cols != self.cols {
+            self.graphics.erase_display();
+            self.inactive_graphics.erase_display();
+        } else {
+            let delta = self.term.grid().cursor.point.line.0 - old_row;
+            for im in &mut self.graphics.pictures {
+                im.row += delta;
+            }
+        }
+    }
+    pub fn clear_media(&mut self) {
+        self.graphics.clear();
+        self.inactive_graphics.clear();
+        self.formulas.clear();
     }
     pub fn color(&self, c: Color) -> iced::Color {
         let rgb = match c {
@@ -178,6 +223,92 @@ pub fn palette(i: usize) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batched_handshake_preserves_response_order() {
+        let mut c = Core::new(80, 24);
+        let expected = vec![
+            b"\x1b[1;1R".to_vec(),
+            b"\x1b[?62;4;22c".to_vec(),
+            b"\x1b[1;1R".to_vec(),
+        ];
+        assert_eq!(c.feed(b"\x1b[6n\x1b[c\x1b[6n"), expected);
+    }
+    fn picture(c: &mut Core, row: u16, rows: u16) {
+        c.feed(
+            format!("\x1b[{row};1H\x1b_Ga=T,i=10,f=24,s=1,v=1,c=10,r={rows},q=2;/wAA\x1b\\")
+                .as_bytes(),
+        );
+    }
+    #[test]
+    fn lf_wrap_and_csi_scroll_follow_history() {
+        let mut c = Core::new(20, 6);
+        picture(&mut c, 2, 2);
+        c.feed(b"\x1b[6;1H\n");
+        assert_eq!(c.graphics.pictures[0].row, 0);
+        c.feed(b"\x1b[6;20Hab");
+        assert_eq!(c.graphics.pictures[0].row, -1);
+        c.feed(b"\x1b[2S");
+        assert_eq!(c.graphics.pictures[0].row, -3);
+        c.term
+            .scroll_display(alacritty_terminal::grid::Scroll::Delta(3));
+        assert_eq!(c.term.grid().display_offset(), 3);
+    }
+    #[test]
+    fn scroll_margins_split_and_clip_without_rescaling() {
+        let mut c = Core::new(20, 10);
+        picture(&mut c, 2, 7);
+        c.feed(b"\x1b[3;7r\x1b[7;1H\n");
+        assert_eq!(c.graphics.pictures.len(), 3);
+        let parts: Vec<_> = c
+            .graphics
+            .pictures
+            .iter()
+            .map(|p| (p.row, p.top, p.bottom))
+            .collect();
+        assert!(parts.contains(&(1, 0., 1.)));
+        assert!(parts.contains(&(1, 6., 7.)));
+        assert!(parts.contains(&(0, 2., 6.)));
+        c.feed(b"\x1b[3;1H\x1bM");
+        assert!(c.graphics.pictures.iter().all(|p| p.top < p.bottom));
+    }
+    #[test]
+    fn alternate_exit_preserves_primary_and_discards_animation() {
+        let mut c = Core::new(20, 10);
+        picture(&mut c, 2, 2);
+        c.feed(b"\x1b[?1049h");
+        assert!(c.graphics.pictures.is_empty());
+        c.feed(b"\x1bPq#1;2;0;100;0!10~\x1b\\");
+        assert_eq!(c.graphics.pictures[0].id, 0);
+        c.feed(b"\x1b[?1049l");
+        assert_eq!(c.graphics.pictures[0].id, 10);
+        assert!(c.inactive_graphics.pictures.is_empty());
+        c.feed(b"\x1bc");
+        assert!(c.graphics.pictures.is_empty());
+    }
+    #[test]
+    fn sixel_scroll_and_repeated_frame_replacement() {
+        let mut c = Core::new(20, 6);
+        c.feed(b"\x1b[2;1H\x1bPq#1;2;100;0;0!10~\x1b\\");
+        c.feed(b"\x1b[2;1H\x1bPq#1;2;0;100;0!10~\x1b\\");
+        assert_eq!(c.graphics.pictures.len(), 1);
+        c.feed(b"\x1b[6;1H\n");
+        assert_eq!(c.graphics.pictures[0].row, 0);
+        c.feed(b"\x1b[2J");
+        assert!(c.graphics.pictures.is_empty());
+    }
+    #[test]
+    fn line_insert_delete_and_column_resize() {
+        let mut c = Core::new(20, 10);
+        picture(&mut c, 4, 2);
+        c.feed(b"\x1b[3;1H\x1b[2L");
+        assert_eq!(c.graphics.pictures[0].row, 5);
+        c.feed(b"\x1b[2M");
+        assert_eq!(c.graphics.pictures[0].row, 3);
+        c.resize(30, 10);
+        assert!(c.graphics.pictures.is_empty());
+        c.feed(b"\x1b_Ga=p,i=10,q=2\x1b\\");
+        assert_eq!(c.graphics.pictures.len(), 1);
+    }
     #[test]
     fn unicode_chunking_and_alternate_screen() {
         let mut c = Core::new(80, 24);

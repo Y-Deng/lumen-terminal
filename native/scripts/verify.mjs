@@ -1,0 +1,27 @@
+// Produce reproducible test evidence tied to the source and the tested EXE.
+import {readFile,writeFile} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
+import {resolve,join} from 'node:path';
+import {root,sha256,sourceFingerprint} from './integrity.mjs';
+const [exe,runtime,evidence]=process.argv.slice(2).map(x=>resolve(x));
+if(!evidence)throw Error('Usage: verify.mjs EXE RUNTIME EXISTING_ACCEPTANCE_DIRECTORY');
+const report=JSON.parse(await readFile(join(evidence,'result.json'),'utf8'));
+const executableSha256=sha256(await readFile(exe));
+if(report.failure!==null||report.executableSha256!==executableSha256)throw Error('Acceptance absent, failed, or stale');
+const sourceSha256=await sourceFingerprint();
+const run=(command,args)=>{
+  const p=spawnSync(command,args,{cwd:root,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:8*1024*1024});
+  if(p.error||p.status!==0)throw Error(`${command} failed: ${p.error??''}\n${p.stdout}\n${p.stderr}`);
+  return p.stdout+'\n'+p.stderr;
+};
+const unit=run('cargo',['test','--locked','--manifest-path','native/Cargo.toml','-j','4']);
+const count=Number(unit.match(/test result: ok\. (\d+) passed; 0 failed/)?.[1]);
+if(count<34)throw Error('Native unit test count missing');
+const clippy=run('cargo',['clippy','--locked','--manifest-path','native/Cargo.toml','--all-targets','-j','4','--','-D','warnings']);
+const lua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_math.lua']);
+if(!lua.includes('PASS: native math scanner'))throw Error('Lua scanner verification missing');
+if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
+const summary={unitTests:count,clippy:true,nativeLua:true,sourceSha256,executableSha256};
+await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
+await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+lua);
+console.log(JSON.stringify(summary,null,2));

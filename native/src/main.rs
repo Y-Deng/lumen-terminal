@@ -1,16 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod animation;
 mod app;
 mod backend;
 #[cfg(windows)]
 #[path = "../../src-tauri/src/conpty_runtime.rs"]
 mod conpty_runtime;
 mod core;
+mod formula;
 mod graphics;
 mod input;
 mod layout;
 #[cfg(windows)]
 mod process_job;
 mod smoke;
+mod tracking;
 mod widget;
 
 fn main() -> iced::Result {

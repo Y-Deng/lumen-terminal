@@ -167,9 +167,6 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         let origin = Point::new(bounds.x + 4., bounds.y + 4.);
         // Initial native layer compositing: negative images under glyphs, positive over.
         let draw_images = |renderer: &mut Renderer, negative: bool| {
-            if content.display_offset != 0 {
-                return;
-            }
             for im in &self.core.graphics.pictures {
                 if (im.z < 0) != negative {
                     continue;
@@ -190,110 +187,164 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 if im.rows > 0 && im.columns == 0 {
                     w = h * im.width as f32 / im.height as f32;
                 }
-                renderer.draw_image(
-                    image::Image::new(im.handle.clone()),
-                    Rectangle {
-                        x: origin.x + im.column as f32 * CELL_W,
-                        y: origin.y + im.row as f32 * CELL_H,
-                        width: w,
-                        height: h,
-                    },
-                    clip,
-                );
+                let y = origin.y + (im.row + content.display_offset as i32) as f32 * CELL_H;
+                let slice = Rectangle {
+                    x: origin.x + im.column as f32 * CELL_W,
+                    y: y + im.top * CELL_H,
+                    width: w,
+                    height: (im.bottom.min(im.cell_height()) - im.top) * CELL_H,
+                };
+                let Some(image_clip) = slice.intersection(&clip) else {
+                    continue;
+                };
+                renderer.with_layer(image_clip, |renderer| {
+                    renderer.draw_image(
+                        image::Image::new(im.handle.clone()),
+                        Rectangle {
+                            x: origin.x + im.column as f32 * CELL_W,
+                            y,
+                            width: w,
+                            height: h,
+                        },
+                        image_clip,
+                    )
+                });
             }
         };
         draw_images(renderer, true);
-        for indexed in content.display_iter {
-            let cell = indexed.cell;
-            let line = indexed.point.line.0 + content.display_offset as i32;
-            if line < 0 || line >= self.core.rows as i32 {
-                continue;
-            }
-            let x = origin.x + indexed.point.column.0 as f32 * CELL_W;
-            let y = origin.y + line as f32 * CELL_H;
-            let mut fg = self.core.color(cell.fg);
-            let mut bg = self.core.color(cell.bg);
-            if cell.flags.contains(Flags::INVERSE) {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            if content
-                .selection
-                .as_ref()
-                .is_some_and(|s| s.contains(indexed.point))
-            {
-                bg = Color::from_rgb8(58, 83, 74);
-            }
-            if bg != background {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle {
-                            x,
-                            y,
-                            width: CELL_W,
-                            height: CELL_H,
+        renderer.with_layer(clip, |renderer| {
+            for indexed in content.display_iter {
+                let cell = indexed.cell;
+                let line = indexed.point.line.0 + content.display_offset as i32;
+                if line < 0 || line >= self.core.rows as i32 {
+                    continue;
+                }
+                let x = origin.x + indexed.point.column.0 as f32 * CELL_W;
+                let y = origin.y + line as f32 * CELL_H;
+                let mut fg = self.core.color(cell.fg);
+                let mut bg = self.core.color(cell.bg);
+                if cell.flags.contains(Flags::INVERSE) {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                if content
+                    .selection
+                    .as_ref()
+                    .is_some_and(|s| s.contains(indexed.point))
+                {
+                    bg = Color::from_rgb8(58, 83, 74);
+                }
+                if bg != background {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: Rectangle {
+                                x,
+                                y,
+                                width: CELL_W,
+                                height: CELL_H,
+                            },
+                            ..Default::default()
                         },
-                        ..Default::default()
+                        bg,
+                    );
+                }
+                if cell.c == ' '
+                    || cell
+                        .flags
+                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::HIDDEN)
+                {
+                    continue;
+                }
+                let mut value = cell.c.to_string();
+                if let Some(extra) = cell.zerowidth() {
+                    value.extend(extra);
+                }
+                let font = Font {
+                    family: iced::font::Family::Name("Cascadia Mono"),
+                    weight: if cell.flags.contains(Flags::BOLD) {
+                        iced::font::Weight::Bold
+                    } else {
+                        iced::font::Weight::Normal
                     },
-                    bg,
-                );
-            }
-            if cell.c == ' '
-                || cell
-                    .flags
-                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::HIDDEN)
-            {
-                continue;
-            }
-            let mut value = cell.c.to_string();
-            if let Some(extra) = cell.zerowidth() {
-                value.extend(extra);
-            }
-            let font = Font {
-                family: iced::font::Family::Name("Cascadia Mono"),
-                weight: if cell.flags.contains(Flags::BOLD) {
-                    iced::font::Weight::Bold
+                    ..Font::MONOSPACE
+                };
+                let width = if cell.flags.contains(Flags::WIDE_CHAR) {
+                    CELL_W * 2.
                 } else {
-                    iced::font::Weight::Normal
-                },
-                ..Font::MONOSPACE
-            };
-            let width = if cell.flags.contains(Flags::WIDE_CHAR) {
-                CELL_W * 2.
-            } else {
-                CELL_W
-            };
-            renderer.fill_text(
-                text::Text {
-                    content: value,
-                    bounds: Size::new(width + 1., CELL_H),
-                    size: 14.into(),
-                    line_height: text::LineHeight::Absolute(CELL_H.into()),
-                    font,
-                    align_x: text::Alignment::Left,
-                    align_y: alignment::Vertical::Top,
-                    shaping: text::Shaping::Advanced,
-                    wrapping: text::Wrapping::None,
-                },
-                Point::new(x, y),
-                fg,
-                clip,
-            );
-            if cell.flags.contains(Flags::UNDERLINE) {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle {
-                            x,
-                            y: y + CELL_H - 2.,
-                            width,
-                            height: 1.,
-                        },
-                        ..Default::default()
+                    CELL_W
+                };
+                renderer.fill_text(
+                    text::Text {
+                        content: value,
+                        bounds: Size::new(width + 1., CELL_H),
+                        size: 14.into(),
+                        line_height: text::LineHeight::Absolute(CELL_H.into()),
+                        font,
+                        align_x: text::Alignment::Left,
+                        align_y: alignment::Vertical::Top,
+                        shaping: text::Shaping::Advanced,
+                        wrapping: text::Wrapping::None,
                     },
+                    Point::new(x, y),
                     fg,
+                    clip,
                 );
+                if cell.flags.contains(Flags::UNDERLINE) {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: Rectangle {
+                                x,
+                                y: y + CELL_H - 2.,
+                                width,
+                                height: 1.,
+                            },
+                            ..Default::default()
+                        },
+                        fg,
+                    );
+                }
+            }
+        });
+        draw_images(renderer, false);
+        if content.display_offset == 0 {
+            for overlay in &self.core.formulas.overlays {
+                let i = &overlay.item;
+                let area = Rectangle {
+                    x: origin.x + i.col as f32 * CELL_W,
+                    y: origin.y + i.row as f32 * CELL_H,
+                    width: i.width as f32 * CELL_W,
+                    height: i.height as f32 * CELL_H,
+                };
+                let Some(math_clip) = area.intersection(&clip) else {
+                    continue;
+                };
+                let raster = &overlay.raster;
+                let scale = ((area.width - 12.) / raster.width as f32)
+                    .min((area.height - 6.) / raster.height as f32)
+                    .min(1.);
+                if scale <= 0. {
+                    continue;
+                }
+                renderer.with_layer(math_clip, |renderer| {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: area,
+                            ..Default::default()
+                        },
+                        overlay.background,
+                    );
+                    renderer.draw_image(
+                        image::Image::new(raster.handle.clone()),
+                        Rectangle {
+                            x: area.x + 6.,
+                            y: area.y + (area.height - raster.height as f32 * scale) / 2.,
+                            width: raster.width as f32 * scale,
+                            height: raster.height as f32 * scale,
+                        },
+                        math_clip,
+                    );
+                });
             }
         }
-        draw_images(renderer, false);
         if self.focused
             && content.display_offset == 0
             && content.cursor.shape != CursorShape::Hidden
