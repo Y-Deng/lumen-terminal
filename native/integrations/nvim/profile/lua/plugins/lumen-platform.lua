@@ -3,7 +3,7 @@ return {
   -- Native OSC formulas own these spans; competing conceal/image overlays are unsafe.
   { "Y-Deng/math-conceal.nvim", enabled = false },
   -- image.nvim requires ImageMagick/libsixel not present in the portable runtime.
-  -- Windows convert.exe is a disk utility, NOT an image converter. Use Yazi here.
+  -- Windows convert.exe is a disk utility, NOT an image converter. Use native previews.
   { "3rd/image.nvim", enabled = false },
   { "saghen/blink.cmp", opts = { fuzzy = { implementation = "lua" } } },
   { "nvim-treesitter/nvim-treesitter", build = false,

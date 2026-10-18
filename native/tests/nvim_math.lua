@@ -2,7 +2,7 @@
 local plugin = dofile("native/integrations/nvim/lumen.lua")
 local blocks = plugin.scan_lines({"$$\\frac{a+b}{c}$$", "```tex", "$$not rendered$$", "```",
   "$$", "x^2 + y^2", "$$", "\\[", "\\int_0^1 x dx", "\\]", "![not native](secret.png)"})
-assert(#blocks == 3)
+assert(#blocks == 4 and blocks[4].kind == "image" and blocks[4].path == "secret.png")
 assert(blocks[1].source == "\\frac{a+b}{c}")
 assert(blocks[2].first == 5 and blocks[2].last == 7)
 assert(blocks[3].source == "\\int_0^1 x dx")
@@ -15,4 +15,13 @@ assert(#plugin.scan_lines({"$x$ plus $y$"}) == 2)
 assert(#plugin.scan_lines({"$2+2=4$"}) == 1)
 assert(#plugin.scan_lines({"$ x $", "$$x$$ trailing", "\\(unclosed"}) == 0)
 assert(#plugin.scan_lines({"$$", "unclosed"}) == 0)
-print("PASS: native math scanner, fences, limits, and no file image loading")
+assert(plugin.inline_height("x^2") == 1)
+assert(plugin.inline_height("\\frac{a}{b}") == 4)
+assert(plugin.inline_height("\\int_0^1 x dx") == 4)
+assert(plugin.inline_height("\\infty") == 1)
+assert(plugin.scan_lines({"![photo](<photos/中文 image.png>)"})[1].path == "photos/中文 image.png")
+assert(#plugin.scan_lines({"```", "![photo](x.png)", "```"}) == 0)
+for _, path in ipairs({ "https://host/x.png", "\\\\host\\share\\x.png", "file:///x.png", "x.svg", "C:/x.png" }) do
+  assert(not plugin.read_image(path, "."), path)
+end
+print("PASS: native math scanner, readable operators, image syntax and path restrictions")

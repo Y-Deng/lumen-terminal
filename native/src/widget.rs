@@ -322,7 +322,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     width: i.width as f32 * CELL_W,
                     height: i.height as f32 * CELL_H,
                 };
-                let Some(math_clip) = area.intersection(&clip) else {
+                let Some(math_clip) = area.intersection(&grid_clip) else {
                     continue;
                 };
                 let raster = &overlay.raster;

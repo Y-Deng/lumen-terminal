@@ -113,7 +113,7 @@ impl Core {
                                 self.inactive_graphics.clear();
                             }
                         }
-                        self.formulas.clear();
+                        self.formulas.close_session();
                     }
                 }
             }
@@ -174,7 +174,7 @@ impl Core {
     pub fn clear_media(&mut self) {
         self.graphics.clear();
         self.inactive_graphics.clear();
-        self.formulas.clear();
+        self.formulas.close_session();
         self.saved_primary = None;
     }
     pub fn color(&self, c: Color) -> iced::Color {

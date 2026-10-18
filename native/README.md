@@ -1,11 +1,11 @@
-# Lumen Iced 0.3.0 — Windows 原生预览版
+# Lumen Iced 0.4.0 — Windows 原生预览版
 
 独立迁移分支 `iced-native`；不是稳定版的替换安装，也不是完成 Kitty 全兼容的声明。
 稳定版仍是 `main` / `v0.10.0` 的 Tauri 程序，两者可以并存。
 
 ## 运行
 
-完整解压 `Lumen-Iced-0.3.0-windows-x64.zip`，双击 `Lumen-Iced.exe`。
+完整解压 `Lumen-Iced-0.4.0-windows-x64.zip`，双击 `Lumen-Iced.exe`。
 不要只复制 EXE。需要 Windows x64、可用的 wgpu 图形后端；目前仅在开发机验收。
 在 PowerShell 中直接输入 `nvim 文件名` 或 `yazi 文件夹`。
 Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端协商使用 SIXEL 预览。
@@ -45,7 +45,10 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 内置演示：`nvim "$env:LUMEN_HOME\examples\math.md"`。
 行内演示：`nvim "$env:LUMEN_HOME\examples\inline.md"`。
 正文中写 `能量 $E=mc^2$ 保持行内` 或 `公式 \(\alpha+\beta\) 后接文字`。
-公式占用原源码的字符宽度，适配单行高度，不移动相邻文字；复杂分式会缩小。
+普通公式保持一行；分式、积分、求和等默认预留 4 行，以展示式排版保留可读字号。
+同一行的多个公式共享预留行，不遮挡下一行文字；仍占用源码的字符宽度，不移动左右相邻文字。
+`:LumenInlineRows 5` 调整复杂公式行高（1–8）；`:LumenInlineRows 1` 恢复旧的紧凑模式。
+演示：`nvim "$env:LUMEN_HOME\examples\readable.md"`。预留空间只影响显示，不写入文件。
 光标移入行内公式会露出源码，移开后恢复预览。跨视觉行换行、被遮挡或部分截断的公式暂留源码。
 在独立一行写 `$$\\frac{a+b}{c}$$`，或用单独的 `$$` / `\\[`、`\\]` 包住多行公式。
 退出插入模式后自动排版；插入、命令行、可视模式显示源码，方便编辑。
@@ -58,17 +61,35 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 每个公式最多 4096 字节，不执行宏定义，不读取公式中引用的外部文件。
 按键与窗口尺寸变化会立即隐藏旧覆盖层，后台排版结果只在对应的新视口上显示。
 
+## Neovim 中看图片
+
+在 Lumen 终端输入 `nvim 'C:\图片\photo.png'`；已在 Neovim 内可以使用 `:edit 路径.png`
+或 `:LumenImage 路径.png`。图片缓冲区只读，避免把二进制照片误写成文本；`:q` 关闭。
+支持 PNG、JPEG、WebP 静态预览；不需要外部转换器。Neovim 内部图片动画尚未实现。
+
+Markdown 中单独一行写 `![说明](images/photo.png)` 即可自动显示本地图片。
+文件名有空格时可用 `![说明](<images/中文 photo.png>)`。暂不支持行内链接与标题参数。
+自动预览仅允许文档目录及子目录内的相对路径；符号链接解析后也必须留在该目录。
+网络图片、UNC 路径、父目录图片、PDF/SVG/GIF 不自动加载；显式打开本地图片不受文档目录限制。
+单张文件最多 2 MiB、边长不超过 4096、像素不超过 8M；每帧最多 8 个不同资源、
+压缩内容 Base64 总量 3 MiB、解码图片合计 32 MiB。超限/损坏文件保留占位或链接源码。
+
+图片随 Neovim 分屏、滚动、终端缩放与浮动重新定位，按窗口边界裁剪。
+链接进入编辑模式时露出源码，退出 Neovim 后移除覆盖层并释放会话渲染缓存。
+外部修改图片后用 `:LumenRefresh` 重新读取。窗口顶部已滚出视口的图片暂不显示部分残片。
+新版本使用独立的 `nvim-0.4` 配置目录，不覆盖 0.3 中你修改过的配置。
+
 ## 你的 LazyVim 配置
 
 本版导入了你提供的 `Desktop\nvim` 中的 Lua 配置和锁文件；没有复制聊天记录、
 `.omo`、`.codegraph`、备份目录或其他历史。原文件夹和稳定版均不修改。
 34 个插件源码按你的锁文件固定版本随包提供，第一次启动不需要下载插件。
-首次运行会将配置复制到 `%LOCALAPPDATA%\LumenIced\nvim-0.3\config\lumen-iced`；
-可以编辑这个副本，后续启动不会覆盖已有文件。数据、缓存也位于同一 `nvim-0.3` 目录。
+首次运行会将配置复制到 `%LOCALAPPDATA%\LumenIced\nvim-0.4\config\lumen-iced`；
+可以编辑这个副本，后续启动不会覆盖已有文件。数据、缓存也位于同一 `nvim-0.4` 目录。
 保留 `kj` 退出插入、`gh/gl` 行首尾、`<Space>ft` Neovim 内部浮动终端等个人键位。
 
 Windows 适配：使用随包 win32yank 剪贴板；不强制启动 Linux 的 `clangd-18`；
-禁用原 image.nvim/ImageMagick PDF 转换和 math-conceal 覆盖层，公式由原生层负责，图片请用 Yazi。
+禁用原 image.nvim/ImageMagick PDF 转换和 math-conceal 覆盖层，公式与本地图片由原生层负责。
 禁止自动插件更新、项目 `.lazy.lua`、自动 Mason/Tree-sitter 安装；补全使用 Blink Lua 模式。
 语言服务器、外部格式化器、额外 Tree-sitter parser、OpenCode 可执行程序没有随包安装，需按需配置。
 供将来手动使用的 Linux `config/tex.lua` 未自动加载，Zathura/PDF 功能不计入本版支持。
@@ -110,7 +131,7 @@ cargo build --release --locked --manifest-path native/Cargo.toml
 先打包生成独立原生运行目录（其中含原生 Neovim 插件），开发运行使用该目录：
 
 ```powershell
-native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.3.0-windows-x64
+native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.4.0-windows-x64
 ```
 
 可选参数：`--cwd DIR`、`--state-file FILE`。验收参数 `--self-test NEW_DIR` 只接受一个
@@ -120,16 +141,16 @@ native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.3.0-windows-x
 建议用等待 GUI 进程结束并校验报告的入口，例如：
 
 ```powershell
-node native/scripts/smoke.mjs native/target/release/lumen-iced.exe ../Lumen-Iced-0.3.0-windows-x64 ../../work/iced-acceptance-new
+node native/scripts/smoke.mjs native/target/release/lumen-iced.exe ../Lumen-Iced-0.4.0-windows-x64 ../../work/iced-acceptance-new
 ```
 
 打包是独立操作，拒绝覆盖已有发布目录：
 
 ```powershell
-node native/scripts/package.mjs ../Lumen-0.10.0-windows-x64 ../Lumen-Iced-0.3.0-windows-x64
-node native/scripts/smoke.mjs ../Lumen-Iced-0.3.0-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.3.0-windows-x64 ../../work/iced-acceptance-final
-node native/scripts/verify.mjs ../Lumen-Iced-0.3.0-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.3.0-windows-x64 ../../work/iced-acceptance-final
-node native/scripts/seal.mjs ../Lumen-Iced-0.3.0-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/package.mjs ../Lumen-0.10.0-windows-x64 ../Lumen-Iced-0.4.0-windows-x64
+node native/scripts/smoke.mjs ../Lumen-Iced-0.4.0-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.4.0-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/verify.mjs ../Lumen-Iced-0.4.0-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.4.0-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/seal.mjs ../Lumen-Iced-0.4.0-windows-x64 ../../work/iced-acceptance-final
 ```
 
 输出的 SHA-256 清单覆盖便携包文件；`Cargo.lock` 固定原生依赖；原生测试不能替代稳定版测试。

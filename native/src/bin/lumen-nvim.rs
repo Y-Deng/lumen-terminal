@@ -104,7 +104,7 @@ fn main() -> ExitCode {
             .map(PathBuf::from)
             .or_else(|| {
                 std::env::var_os("LOCALAPPDATA")
-                    .map(|p| PathBuf::from(p).join("LumenIced/nvim-0.3"))
+                    .map(|p| PathBuf::from(p).join("LumenIced/nvim-0.4"))
             })
             .ok_or("LOCALAPPDATA unavailable; cannot create an isolated editor profile")?;
         let mut cmd = command(root, &state)?;

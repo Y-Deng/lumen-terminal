@@ -674,7 +674,7 @@ impl App {
         tabs = tabs
             .push(button("+").padding([2, 8]).on_press(Message::NewTab))
             .push(Space::new().width(Length::Fill))
-            .push(text("LUMEN / ICED 0.3 PREVIEW").size(11));
+            .push(text("LUMEN / ICED 0.4 PREVIEW").size(11));
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
                 .width(Length::Fill)

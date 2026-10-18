@@ -508,6 +508,20 @@ impl Smoke {
                     >= 4 =>
             {
                 self.pass("Supplied LazyVim profile emits four inline formulas with English and Chinese neighbors");
+                let fraction = app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .find(|o| o.item.source.contains("frac"))
+                    .unwrap();
+                if fraction.item.height < 4 || fraction.raster.height > 98 {
+                    return self.finish(
+                        app,
+                        Some("Inline fraction lost its readable vertical reservation".into()),
+                    );
+                }
+                self.pass("Inline fraction has four reserved rows with a full display-style numerator and denominator");
                 self.next();
                 return self.capture("16-native-inline.png");
             }
@@ -607,6 +621,187 @@ impl Smoke {
                 self.pass(
                     "Exiting resized alternate screen cleans Kitty and SIXEL placements together",
                 );
+                let _ = app.update(Message::Zoom);
+                let path = self
+                    .dir
+                    .join("photos/01-red.png")
+                    .to_string_lossy()
+                    .replace('\'', "''");
+                let _ = app.update(Message::Write(1, format!("nvim '{path}'\r").into_bytes()));
+                self.next();
+            }
+            64 if delay
+                && alt
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.item.kind == "image") =>
+            {
+                self.next();
+                return self.capture("22-neovim-direct-png.png");
+            }
+            65 if delay && self.colored_pixels > 5000 => {
+                self.pass("Bare nvim image.png opens a read-only image buffer and draws actual PNG pixels");
+                let path = self
+                    .dir
+                    .join("photos/02-green.jpg")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _ = app.update(Message::Write(
+                    1,
+                    format!(":LumenImage {path}\r").into_bytes(),
+                ));
+                self.next();
+            }
+            66 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.item.kind == "image" && o.raster.width == 360) =>
+            {
+                self.next();
+                return self.capture("23-neovim-direct-jpeg.png");
+            }
+            67 if delay && self.green_pixels > 5000 && self.colored_pixels < 500 => {
+                self.pass("LumenImage switches PNG to JPEG without leaving old red pixels");
+                let path = self
+                    .dir
+                    .join("preview.md")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _ = app.update(Message::Write(1, format!(":edit {path}\r").into_bytes()));
+                self.next();
+            }
+            68 if delay && app.panes[&1].core.formulas.overlays.len() == 2 => {
+                self.next();
+                return self.capture("24-neovim-markdown-images.png");
+            }
+            69 if delay && self.green_pixels > 5000 && self.colored_pixels > 5000 => {
+                self.pass("Markdown local images preview including a Chinese filename with spaces");
+                let _ = app.update(Message::Write(1, b":vsplit\r".to_vec()));
+                self.next();
+            }
+            70 if delay && app.panes[&1].core.formulas.overlays.len() == 4 => {
+                self.next();
+                return self.capture("25-neovim-image-vsplit.png");
+            }
+            71 if delay && self.green_pixels > 5000 && self.colored_pixels > 5000 => {
+                self.pass(
+                    "Neovim internal splits reuse two image assets at four separate placements",
+                );
+                let _ = app.update(Message::Write(1, b"\x17oG".to_vec()));
+                self.next();
+            }
+            72 if delay && app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.pass("Scrolling Markdown images offscreen clears every old placement");
+                let _ = app.update(Message::Write(1, b"gg".to_vec()));
+                self.next();
+            }
+            73 if delay && app.panes[&1].core.formulas.overlays.len() == 2 => {
+                self.pass("Scrolling back restores both local image previews");
+                let _ = app.update(Message::Zoom);
+                self.next();
+            }
+            74 if delay && !app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.next();
+                return self.capture("26-neovim-images-outer-split.png");
+            }
+            75 if delay && self.colored_pixels > 1000 => {
+                self.pass(
+                    "Resizing to a nested terminal pane fits the image into the smaller viewport",
+                );
+                let _ = app.update(Message::Float);
+                self.next();
+            }
+            76 if delay && app.panes[&1].core.formulas.overlays.len() == 2 => {
+                self.next();
+                return self.capture("27-neovim-images-float.png");
+            }
+            77 if delay && self.green_pixels > 1000 && self.colored_pixels > 1000 => {
+                self.pass("Floating image previews stay within the pane and retain the Shell PID");
+                if self.pid != app.panes[&1].session.as_ref().and_then(|s| s.pid) {
+                    return self.finish(app, Some("Neovim image float restarted Shell".into()));
+                }
+                let _ = app.update(Message::Float);
+                let _ = app.update(Message::Zoom);
+                let _ = app.update(Message::Write(1, b"i".to_vec()));
+                self.next();
+            }
+            78 if delay && app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.pass("Editing Markdown exposes the image link source with no covering pixels");
+                let path = self
+                    .dir
+                    .join("readable.md")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _ = app.update(Message::Write(
+                    1,
+                    format!("\x1b:edit {path}\r").into_bytes(),
+                ));
+                self.next();
+            }
+            79 if delay
+                && app.panes[&1].core.formulas.overlays.len() == 2
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .all(|o| o.item.inline && o.item.height == 4) =>
+            {
+                self.next();
+                return self.capture("28-readable-fraction-integral.png");
+            }
+            80 if delay => {
+                let overlays = &app.panes[&1].core.formulas.overlays;
+                let following = text
+                    .lines()
+                    .position(|line| line.contains("Following text stays below"));
+                if overlays[0].item.row != overlays[1].item.row
+                    || following.is_none_or(|row| {
+                        row < (overlays[0].item.row + overlays[0].item.height) as usize
+                    })
+                {
+                    return self.finish(
+                        app,
+                        Some("Adjacent formulas or following text misplaced".into()),
+                    );
+                }
+                self.pass("Adjacent inline fraction and integral share four rows without covering following prose");
+                let _ = app.update(Message::Write(1, b":LumenInlineRows 1\r".to_vec()));
+                self.next();
+            }
+            81 if delay
+                && app.panes[&1].core.formulas.overlays.len() == 2
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .all(|o| o.item.height == 1) =>
+            {
+                self.pass("Compact inline mode remains available without restarting the editor");
+                let _ = app.update(Message::Write(1, b":LumenInlineRows 4\r".to_vec()));
+                self.next();
+            }
+            82 if delay
+                && app.panes[&1].core.formulas.overlays.len() == 2
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .all(|o| o.item.height == 4) =>
+            {
+                let _ = app.update(Message::Write(1, b":qa!\r".to_vec()));
+                self.next();
+            }
+            83 if delay && !alt && app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.pass("Exiting Neovim clears native image and math overlays and keeps the Shell alive");
                 return self.finish(app, None);
             }
             _ => {}
@@ -653,5 +848,9 @@ pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
         .save(dir.join("photos/02-green.jpg"))
         .map_err(|e| e.to_string())?;
     std::fs::write(dir.join("photos/03-text.txt"), "No image here").map_err(|e| e.to_string())?;
+    std::fs::copy(dir.join("photos/01-red.png"), dir.join("中文 image.png"))
+        .map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("preview.md"), format!("# Native local images\n\n![red](<中文 image.png>)\n\n![green](photos/02-green.jpg)\n\n![remote ignored](https://example.invalid/photo.png)\n![missing ignored](missing.png)\n\n{}", "Plain text for scrolling\n".repeat(80))).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("readable.md"), "# Readable inline operators\n\nFraction $\\frac{a+b}{c}$ and integral $\\int_0^1 x\\,dx$ end\nFollowing text stays below both formulas.\n").map_err(|e| e.to_string())?;
     Ok(())
 }

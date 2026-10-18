@@ -1,4 +1,4 @@
-//! Native math only: no WebView, shell, external files, packages or system fonts.
+//! Native rich previews. Decode supplied image bytes; never open paths or URLs.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use std::sync::{mpsc, OnceLock};
@@ -189,6 +189,8 @@ pub struct Item {
     pub source: String,
     #[serde(default)]
     pub inline: bool,
+    #[serde(default)]
+    pub image: Option<usize>,
 }
 #[derive(Deserialize)]
 struct Frame {
@@ -199,6 +201,55 @@ struct Frame {
     foreground: String,
     background: String,
     items: Vec<Item>,
+    #[serde(default)]
+    images: Vec<String>,
+}
+
+fn render_image(encoded: &str) -> Result<Raster, String> {
+    if encoded.len() > 2_796_204 {
+        return Err("Image byte limit".into());
+    }
+    let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err("Image byte limit".into());
+    }
+    let format = image::guess_format(&bytes).map_err(|e| e.to_string())?;
+    if !matches!(
+        format,
+        image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
+    ) {
+        return Err("Only PNG, JPEG and WebP are supported".into());
+    }
+    let (width, height) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), format)
+        .into_dimensions()
+        .map_err(|e| e.to_string())?;
+    if width == 0
+        || height == 0
+        || width > 4096
+        || height > 4096
+        || width as u64 * height as u64 > 8 * 1024 * 1024
+    {
+        return Err("Image dimension limit".into());
+    }
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let rgba = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    if rgba.len() > 32 * 1024 * 1024 {
+        return Err("Image pixel limit".into());
+    }
+    Ok(Raster {
+        width: rgba.width(),
+        height: rgba.height(),
+        handle: iced::advanced::image::Handle::from_rgba(
+            rgba.width(),
+            rgba.height(),
+            rgba.into_raw(),
+        ),
+    })
 }
 #[derive(Clone)]
 pub struct Overlay {
@@ -221,6 +272,11 @@ pub struct Formulas {
     pending: Option<Job>,
 }
 impl Formulas {
+    pub fn close_session(&mut self) {
+        self.clear();
+        // Closing both channels releases the worker and its bounded decoded cache.
+        self.worker = None;
+    }
     pub fn clear(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.overlays.clear();
@@ -229,7 +285,7 @@ impl Formulas {
     pub fn receive(&mut self, bytes: &[u8], cols: u16, rows: u16) {
         self.clear();
         let parsed = (|| -> Option<Frame> {
-            if bytes.len() > 150_000 {
+            if bytes.len() > 6 * 1024 * 1024 {
                 return None;
             }
             let data = STANDARD.decode(bytes).ok()?;
@@ -238,17 +294,20 @@ impl Formulas {
                 || f.owner != "nvim"
                 || (f.cols, f.rows) != (cols, rows)
                 || f.items.len() > 24
+                || f.images.len() > 8
+                || f.images.iter().map(String::len).sum::<usize>() > 3 * 1024 * 1024
                 || color(&f.foreground).is_none()
                 || color(&f.background).is_none()
             {
                 return None;
             }
             if f.items.iter().any(|i| {
-                i.kind != "math"
+                !matches!(i.kind.as_str(), "math" | "image")
                     || i.source.len() > 4096
                     || i.width == 0
                     || i.height == 0
-                    || (i.inline && i.height != 1)
+                    || (i.inline && (i.kind != "math" || i.height > 8))
+                    || (i.kind == "image" && i.image.is_none_or(|n| n >= f.images.len()))
                     || i.col as u32 + i.width as u32 > cols as u32
                     || i.row as u32 + i.height as u32 > rows as u32
             }) {
@@ -267,40 +326,63 @@ impl Formulas {
             let (tx, jobs) = mpsc::sync_channel::<Job>(1);
             let (results, rx) = mpsc::sync_channel(1);
             std::thread::Builder::new()
-                .name("native-math".into())
+                .name("native-rich-preview".into())
                 .spawn(move || {
                     let mut cache: Vec<(String, String, bool, Raster)> = Vec::new();
                     while let Ok((generation, frame)) = jobs.recv() {
                         let mut overlays = Vec::new();
                         let mut errors = 0;
+                        let mut image_handles = std::collections::HashSet::new();
+                        let mut image_bytes = 0usize;
                         let [r, g, b] = color(&frame.background).unwrap();
                         for item in frame.items {
+                            let is_image = item.kind == "image";
+                            let source = if is_image {
+                                &frame.images[item.image.unwrap()]
+                            } else {
+                                &item.source
+                            };
+                            let cache_color = if is_image { "image" } else { &frame.foreground };
+                            // Expanded inline slots use display-style fractions and integrals.
+                            let compact = item.inline && item.height == 1;
                             let raster = cache
                                 .iter()
                                 .find(|(s, c, inline, _)| {
-                                    s == &item.source
-                                        && c == &frame.foreground
-                                        && *inline == item.inline
+                                    s == source && c == cache_color && *inline == compact
                                 })
                                 .map(|(_, _, _, r)| r.clone());
                             let result = raster.map(Ok).unwrap_or_else(|| {
-                                render(&item.source, &frame.foreground, item.inline)
+                                if is_image {
+                                    render_image(source)
+                                } else {
+                                    render(source, &frame.foreground, compact)
+                                }
                             });
                             match result {
                                 Ok(raster) => {
+                                    if is_image && !image_handles.contains(&raster.handle.id()) {
+                                        let bytes =
+                                            raster.width as usize * raster.height as usize * 4;
+                                        if image_bytes + bytes > 32 * 1024 * 1024 {
+                                            errors += 1;
+                                            continue;
+                                        }
+                                        image_bytes += bytes;
+                                        image_handles.insert(raster.handle.id());
+                                    }
                                     cache.retain(|(s, c, inline, _)| {
-                                        s != &item.source
-                                            || c != &frame.foreground
-                                            || *inline != item.inline
+                                        s != source || c != cache_color || *inline != compact
                                     });
                                     while !cache.is_empty()
                                         && (cache.len() >= 16
                                             || cache
                                                 .iter()
-                                                .map(|(_, _, _, r)| {
-                                                    r.width as usize * r.height as usize * 4
+                                                .map(|(s, _, _, r)| {
+                                                    s.len()
+                                                        + r.width as usize * r.height as usize * 4
                                                 })
                                                 .sum::<usize>()
+                                                + source.len()
                                                 + raster.width as usize
                                                     * raster.height as usize
                                                     * 4
@@ -309,9 +391,9 @@ impl Formulas {
                                         cache.remove(0);
                                     }
                                     cache.push((
-                                        item.source.clone(),
-                                        frame.foreground.clone(),
-                                        item.inline,
+                                        source.clone(),
+                                        cache_color.to_owned(),
+                                        compact,
                                         raster.clone(),
                                     ));
                                     overlays.push(Overlay {
@@ -354,6 +436,92 @@ impl Formulas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn png() -> String {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(24, 16, image::Rgba([240, 40, 30, 255]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        STANDARD.encode(bytes.into_inner())
+    }
+    #[test]
+    fn local_image_decoder_and_limits() {
+        let raster = render_image(&png()).unwrap();
+        assert_eq!((raster.width, raster.height), (24, 16));
+        assert!(render_image(&STANDARD.encode(b"not an image")).is_err());
+        assert!(render_image(&"A".repeat(2_796_205)).is_err());
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4097, 1)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        assert!(render_image(&STANDARD.encode(bytes.into_inner())).is_err());
+    }
+    #[test]
+    fn jpeg_and_webp_decode_without_external_tools() {
+        for format in [image::ImageFormat::Jpeg, image::ImageFormat::WebP] {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(30, 20, image::Rgb([30, 220, 60]))
+                .write_to(&mut bytes, format)
+                .unwrap();
+            assert_eq!(
+                render_image(&STANDARD.encode(bytes.into_inner()))
+                    .unwrap()
+                    .height,
+                20
+            );
+        }
+    }
+    fn image_frame() -> serde_json::Value {
+        serde_json::json!({"v":1,"owner":"nvim","cols":80,"rows":24,
+            "foreground":"#ffffff","background":"#14181b","images":[png()],
+            "items":[{"kind":"image","row":1,"col":1,"width":30,"height":8,"image":0},
+            {"kind":"image","row":1,"col":41,"width":30,"height":8,"image":0}]})
+    }
+    #[test]
+    fn image_frame_deduplicates_and_closes_worker() {
+        let mut f = Formulas::default();
+        f.receive(
+            STANDARD.encode(image_frame().to_string()).as_bytes(),
+            80,
+            24,
+        );
+        for _ in 0..100 {
+            f.poll();
+            if f.overlays.len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(f.overlays.len(), 2);
+        assert_eq!(f.errors, 0);
+        assert_eq!(
+            f.overlays[0].raster.handle.id(),
+            f.overlays[1].raster.handle.id()
+        );
+        f.close_session();
+        assert!(f.worker.is_none() && f.overlays.is_empty());
+    }
+    #[test]
+    fn rejects_missing_image_asset_and_stale_geometry() {
+        let mut f = Formulas::default();
+        let mut frame = image_frame();
+        frame["items"][0]["image"] = 9.into();
+        f.receive(STANDARD.encode(frame.to_string()).as_bytes(), 80, 24);
+        f.receive(
+            STANDARD.encode(image_frame().to_string()).as_bytes(),
+            40,
+            24,
+        );
+        assert_eq!(f.errors, 2);
+        assert!(f.worker.is_none());
+    }
+    #[test]
+    fn expanded_fraction_and_integral_fit_readable_slot() {
+        for source in [r"\frac{a+b}{c}", r"\int_0^1 x\,dx"] {
+            let r = render(source, "#ffffff", false).unwrap();
+            let scale = (78. / r.height as f32).min(160. / r.width as f32).min(1.);
+            assert!(scale >= 0.8, "Readable scale for {source}: {scale}");
+        }
+    }
     #[test]
     fn native_fraction_integral_sum_matrix() {
         for s in [
