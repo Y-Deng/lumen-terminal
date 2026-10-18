@@ -1,0 +1,15 @@
+// Runs the app's explicit fixture-only acceptance mode, not OS UI automation.
+import {spawnSync} from 'node:child_process';
+import {readFile,writeFile,stat} from 'node:fs/promises';
+import {resolve,join} from 'node:path';
+import {createHash} from 'node:crypto';
+const [executable,runtime,directory]=process.argv.slice(2).map(x=>resolve(x));
+if(!directory)throw Error('Usage: node native/scripts/smoke.mjs EXE RUNTIME NEW_DIRECTORY');
+if(await stat(directory).then(()=>true,()=>false))throw Error('Use a NEW test directory');
+const hash=createHash('sha256').update(await readFile(executable)).digest('hex');
+const result=spawnSync(executable,['--runtime-dir',runtime,'--self-test',directory],{windowsHide:true,encoding:'utf8',timeout:180000,maxBuffer:2*1024*1024});
+const report=JSON.parse(await readFile(join(directory,'result.json'),'utf8').catch(()=>{throw Error(`No report: ${result.error??result.stderr??result.status}`);}));
+report.executableSha256=hash;report.exitStatus=result.status;report.acceptanceMode='internal events + real PTY + wgpu screenshots; not OS keyboard/IME';
+await writeFile(join(directory,'result.json'),JSON.stringify(report,null,2));
+console.log(JSON.stringify({directory,passed:report.passed.length,failure:report.failure,executableSha256:hash,status:result.status},null,2));
+if(result.error||result.status!==0||report.failure!==null)process.exitCode=1;

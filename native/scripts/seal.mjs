@@ -1,0 +1,24 @@
+import {readFile,writeFile,readdir,cp,mkdir,stat} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {resolve,join,relative,basename} from 'node:path';
+const [dir,evidence]=process.argv.slice(2).map(x=>resolve(x));
+if(!evidence)throw Error('Usage: node native/scripts/seal.mjs PORTABLE_DIRECTORY PASSED_TEST_DIRECTORY');
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const report=JSON.parse(await readFile(join(evidence,'result.json'),'utf8'));
+if(report.failure!==null||report.passed.length!==19||report.exitStatus!==0||report.executableSha256!==hash(await readFile(join(dir,'Lumen-Iced.exe'))))throw Error('Acceptance missing, failed or stale');
+const manifest=JSON.parse(await readFile(join(dir,'manifest.json'),'utf8'));
+if(manifest.channel!=='iced-native-preview')throw Error('Not a native preview package');
+for(const [name,expected] of Object.entries(manifest.files))if(hash(await readFile(join(dir,name)))!==expected)throw Error('Package modified: '+name);
+const zip=dir+'.zip';
+if(await stat(zip).then(()=>true,()=>false))throw Error('Archive exists; refusing to overwrite');
+await mkdir(join(dir,'test-evidence')); // one-time sealing only
+for(const name of ['result.json',...(await readdir(evidence)).filter(n=>n.endsWith('.png'))])await cp(join(evidence,name),join(dir,'test-evidence',name),{force:false,errorOnExist:true});
+async function visit(folder){for(const e of await readdir(folder,{withFileTypes:true})){const p=join(folder,e.name);if(e.isDirectory())await visit(p);else if(e.isFile()&&p!==join(dir,'manifest.json'))manifest.files[relative(dir,p).replaceAll('\\','/')]=hash(await readFile(p));}}
+await visit(dir);manifest.acceptance={checks:19,unitTests:20,osKeyboardAndImeTested:false};
+await writeFile(join(dir,'manifest.json'),JSON.stringify(manifest,null,2));
+const q=s=>"'"+s.replaceAll("'","''")+"'";
+execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory(${q(dir)},${q(zip)})`],{windowsHide:true,timeout:180000});
+const sha256=hash(await readFile(zip));
+await writeFile(zip+'.sha256',`${sha256}  ${basename(zip)}\n`);
+console.log(JSON.stringify({zip,sha256,fileCount:Object.keys(manifest.files).length},null,2));
