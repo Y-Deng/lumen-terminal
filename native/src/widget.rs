@@ -326,6 +326,41 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     continue;
                 };
                 let raster = &overlay.raster;
+                if i.kind == "image" && i.content_rows > 0 {
+                    let full_height = i.content_rows as f32 * CELL_H;
+                    let fit = ((area.width - 12.) / raster.width as f32)
+                        .min((full_height - 6.) / raster.height as f32);
+                    let scale = if i.viewer { fit * i.zoom } else { fit.min(1.) };
+                    if scale <= 0. {
+                        continue;
+                    }
+                    let w = raster.width as f32 * scale;
+                    let h = raster.height as f32 * scale;
+                    let x = area.x + 6. + (area.width - 12. - w).min(0.) * i.pan_x;
+                    let y = area.y - i.clip_top as f32 * CELL_H
+                        + 3.
+                        + (full_height - 6. - h).min(0.) * i.pan_y;
+                    renderer.with_layer(math_clip, |renderer| {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds: area,
+                                ..Default::default()
+                            },
+                            overlay.background,
+                        );
+                        renderer.draw_image(
+                            image::Image::new(raster.handle.clone()),
+                            Rectangle {
+                                x,
+                                y,
+                                width: w,
+                                height: h,
+                            },
+                            math_clip,
+                        );
+                    });
+                    continue;
+                }
                 let pad = if i.inline { 1. } else { 6. };
                 let scale = ((area.width - pad * 2.) / raster.width as f32)
                     .min((area.height - if i.inline { 2. } else { 6. }) / raster.height as f32)

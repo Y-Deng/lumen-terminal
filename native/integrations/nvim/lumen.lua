@@ -1,8 +1,9 @@
--- Lumen Iced: bounded local image bytes and native math over OSC 777.
+-- Lumen Iced: private local media IDs and native math over OSC 777.
 -- No HTTP server, remote image fetching, shell commands, or user-config writes.
 local M = {}
+local media = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "media.lua"))
 local ns = vim.api.nvim_create_namespace("lumen.rich")
-local state = { enabled = false, pending = false, buffers = {}, image_buffers = {}, last = nil }
+local state = { enabled = false, pending = false, buffers = {}, last = nil }
 local options = { math_rows = 5, inline_rows = 4, image_rows = 8, debounce = 75 }
 
 local function emit(items, force)
@@ -17,7 +18,7 @@ local function emit(items, force)
     else accepted[#accepted + 1] = item end
   end
   local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
-  local frame = { v = 1, owner = "nvim", cols = vim.o.columns, rows = vim.o.lines,
+  local frame = { v = 2, owner = "nvim", cols = vim.o.columns, rows = vim.o.lines,
     background = normal.bg and string.format("#%06x", normal.bg) or "#14181b",
     foreground = normal.fg and string.format("#%06x", normal.fg) or "#d6dedc", items = accepted, images = images }
   local encoded = vim.base64.encode(vim.json.encode(frame))
@@ -39,55 +40,7 @@ function M.inline_height(source)
   return 1
 end
 
-local function image_extension(path)
-  return path:lower():match("%.png$") or path:lower():match("%.jpe?g$") or path:lower():match("%.webp$")
-end
-
--- Read only local regular image files, no shell/ImageMagick, URL or network shares.
--- Markdown automatic previews additionally stay inside the document's directory.
-function M.read_image(path, directory)
-  if type(path) ~= "string" or #path > 4096 or path:find("%z") or path:find("://", 1, true)
-    or path:match("^[/\\][/\\]") or not image_extension(path) then return nil, "Unsupported local image path" end
-  if directory then
-    if path:match("^[/\\]") or path:match("^%a:") then return nil, "Use a relative Markdown image path" end
-    path = vim.fs.joinpath(directory, path)
-  end
-  local real = vim.uv.fs_realpath(path)
-  if not real or real:match("^[/\\][/\\]") then return nil, "Image is missing or not local" end
-  if directory then
-    local root = vim.uv.fs_realpath(directory)
-    if not root then return nil, "Missing document directory" end
-    root, real = vim.fs.normalize(root), vim.fs.normalize(real)
-    local a, b = root .. "/", real
-    if vim.fn.has("win32") == 1 then a, b = a:lower(), b:lower() end
-    if b:sub(1, #a) ~= a then return nil, "Image is outside the document directory" end
-  end
-  local stat = vim.uv.fs_stat(real)
-  if not stat or stat.type ~= "file" or stat.size <= 0 or stat.size > 2 * 1024 * 1024 then return nil, "Image limit: 2 MiB per file" end
-  local fd = vim.uv.fs_open(real, "r", 438)
-  if not fd then return nil, "Cannot read image" end
-  local data = vim.uv.fs_read(fd, stat.size, 0)
-  vim.uv.fs_close(fd)
-  if not data or #data ~= stat.size then return nil, "Image changed while reading" end
-  if not (data:sub(1, 8) == "\137PNG\13\10\26\10" or data:sub(1, 3) == "\255\216\255"
-    or (data:sub(1, 4) == "RIFF" and data:sub(9, 12) == "WEBP")) then return nil, "Invalid image header" end
-  return vim.base64.encode(data)
-end
-
-function M.install_image_reader()
-  local group = vim.api.nvim_create_augroup("LumenLocalImages", { clear = true })
-  vim.api.nvim_create_autocmd("BufReadCmd", { group = group, pattern = { "*.png", "*.jpg", "*.jpeg", "*.webp", "*.PNG", "*.JPG", "*.JPEG", "*.WEBP" }, callback = function(args)
-    local data, err = M.read_image(vim.api.nvim_buf_get_name(args.buf))
-    vim.bo[args.buf].modifiable = true
-    vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, { "Lumen image: " .. vim.fn.fnamemodify(args.file, ":t"), data and "[native image preview]" or (err or "Cannot load image") })
-    vim.bo[args.buf].buftype = "nofile"; vim.bo[args.buf].bufhidden = "hide"
-    vim.bo[args.buf].swapfile = false; vim.bo[args.buf].filetype = "lumenimage"
-    vim.bo[args.buf].modified = false; vim.bo[args.buf].modifiable = false; vim.bo[args.buf].readonly = true
-    state.image_buffers[args.buf] = vim.api.nvim_buf_get_name(args.buf)
-    state.buffers[args.buf] = nil
-    M.refresh()
-  end })
-end
+function M.install_image_reader() media.install(M.refresh) end
 
 local function escaped(line, pos)
   local n = 0
@@ -163,28 +116,23 @@ end
 
 local function blocks_for(buf)
   local tick = vim.api.nvim_buf_get_changedtick(buf)
-  if state.buffers[buf] and state.buffers[buf].tick == tick then return state.buffers[buf].blocks end
+  if state.buffers[buf] and state.buffers[buf].tick == tick and state.buffers[buf].generation == media.generation then return state.buffers[buf].blocks end
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   -- Bound scanning work for interactive editing of very large/generated files.
   if vim.api.nvim_buf_line_count(buf) > 20000 or vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf)) > 2097152 then
     state.buffers[buf] = { tick = tick, blocks = {} }; return {}
   end
-  local blocks = state.image_buffers[buf] and { { kind = "image", first = 2, last = 2, path = state.image_buffers[buf], direct = true } }
+  local blocks = media.viewer(buf) and { media.block(buf) }
     or M.scan_lines(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-  local usable, extra_rows, image_cache, image_count, image_bytes = {}, {}, {}, 0, 0
+  local usable, extra_rows, image_count = {}, {}, 0
   for _, block in ipairs(blocks) do
-    if block.kind == "image" and block.path then
-      local cached = image_cache[block.path]
-      if cached == nil and image_count < 8 then
-        image_count = image_count + 1
-        cached = M.read_image(block.path, not block.direct and vim.fs.dirname(vim.api.nvim_buf_get_name(buf)) or nil)
-        if cached and image_bytes + #cached <= 3 * 1024 * 1024 then image_bytes = image_bytes + #cached else cached = false end
-        image_cache[block.path] = cached or false
-      end
-      block.source = cached or nil
+    if block.kind == "image" and block.path and image_count < 8 then
+      image_count = image_count + 1
+      local result = media.load(block.path, not block.direct and vim.fs.dirname(vim.api.nvim_buf_get_name(buf)) or nil, block.page)
+      block.source = result and result.id or nil
     end
     if block.source then
-      local desired = block.kind == "image" and options.image_rows or (block.inline and M.inline_height(block.source) or options.math_rows)
+      local desired = block.kind == "image" and (block.direct and 1 or math.ceil(options.image_rows * (vim.b[buf].lumen_image_zoom or 1))) or (block.inline and M.inline_height(block.source) or options.math_rows)
       block.extra = math.max(0, desired - (block.last - block.first + 1))
       extra_rows[block.last] = math.max(extra_rows[block.last] or 0, block.extra)
       usable[#usable + 1] = block
@@ -196,7 +144,7 @@ local function blocks_for(buf)
     for _ = 1, count do virtual[#virtual + 1] = { { " ", "Normal" } } end
     if #virtual > 0 then vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { virt_lines = virtual, strict = false }) end
   end
-  state.buffers[buf] = { tick = tick, blocks = usable }
+  state.buffers[buf] = { tick = tick, generation = media.generation, blocks = usable }
   return usable
 end
 
@@ -213,7 +161,7 @@ local function update()
   local visible_buffers = {}
   for _, win in ipairs(wins) do
     local buf = vim.api.nvim_win_get_buf(win)
-    if vim.bo[buf].buftype == "" or state.image_buffers[buf] then
+    if vim.bo[buf].buftype == "" or media.viewer(buf) then
       visible_buffers[buf] = true; prepared[win] = { buf = buf, blocks = blocks_for(buf) }
     end
   end
@@ -238,7 +186,25 @@ local function update()
         local col = origin[2] - 1 + win_info.textoff
         local item_width = width
         local visible = true
-        if block.kind == "image" then height = math.min(height, bottom - first.row + 1) end
+        local content_rows, clip_top, viewer = height, 0, media.viewer(info.buf)
+        if block.kind == "image" then
+          local anchored = first.row ~= 0
+          if viewer then
+            first.row = origin[1] + 2; last.row = first.row
+            content_rows = math.max(1, bottom - first.row + 1)
+            anchored = true
+          elseif first.row == 0 then
+            local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+            if view.topline == block.last + 1 and (view.topfill or 0) > 0 then
+              first.row = origin[1] - (content_rows - view.topfill); last.row = first.row
+              anchored = true
+            end
+          end
+          clip_top = math.max(0, origin[1] - first.row)
+          height = math.min(content_rows - clip_top, bottom - math.max(first.row, origin[1]) + 1)
+          if anchored and height > 0 then first.row = math.max(first.row, origin[1]); last.row = first.row
+          else visible = false end
+        end
         if block.inline then
           item_width = last.endcol - first.col + 1
           col = first.col - 1
@@ -254,13 +220,16 @@ local function update()
             and cursor[2] + 1 >= block.start_col and cursor[2] + 1 <= block.end_col then visible = false end
         end
         if first.row > 0 and last.row > 0 and first.row >= origin[1] and first.row - 1 + height <= bottom
-          and visible and height > 0 and height <= 40 and item_width > 0 and #items < 24 then
+          and visible and height > 0 and height <= 300 and item_width > 0 and #items < 24 then
           local cost = #(block.source or "")
           if block.kind == "image" or budget + cost <= 100000 then
             if block.kind == "math" then budget = budget + cost end
             items[#items + 1] = { id = win .. ":" .. info.buf .. ":" .. block.first, kind = block.kind,
               row = first.row - 1, col = col, width = item_width, height = height,
-              source = block.source, inline = block.inline or false }
+              source = block.source, inline = block.inline or false,
+              content_rows = block.kind == "image" and content_rows or 0, clip_top = clip_top,
+              viewer = viewer ~= nil, zoom = viewer and viewer.zoom or 1,
+              pan_x = viewer and viewer.x or 0, pan_y = viewer and viewer.y or 0, paused = viewer and viewer.paused or false }
           end
         end
       end
@@ -292,12 +261,13 @@ function M.setup(opts)
   options.debounce = math.max(16, math.min(1000, tonumber(options.debounce) or 45))
   if vim.env.TERM_PROGRAM ~= "LumenIced" then return M end
   state.enabled = true
+  media.setup()
   local group = vim.api.nvim_create_augroup("LumenRichPreview", { clear = true })
   vim.api.nvim_create_autocmd({ "BufWinEnter", "TextChanged", "TextChangedI", "CursorMoved", "CursorMovedI", "WinScrolled", "VimResized", "WinResized", "ModeChanged", "WinEnter", "WinClosed", "ColorScheme" }, { group = group, callback = M.refresh })
   vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function() emit({}, true) end })
-  vim.api.nvim_create_autocmd("BufWipeout", { group = group, callback = function(args) state.buffers[args.buf] = nil; state.image_buffers[args.buf] = nil end })
+  vim.api.nvim_create_autocmd("BufWipeout", { group = group, callback = function(args) state.buffers[args.buf] = nil end })
   vim.api.nvim_create_user_command("LumenImage", function(args)
-    if not image_extension(args.args) then vim.notify("Lumen: choose PNG, JPEG or WebP", vim.log.levels.WARN); return end
+    if not media.supported(args.args) then vim.notify("Lumen: choose PNG, JPEG, WebP, GIF or PDF", vim.log.levels.WARN); return end
     vim.cmd("edit " .. vim.fn.fnameescape(args.args))
   end, { nargs = 1, complete = "file", force = true })
   vim.api.nvim_create_user_command("LumenInlineRows", function(args)
@@ -307,6 +277,7 @@ function M.setup(opts)
   end, { nargs = 1, force = true })
   vim.api.nvim_create_user_command("LumenToggle", function() if state.enabled then M.disable() else state.enabled = true; M.refresh() end end, { force = true })
   vim.api.nvim_create_user_command("LumenRefresh", function()
+    media.reset()
     for buf in pairs(state.buffers) do if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1) end end
     state.buffers = {}; M.refresh()
   end, { force = true })

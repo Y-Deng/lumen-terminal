@@ -1,7 +1,11 @@
-//! Native rich previews. Decode supplied image bytes; never open paths or URLs.
+//! Native rich previews. Decode legacy bytes or private cache IDs, never arbitrary paths/URLs.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
-use std::sync::{mpsc, OnceLock};
+use std::{
+    collections::HashMap,
+    sync::{mpsc, Arc, OnceLock},
+    time::Instant,
+};
 use typst::LibraryExt;
 use typst::{
     diag::{FileError, FileResult},
@@ -180,6 +184,8 @@ pub fn render(source: &str, foreground: &str, inline: bool) -> Result<Raster, St
 
 #[derive(Clone, Deserialize)]
 pub struct Item {
+    #[serde(default)]
+    pub id: String,
     pub kind: String,
     pub row: u16,
     pub col: u16,
@@ -191,6 +197,23 @@ pub struct Item {
     pub inline: bool,
     #[serde(default)]
     pub image: Option<usize>,
+    #[serde(default)]
+    pub clip_top: u16,
+    #[serde(default)]
+    pub content_rows: u16,
+    #[serde(default = "one")]
+    pub zoom: f32,
+    #[serde(default)]
+    pub pan_x: f32,
+    #[serde(default)]
+    pub pan_y: f32,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub viewer: bool,
+}
+fn one() -> f32 {
+    1.
 }
 #[derive(Deserialize)]
 struct Frame {
@@ -256,6 +279,38 @@ pub struct Overlay {
     pub item: Item,
     pub raster: Raster,
     pub background: iced::Color,
+    visual: Arc<Visual>,
+    key: String,
+}
+struct Visual {
+    frames: Vec<Raster>,
+    info: lumen_iced::media::Info,
+}
+impl Visual {
+    fn single(raster: Raster) -> Self {
+        let info = lumen_iced::media::Info {
+            source_width: raster.width,
+            source_height: raster.height,
+            page: 1,
+            pages: 1,
+            plays: 1,
+            frames: vec![lumen_iced::media::FrameInfo {
+                width: raster.width,
+                height: raster.height,
+                delay_ms: 100,
+            }],
+        };
+        Self {
+            frames: vec![raster],
+            info,
+        }
+    }
+    fn bytes(&self) -> usize {
+        self.frames
+            .iter()
+            .map(|r| r.width as usize * r.height as usize * 4)
+            .sum()
+    }
 }
 type Job = (u64, Frame);
 type ResultFrame = (u64, Vec<Overlay>, usize);
@@ -265,17 +320,22 @@ struct Worker {
 }
 #[derive(Default)]
 pub struct Formulas {
+    pub media_dir: Option<Arc<tempfile::TempDir>>,
     pub overlays: Vec<Overlay>,
     pub errors: usize,
     generation: u64,
     worker: Option<Worker>,
     pending: Option<Job>,
+    clocks: HashMap<String, u64>,
+    tick: Option<Instant>,
 }
 impl Formulas {
     pub fn close_session(&mut self) {
         self.clear();
         // Closing both channels releases the worker and its bounded decoded cache.
         self.worker = None;
+        self.clocks.clear();
+        self.tick = None;
     }
     pub fn clear(&mut self) {
         self.generation = self.generation.wrapping_add(1);
@@ -290,7 +350,7 @@ impl Formulas {
             }
             let data = STANDARD.decode(bytes).ok()?;
             let f: Frame = serde_json::from_slice(&data).ok()?;
-            if f.v != 1
+            if !matches!(f.v, 1 | 2)
                 || f.owner != "nvim"
                 || (f.cols, f.rows) != (cols, rows)
                 || f.items.len() > 24
@@ -304,10 +364,16 @@ impl Formulas {
             if f.items.iter().any(|i| {
                 !matches!(i.kind.as_str(), "math" | "image")
                     || i.source.len() > 4096
+                    || i.id.len() > 128
                     || i.width == 0
                     || i.height == 0
                     || (i.inline && (i.kind != "math" || i.height > 8))
                     || (i.kind == "image" && i.image.is_none_or(|n| n >= f.images.len()))
+                    || i.content_rows > 300
+                    || i.clip_top > i.content_rows
+                    || !(0.25..=8.).contains(&i.zoom)
+                    || !(0.0..=1.).contains(&i.pan_x)
+                    || !(0.0..=1.).contains(&i.pan_y)
                     || i.col as u32 + i.width as u32 > cols as u32
                     || i.row as u32 + i.height as u32 > rows as u32
             }) {
@@ -323,12 +389,13 @@ impl Formulas {
             return;
         }
         if self.worker.is_none() {
+            let media_dir = self.media_dir.clone();
             let (tx, jobs) = mpsc::sync_channel::<Job>(1);
             let (results, rx) = mpsc::sync_channel(1);
             std::thread::Builder::new()
                 .name("native-rich-preview".into())
                 .spawn(move || {
-                    let mut cache: Vec<(String, String, bool, Raster)> = Vec::new();
+                    let mut cache: Vec<(String, String, bool, Arc<Visual>)> = Vec::new();
                     while let Ok((generation, frame)) = jobs.recv() {
                         let mut overlays = Vec::new();
                         let mut errors = 0;
@@ -342,7 +409,7 @@ impl Formulas {
                             } else {
                                 &item.source
                             };
-                            let cache_color = if is_image { "image" } else { &frame.foreground };
+                            let cache_color = if is_image { if frame.v == 2 { "media" } else { "image" } } else { &frame.foreground };
                             // Expanded inline slots use display-style fractions and integrals.
                             let compact = item.inline && item.height == 1;
                             let raster = cache
@@ -351,19 +418,27 @@ impl Formulas {
                                     s == source && c == cache_color && *inline == compact
                                 })
                                 .map(|(_, _, _, r)| r.clone());
-                            let result = raster.map(Ok).unwrap_or_else(|| {
+                            let result: Result<Arc<Visual>, String> = raster.map(Ok).unwrap_or_else(|| {
                                 if is_image {
-                                    render_image(source)
+                                    if frame.v == 2 {
+                                        (|| {
+                                            let dir = media_dir.as_ref().ok_or("No private media cache")?;
+                                            let media = lumen_iced::media::read_cache(dir.path(), source)?;
+                                            let frames = media.info.frames.iter().zip(media.pixels).map(|(f, p)| Raster { width:f.width, height:f.height,
+                                                handle:iced::advanced::image::Handle::from_rgba(f.width, f.height, p) }).collect();
+                                            Ok(Arc::new(Visual { frames, info:media.info }))
+                                        })()
+                                    } else { render_image(source).map(|r| Arc::new(Visual::single(r))) }
                                 } else {
-                                    render(source, &frame.foreground, compact)
+                                    render(source, &frame.foreground, compact).map(|r| Arc::new(Visual::single(r)))
                                 }
                             });
                             match result {
-                                Ok(raster) => {
+                                Ok(visual) => {
+                                    let raster = visual.frames[0].clone();
                                     if is_image && !image_handles.contains(&raster.handle.id()) {
-                                        let bytes =
-                                            raster.width as usize * raster.height as usize * 4;
-                                        if image_bytes + bytes > 32 * 1024 * 1024 {
+                                        let bytes = visual.bytes();
+                                        if image_bytes + bytes > 128 * 1024 * 1024 {
                                             errors += 1;
                                             continue;
                                         }
@@ -378,15 +453,12 @@ impl Formulas {
                                             || cache
                                                 .iter()
                                                 .map(|(s, _, _, r)| {
-                                                    s.len()
-                                                        + r.width as usize * r.height as usize * 4
+                                                    s.len() + r.bytes()
                                                 })
                                                 .sum::<usize>()
                                                 + source.len()
-                                                + raster.width as usize
-                                                    * raster.height as usize
-                                                    * 4
-                                                > 32 * 1024 * 1024)
+                                                + visual.bytes()
+                                                > 128 * 1024 * 1024)
                                     {
                                         cache.remove(0);
                                     }
@@ -394,11 +466,14 @@ impl Formulas {
                                         source.clone(),
                                         cache_color.to_owned(),
                                         compact,
-                                        raster.clone(),
+                                        visual.clone(),
                                     ));
+                                    let key = format!("{source}:{}", item.id);
                                     overlays.push(Overlay {
                                         item,
                                         raster,
+                                        key,
+                                        visual,
                                         background: iced::Color::from_rgb8(r, g, b),
                                     });
                                 }
@@ -418,6 +493,12 @@ impl Formulas {
         self.poll();
     }
     pub fn poll(&mut self) {
+        let now = Instant::now();
+        let delta = self
+            .tick
+            .replace(now)
+            .map(|last| now.duration_since(last).as_millis() as u64)
+            .unwrap_or(0);
         if let Some(worker) = &self.worker {
             while let Ok((generation, overlays, errors)) = worker.rx.try_recv() {
                 if generation == self.generation {
@@ -431,11 +512,67 @@ impl Formulas {
                 }
             }
         }
+        let mut active = std::collections::HashSet::new();
+        for o in &self.overlays {
+            if o.visual.frames.len() > 1 && !o.item.paused {
+                active.insert(o.key.clone());
+            }
+        }
+        for key in active {
+            if self.clocks.len() >= 16 && !self.clocks.contains_key(&key) {
+                self.clocks.clear();
+            }
+            let elapsed = self.clocks.entry(key).or_default();
+            *elapsed = elapsed.saturating_add(delta);
+        }
+        for overlay in &mut self.overlays {
+            let frame = lumen_iced::media::frame_at(
+                &overlay.visual.info,
+                *self.clocks.get(&overlay.key).unwrap_or(&0),
+            );
+            overlay.raster = overlay.visual.frames[frame].clone();
+        }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_cache_v2_only_reads_valid_ids_and_checks_geometry() {
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        let image = lumen_iced::media::single(image::RgbaImage::new(20, 10), (20, 10), 1, 1);
+        let id = lumen_iced::media::save_cache(dir.path(), &image).unwrap();
+        let mut f = Formulas {
+            media_dir: Some(dir),
+            ..Formulas::default()
+        };
+        let mut frame = serde_json::json!({"v":2,"owner":"nvim","cols":80,"rows":24,"foreground":"#ffffff","background":"#14181b","images":[id],"items":[{"id":"win:buf:1","kind":"image","image":0,"row":0,"col":0,"width":80,"height":20,"content_rows":20,"zoom":2.0}]});
+        let send = |f: &mut Formulas, frame: &serde_json::Value| {
+            f.receive(
+                STANDARD
+                    .encode(serde_json::to_vec(frame).unwrap())
+                    .as_bytes(),
+                80,
+                24,
+            );
+            for _ in 0..30 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                f.poll();
+            }
+        };
+        send(&mut f, &frame);
+        assert_eq!(f.overlays.len(), 1);
+        frame["items"][0]["pan_x"] = serde_json::json!(1.1);
+        send(&mut f, &frame);
+        assert!(f.overlays.is_empty());
+        frame["items"][0]["pan_x"] = serde_json::json!(0.5);
+        frame["images"][0] = serde_json::json!("../asset-escape.lmp");
+        send(&mut f, &frame);
+        assert!(f.overlays.is_empty());
+        assert!(f.errors >= 2);
+        f.close_session();
+        assert!(f.worker.is_none());
+    }
     fn png() -> String {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(24, 16, image::Rgba([240, 40, 30, 255]))

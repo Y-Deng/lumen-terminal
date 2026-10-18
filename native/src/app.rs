@@ -157,11 +157,13 @@ impl App {
                 Ok(s) => (Some(s), None),
                 Err(e) => (None, Some(e)),
             };
+        let mut core = Core::new(100, 30);
+        core.formulas.media_dir = session.as_ref().map(|s| s.media_dir.clone());
         self.panes.insert(
             id,
             Pane {
                 session,
-                core: Core::new(100, 30),
+                core,
                 error,
             },
         );
@@ -674,7 +676,7 @@ impl App {
         tabs = tabs
             .push(button("+").padding([2, 8]).on_press(Message::NewTab))
             .push(Space::new().width(Length::Fill))
-            .push(text("LUMEN / ICED 0.4 PREVIEW").size(11));
+            .push(text("LUMEN / ICED 0.5 PREVIEW").size(11));
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
                 .width(Length::Fill)

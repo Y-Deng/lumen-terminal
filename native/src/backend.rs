@@ -17,6 +17,7 @@ enum Input {
     Resize(u16, u16),
 }
 pub struct Session {
+    pub media_dir: Arc<tempfile::TempDir>,
     #[cfg(windows)]
     _job: crate::process_job::ProcessJob,
     pub pid: Option<u32>,
@@ -44,7 +45,7 @@ impl Session {
         if !std::fs::read_to_string(root.join("integrations/nvim/bootstrap.lua"))
             .is_ok_and(|s| s.contains("LumenIced"))
         {
-            return Err("Native Neovim integration missing. Use the complete Iced 0.4 portable package, not the stable runtime directory.".into());
+            return Err("Native Neovim integration missing. Use the complete Iced 0.5 portable package, not the stable runtime directory.".into());
         }
         let mut cmd = match shell {
             "powershell" => {
@@ -59,6 +60,13 @@ impl Session {
             "cmd" => CommandBuilder::new("cmd.exe"),
             _ => return Err("Unsupported shell profile in this Windows preview".into()),
         };
+        let media_dir = Arc::new(
+            tempfile::Builder::new()
+                .prefix("lumen-preview-")
+                .tempdir()
+                .map_err(|e| e.to_string())?,
+        );
+        cmd.env("LUMEN_MEDIA_DIR", media_dir.path());
         cmd.cwd(cwd);
         if testing {
             cmd.env("TEMP", cwd.join("temp"));
@@ -155,6 +163,7 @@ impl Session {
             let _ = error_tx.send(Output::Exit(code));
         });
         Ok(Self {
+            media_dir,
             #[cfg(windows)]
             _job: job,
             pid,

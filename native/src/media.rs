@@ -1,0 +1,342 @@
+//! Private preview-cache format shared by the GUI and the isolated decoder.
+use image::{AnimationDecoder, ImageDecoder};
+use serde::{Deserialize, Serialize};
+use std::{
+    io::{Read, Write},
+    path::Path,
+};
+
+pub const MAX_INPUT: u64 = 64 * 1024 * 1024;
+pub const MAX_FRAMES: usize = 120;
+pub const MAX_RGBA: usize = 64 * 1024 * 1024;
+const MAGIC: &[u8; 8] = b"LUMEN005";
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct FrameInfo {
+    pub width: u32,
+    pub height: u32,
+    pub delay_ms: u32,
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct Info {
+    pub source_width: u32,
+    pub source_height: u32,
+    pub page: u32,
+    pub pages: u32,
+    /// 0 = infinite; otherwise total plays, including the first pass.
+    pub plays: u32,
+    pub frames: Vec<FrameInfo>,
+}
+pub struct Media {
+    pub info: Info,
+    pub pixels: Vec<Vec<u8>>,
+}
+pub fn frame_at(info: &Info, elapsed: u64) -> usize {
+    let duration = info
+        .frames
+        .iter()
+        .map(|f| f.delay_ms as u64)
+        .sum::<u64>()
+        .max(1);
+    if info.plays > 0 && elapsed >= duration.saturating_mul(info.plays as u64) {
+        return info.frames.len().saturating_sub(1);
+    }
+    let mut within = elapsed % duration;
+    for (index, f) in info.frames.iter().enumerate() {
+        if within < f.delay_ms as u64 {
+            return index;
+        }
+        within -= f.delay_ms as u64;
+    }
+    0
+}
+pub fn valid_id(id: &str) -> bool {
+    id.starts_with("asset-")
+        && id.ends_with(".lmp")
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        && !id.contains("..")
+}
+fn error(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+pub fn read_cache(root: &Path, id: &str) -> Result<Media, String> {
+    if !valid_id(id) {
+        return Err("Invalid preview identifier".into());
+    }
+    let path = root.join(id);
+    let meta = std::fs::symlink_metadata(&path).map_err(error)?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > MAX_RGBA as u64 + 65536 {
+        return Err("Preview cache file limit".into());
+    }
+    let mut file = std::fs::File::open(path).map_err(error)?;
+    let mut magic = [0; 8];
+    file.read_exact(&mut magic).map_err(error)?;
+    if &magic != MAGIC {
+        return Err("Preview cache signature".into());
+    }
+    let mut size = [0; 4];
+    file.read_exact(&mut size).map_err(error)?;
+    let len = u32::from_le_bytes(size) as usize;
+    if len > 65524 {
+        return Err("Preview metadata limit".into());
+    }
+    let mut json = vec![0; len];
+    file.read_exact(&mut json).map_err(error)?;
+    let info: Info = serde_json::from_slice(&json).map_err(error)?;
+    if info.frames.is_empty()
+        || info.frames.len() > MAX_FRAMES
+        || info.page == 0
+        || info.page > info.pages
+    {
+        return Err("Invalid preview metadata".into());
+    }
+    let mut pixels = Vec::new();
+    let mut total = 0;
+    for f in &info.frames {
+        if f.width == 0
+            || f.height == 0
+            || f.width > 2048
+            || f.height > 2048
+            || !(20..=60000).contains(&f.delay_ms)
+        {
+            return Err("Preview dimensions/delay limit".into());
+        }
+        let bytes = f.width as usize * f.height as usize * 4;
+        total += bytes;
+        if total > MAX_RGBA {
+            return Err("Preview decoded memory limit".into());
+        }
+        let mut rgba = vec![0; bytes];
+        file.read_exact(&mut rgba).map_err(error)?;
+        pixels.push(rgba);
+    }
+    let mut tail = [0];
+    if file.read(&mut tail).map_err(error)? != 0 {
+        return Err("Unexpected preview data".into());
+    }
+    Ok(Media { info, pixels })
+}
+pub fn save_cache(root: &Path, media: &Media) -> Result<String, String> {
+    // A per-session directory is created by the GUI, never by a terminal escape.
+    let mut size = 0;
+    for e in std::fs::read_dir(root).map_err(error)? {
+        let e = e.map_err(error)?;
+        if e.file_name().to_string_lossy().ends_with(".lmp") {
+            size += e.metadata().map_err(error)?.len();
+        }
+    }
+    let bytes = media.pixels.iter().map(Vec::len).sum::<usize>();
+    if size + bytes as u64 > 256 * 1024 * 1024 {
+        return Err("Preview disk budget reached; close unused image buffers".into());
+    }
+    let mut file = tempfile::Builder::new()
+        .prefix("asset-")
+        .suffix(".lmp")
+        .tempfile_in(root)
+        .map_err(error)?;
+    let json = serde_json::to_vec(&media.info).map_err(error)?;
+    file.write_all(MAGIC).map_err(error)?;
+    file.write_all(&(json.len() as u32).to_le_bytes())
+        .map_err(error)?;
+    file.write_all(&json).map_err(error)?;
+    for rgba in &media.pixels {
+        file.write_all(rgba).map_err(error)?;
+    }
+    file.flush().map_err(error)?;
+    let (_, path) = file.keep().map_err(error)?;
+    Ok(path.file_name().unwrap().to_string_lossy().into_owned())
+}
+fn resize(rgba: image::RgbaImage, edge: u32) -> image::RgbaImage {
+    if rgba.width() <= edge && rgba.height() <= edge {
+        rgba
+    } else {
+        image::DynamicImage::ImageRgba8(rgba)
+            .resize(edge, edge, image::imageops::FilterType::Triangle)
+            .into_rgba8()
+    }
+}
+pub fn single(rgba: image::RgbaImage, source: (u32, u32), page: u32, pages: u32) -> Media {
+    let rgba = resize(rgba, 2048);
+    Media {
+        info: Info {
+            source_width: source.0,
+            source_height: source.1,
+            page,
+            pages,
+            plays: 1,
+            frames: vec![FrameInfo {
+                width: rgba.width(),
+                height: rgba.height(),
+                delay_ms: 100,
+            }],
+        },
+        pixels: vec![rgba.into_raw()],
+    }
+}
+pub fn decode(path: &Path, page: u32) -> Result<Media, String> {
+    let meta = std::fs::metadata(path).map_err(error)?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_INPUT {
+        return Err("File limit: 64 MiB".into());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(error)?
+        .take(MAX_INPUT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(error)?;
+    if bytes.len() as u64 > MAX_INPUT {
+        return Err("File grew beyond limit".into());
+    }
+    if bytes.starts_with(b"%PDF-") {
+        #[cfg(windows)]
+        {
+            return crate::pdf::render(&bytes, page);
+        }
+        #[cfg(not(windows))]
+        {
+            return Err("PDF preview currently requires Windows".into());
+        }
+    }
+    if bytes.len() > 32 * 1024 * 1024 {
+        return Err("Image limit: 32 MiB".into());
+    }
+    let format = image::guess_format(&bytes).map_err(error)?;
+    if !matches!(
+        format,
+        image::ImageFormat::Png
+            | image::ImageFormat::Jpeg
+            | image::ImageFormat::WebP
+            | image::ImageFormat::Gif
+    ) {
+        return Err("Unsupported image format".into());
+    }
+    let dims = image::ImageReader::with_format(std::io::Cursor::new(&bytes), format)
+        .into_dimensions()
+        .map_err(error)?;
+    if dims.0 == 0
+        || dims.1 == 0
+        || dims.0 > 16384
+        || dims.1 > 16384
+        || dims.0 as u64 * dims.1 as u64 > 64 * 1024 * 1024
+    {
+        return Err("Image limit: 16384 per edge / 64M pixels".into());
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(320 * 1024 * 1024);
+    if format == image::ImageFormat::Gif {
+        let mut decoder =
+            image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)).map_err(error)?;
+        decoder.set_limits(limits).map_err(error)?;
+        let plays = gif_plays(&bytes);
+        let mut media = Media {
+            info: Info {
+                source_width: dims.0,
+                source_height: dims.1,
+                page: 1,
+                pages: 1,
+                plays,
+                frames: vec![],
+            },
+            pixels: vec![],
+        };
+        let mut total = 0;
+        for frame in decoder.into_frames() {
+            if media.pixels.len() >= MAX_FRAMES {
+                return Err("GIF limit: 120 frames".into());
+            }
+            let frame = frame.map_err(error)?;
+            let (n, d) = frame.delay().numer_denom_ms();
+            let delay_ms = (n / d.max(1)).clamp(20, 60000);
+            let rgba = resize(frame.into_buffer(), 1024);
+            total += rgba.len();
+            if total > MAX_RGBA {
+                return Err("GIF decoded frame budget: 64 MiB".into());
+            }
+            media.info.frames.push(FrameInfo {
+                width: rgba.width(),
+                height: rgba.height(),
+                delay_ms,
+            });
+            media.pixels.push(rgba.into_raw());
+        }
+        if media.pixels.is_empty() {
+            return Err("Empty GIF".into());
+        }
+        Ok(media)
+    } else {
+        let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+        reader.limits(limits);
+        Ok(single(
+            reader.decode().map_err(error)?.into_rgba8(),
+            dims,
+            1,
+            1,
+        ))
+    }
+}
+
+// Netscape's count is repetitions AFTER the initial play. No extension means once.
+// Walk GIF blocks, never search inside compressed pixels for a magic substring.
+fn gif_plays(bytes: &[u8]) -> u32 {
+    if bytes.len() < 13 {
+        return 1;
+    }
+    let mut pos = 13
+        + if bytes[10] & 0x80 != 0 {
+            3 * (1usize << ((bytes[10] & 7) + 1))
+        } else {
+            0
+        };
+    while pos < bytes.len() {
+        let kind = bytes[pos];
+        pos += 1;
+        let mut looping = false;
+        match kind {
+            0x21 => {
+                if pos >= bytes.len() {
+                    break;
+                }
+                let label = bytes[pos];
+                pos += 1;
+                if label == 0xff && bytes.get(pos) == Some(&11) {
+                    looping = bytes
+                        .get(pos + 1..pos + 12)
+                        .is_some_and(|s| s == b"NETSCAPE2.0" || s == b"ANIMEXTS1.0");
+                    pos += 12;
+                }
+            }
+            0x2c => {
+                if pos + 9 > bytes.len() {
+                    break;
+                }
+                let packed = bytes[pos + 8];
+                pos += 9;
+                if packed & 0x80 != 0 {
+                    pos += 3 * (1usize << ((packed & 7) + 1));
+                }
+                pos += 1; // LZW minimum code size
+            }
+            _ => break,
+        }
+        while pos < bytes.len() {
+            let len = bytes[pos] as usize;
+            pos += 1;
+            if len == 0 {
+                break;
+            }
+            if pos + len > bytes.len() {
+                return 1;
+            }
+            if looping && len == 3 && bytes[pos] == 1 {
+                let repeats = u16::from_le_bytes([bytes[pos + 1], bytes[pos + 2]]) as u32;
+                return if repeats == 0 { 0 } else { repeats + 1 };
+            }
+            pos += len;
+        }
+    }
+    1
+}

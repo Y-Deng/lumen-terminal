@@ -16,11 +16,11 @@ const run=(command,args,env={})=>{
 };
 const unit=run('cargo',['test','--locked','--manifest-path','native/Cargo.toml','-j','4']);
 const count=[...unit.matchAll(/test result: ok\. (\d+) passed; 0 failed/g)].reduce((n,m)=>n+Number(m[1]),0);
-if(count<50)throw Error('Native unit test count missing');
+if(count<56)throw Error('Native unit test count missing');
 const clippy=run('cargo',['clippy','--locked','--manifest-path','native/Cargo.toml','--all-targets','-j','4','--','-D','warnings']);
 const lua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_math.lua']);
 if(!lua.includes('PASS: native math scanner'))throw Error('Lua scanner verification missing');
-const images=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_images.lua'],{LUMEN_IMAGE_FIXTURES:evidence});
+const images=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_images.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
 if(!images.includes('PASS: local image reads'))throw Error('Lua local image verification missing');
 const lazy=run(join(runtime,'bin/nvim.exe'),['--headless','-i','NONE','-c',"lua dofile('native/tests/lazyvim.lua')"],{
   LUMEN_NVIM_STATE:join(evidence,'lazyvim-test-state'),LUMEN_TEST_REPORT:join(evidence,'lazyvim.json'),
@@ -30,6 +30,7 @@ const lazyReport=JSON.parse(await readFile(join(evidence,'lazyvim.json'),'utf8')
 if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyReport.error);
 if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
 const summary={unitTests:count,clippy:true,nativeLua:true,nativeImages:true,lazyvim:true,sourceSha256,executableSha256};
+for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
 await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+lua+'\n'+images+'\n'+lazy);
 console.log(JSON.stringify(summary,null,2));

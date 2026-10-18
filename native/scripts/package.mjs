@@ -6,16 +6,18 @@ import {resolve,join,dirname,relative} from 'node:path';
 import {sourceFingerprint} from './integrity.mjs';
 const root=resolve(import.meta.dirname,'../..');
 const source=resolve(process.argv[2]??join(root,'../Lumen-0.10.0-windows-x64'));
-const destination=resolve(process.argv[3]??join(root,'../Lumen-Iced-0.4.0-windows-x64'));
+const destination=resolve(process.argv[3]??join(root,'../Lumen-Iced-0.5.0-windows-x64'));
 const exe=resolve(process.argv[4]??join(root,'native/target/release/lumen-iced.exe'));
 const plugins=resolve(process.argv[5]??join(root,'../../work/iced03-plugins'));
 const launcher=join(root,'native/target/release/lumen-nvim.exe');
+const decoder=join(root,'native/target/release/lumen-media.exe');
 if(process.platform!=='win32'||process.arch!=='x64')throw Error('Windows x64 assembly only');
 if(destination===source||destination.startsWith(source+'\\')||source.startsWith(destination+'\\'))throw Error('Stable and native directories must be independent');
 if(await stat(destination).then(()=>true,()=>false))throw Error('Destination already exists; choose a NEW directory');
 for(const file of ['Lumen.exe','bin/nvim.exe','bin/yazi.exe','nvim/bin/nvim.exe','yazi/yazi.exe','conpty/conpty.dll','conpty/OpenConsole.exe'])await stat(join(source,file));
 await stat(exe);
 await stat(launcher);
+await stat(decoder);
 const pluginInventory=JSON.parse(await readFile(join(plugins,'inventory.json'),'utf8'));
 if(pluginInventory.length!==34)throw Error('Run prepare-lazy.mjs before packaging');
 await mkdir(destination); // no recursive overwrite
@@ -24,6 +26,7 @@ for(const folder of ['bin','conpty','nvim','yazi','integrations','third-party'])
 // Only the NEW native package receives the isolated native math integration.
 await cp(join(root,'native/integrations/nvim'),join(destination,'integrations/nvim'),{recursive:true,force:true});
 await cp(launcher,join(destination,'bin/nvim.exe'),{force:true});
+await cp(decoder,join(destination,'bin/lumen-media.exe'),{force:true});
 await cp(join(plugins,'plugins'),join(destination,'plugins'),{recursive:true,errorOnExist:true,force:false,
   filter: path=>!/(^|[\\/])(tests?|\.github)([\\/]|$)/.test(relative(join(plugins,'plugins'),path))});
 await cp(join(plugins,'inventory.json'),join(destination,'third-party/lazyvim-plugins.json'));
@@ -45,5 +48,5 @@ await writeFile(join(destination,'third-party/native-inventory.json'),JSON.strin
 const hashes={};
 async function visit(dir){for(const e of await readdir(dir,{withFileTypes:true})){const file=join(dir,e.name);if(e.isDirectory())await visit(file);else if(e.isFile())hashes[relative(destination,file).replaceAll('\\','/')]=createHash('sha256').update(await readFile(file)).digest('hex');}}
 await visit(destination);
-await writeFile(join(destination,'manifest.json'),JSON.stringify({version:'0.4.0',channel:'iced-native-preview',platform:'windows-x64',backend:'Iced/wgpu + MiTeX/Typst; no WebView',stableRuntimeVersion:'0.10.0',sourceSha256:await sourceFingerprint(),files:hashes},null,2));
+await writeFile(join(destination,'manifest.json'),JSON.stringify({version:'0.5.0',channel:'iced-native-preview',platform:'windows-x64',backend:'Iced/wgpu + MiTeX/Typst; no WebView',stableRuntimeVersion:'0.10.0',sourceSha256:await sourceFingerprint(),files:hashes},null,2));
 console.log(JSON.stringify({destination,fileCount:Object.keys(hashes).length,exeSha256:hashes['Lumen-Iced.exe']}));

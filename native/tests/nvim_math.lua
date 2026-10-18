@@ -22,6 +22,6 @@ assert(plugin.inline_height("\\infty") == 1)
 assert(plugin.scan_lines({"![photo](<photos/中文 image.png>)"})[1].path == "photos/中文 image.png")
 assert(#plugin.scan_lines({"```", "![photo](x.png)", "```"}) == 0)
 for _, path in ipairs({ "https://host/x.png", "\\\\host\\share\\x.png", "file:///x.png", "x.svg", "C:/x.png" }) do
-  assert(not plugin.read_image(path, "."), path)
+  assert(not dofile("native/integrations/nvim/media.lua").resolve(path, "."), path)
 end
 print("PASS: native math scanner, readable operators, image syntax and path restrictions")

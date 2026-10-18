@@ -22,6 +22,8 @@ pub struct Smoke {
     pub colored_pixels: usize,
     pub green_pixels: usize,
     child_pid: Option<u32>,
+    frame: String,
+    media_path: Option<PathBuf>,
 }
 impl Smoke {
     pub fn new(dir: PathBuf) -> Self {
@@ -36,6 +38,8 @@ impl Smoke {
             colored_pixels: 0,
             green_pixels: 0,
             child_pid: None,
+            frame: String::new(),
+            media_path: None,
         }
     }
     fn next(&mut self) {
@@ -44,6 +48,10 @@ impl Smoke {
     }
     fn pass(&mut self, check: &str) {
         self.passed.push(check.into());
+    }
+    fn edit(&self, app: &mut App, file: &str) {
+        let path = self.dir.join(file).to_string_lossy().replace('\\', "/");
+        let _ = app.update(Message::Write(1, format!(":edit {path}\r").into_bytes()));
     }
     fn capture(&self, name: &str) -> Task<Message> {
         let path = self.dir.join(name);
@@ -91,7 +99,7 @@ impl Smoke {
             .get(&1)
             .is_some_and(|p| p.core.term.mode().contains(TermMode::ALT_SCREEN));
         match self.stage {
-            0 if self.since.elapsed() > Duration::from_secs(2) && text.contains("PS ") => {
+            0 if self.since.elapsed() > Duration::from_secs(4) && text.contains("PS ") => {
                 self.pid = app.panes[&1].session.as_ref().and_then(|s| s.pid);
                 self.pass("A real PowerShell process renders in the native wgpu window");
                 let _ = app.update(Message::Write(
@@ -802,6 +810,242 @@ impl Smoke {
             }
             83 if delay && !alt && app.panes[&1].core.formulas.overlays.is_empty() => {
                 self.pass("Exiting Neovim clears native image and math overlays and keeps the Shell alive");
+                let path = self
+                    .dir
+                    .join("large.png")
+                    .to_string_lossy()
+                    .replace('\'', "''");
+                let _ = app.update(Message::Write(1, format!("nvim '{path}'\r").into_bytes()));
+                self.next();
+            }
+            84 if delay
+                && alt
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.raster.width == 2048) =>
+            {
+                self.pass("A 5000-pixel image above the old 2 MiB limit decodes through the isolated helper");
+                let _ = app.update(Message::Write(1, b":LumenZoom 400\r".to_vec()));
+                self.next();
+            }
+            85 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.item.zoom == 4.) =>
+            {
+                self.next();
+                return self.capture("29-large-image-zoom-left.png");
+            }
+            86 if delay && self.colored_pixels > 5000 && self.green_pixels < 1000 => {
+                self.pass("400 percent zoom clips the large image to the viewer without leaking green pixels");
+                let _ = app.update(Message::Write(1, b":LumenPan 100 0\r".to_vec()));
+                self.next();
+            }
+            87 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.item.pan_x == 1.) =>
+            {
+                self.next();
+                return self.capture("30-large-image-pan-right.png");
+            }
+            88 if delay && self.green_pixels > 5000 && self.colored_pixels < 1000 => {
+                self.pass("Horizontal panning reveals the opposite side and clears the previous image pixels");
+                self.edit(app, "animation.gif");
+                self.next();
+            }
+            89 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.raster.width == 320) =>
+            {
+                self.frame = format!(
+                    "{:?}",
+                    app.panes[&1].core.formulas.overlays[0].raster.handle.id()
+                );
+                self.next();
+            }
+            90 if delay
+                && !app.panes[&1].core.formulas.overlays.is_empty()
+                && format!(
+                    "{:?}",
+                    app.panes[&1].core.formulas.overlays[0].raster.handle.id()
+                ) != self.frame =>
+            {
+                self.pass("GIF advances to another decoded frame inside the real Iced renderer");
+                let _ = app.update(Message::Write(1, b":LumenPause\r".to_vec()));
+                self.next();
+                return self.capture("31-neovim-gif.png");
+            }
+            91 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.item.paused) =>
+            {
+                self.frame = format!(
+                    "{:?}",
+                    app.panes[&1].core.formulas.overlays[0].raster.handle.id()
+                );
+                self.next();
+            }
+            92 if self.since.elapsed() > Duration::from_secs(3) => {
+                if app.panes[&1].core.formulas.overlays.is_empty()
+                    || format!(
+                        "{:?}",
+                        app.panes[&1].core.formulas.overlays[0].raster.handle.id()
+                    ) != self.frame
+                {
+                    return self.finish(app, Some("Paused GIF changed frame".into()));
+                }
+                self.pass("Paused GIF keeps its frame for longer than an entire animation cycle");
+                let _ = app.update(Message::Write(1, b":LumenPause\r".to_vec()));
+                self.next();
+            }
+            93 if delay
+                && !app.panes[&1].core.formulas.overlays.is_empty()
+                && format!(
+                    "{:?}",
+                    app.panes[&1].core.formulas.overlays[0].raster.handle.id()
+                ) != self.frame =>
+            {
+                self.pass("GIF resumes playback without re-decoding the file");
+                self.edit(app, "preview.pdf");
+                self.next();
+            }
+            94 if delay
+                && text.contains("Page 1/2")
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.raster.width == 2048) =>
+            {
+                self.next();
+                return self.capture("32-neovim-pdf-page1.png");
+            }
+            95 if delay && self.colored_pixels > 5000 && self.green_pixels < 1000 => {
+                self.pass(
+                    "Windows native PDF page one appears in Neovim with actual colored pixels",
+                );
+                let _ = app.update(Message::Write(1, b"]".to_vec()));
+                self.next();
+            }
+            96 if self.since.elapsed() > Duration::from_secs(2)
+                && text.contains("Page 2/2")
+                && !app.panes[&1].core.formulas.overlays.is_empty() =>
+            {
+                self.next();
+                return self.capture("33-neovim-pdf-page2.png");
+            }
+            97 if delay && self.green_pixels > 5000 && self.colored_pixels < 1000 => {
+                self.pass(
+                    "PDF next-page shortcut replaces page one with page two without old pixels",
+                );
+                let _ = app.update(Message::Write(
+                    1,
+                    b":LumenZoom 200\r:LumenPan 0 100\r".to_vec(),
+                ));
+                self.next();
+            }
+            98 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.item.zoom == 2. && o.item.pan_y == 1.) =>
+            {
+                self.next();
+                return self.capture("34-neovim-pdf-zoom-pan.png");
+            }
+            99 if delay && self.green_pixels > 5000 => {
+                self.pass(
+                    "PDF zoom and vertical pan retain visible page pixels inside the viewport",
+                );
+                let _ = app.update(Message::Write(1, b"0:vsplit\r".to_vec()));
+                self.next();
+            }
+            100 if delay && app.panes[&1].core.formulas.overlays.len() == 2 => {
+                self.pass(
+                    "Two Neovim splits share a PDF raster while fitting independent viewports",
+                );
+                let _ = app.update(Message::Write(1, b":only\r".to_vec()));
+                self.edit(app, "scroll-image.md");
+                self.next();
+            }
+            101 if delay && app.panes[&1].core.formulas.overlays.len() == 1 => {
+                let _ = app.update(Message::Write(
+                    1,
+                    b":setlocal scrolloff=0\rgg\x05\x05\x05".to_vec(),
+                ));
+                self.next();
+            }
+            102 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.item.clip_top > 0) =>
+            {
+                self.next();
+                return self.capture("35-markdown-image-partial-scroll.png");
+            }
+            103 if delay && self.colored_pixels > 1000 => {
+                self.pass("Partially scrolled Markdown image remains clipped and anchored to virtual rows");
+                let _ = app.update(Message::Write(1, b"G".to_vec()));
+                self.next();
+            }
+            104 if delay && app.panes[&1].core.formulas.overlays.is_empty() => {
+                let _ = app.update(Message::Write(1, b":qa!\r".to_vec()));
+                self.next();
+            }
+            105 if delay && !alt && app.panes[&1].core.formulas.overlays.is_empty() => {
+                let path = app.panes[&1]
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .media_dir
+                    .path()
+                    .to_owned();
+                if std::fs::read_dir(&path)
+                    .unwrap()
+                    .flatten()
+                    .any(|e| e.path().extension().is_some_and(|s| s == "lmp"))
+                {
+                    return self.finish(
+                        app,
+                        Some("Neovim left preview cache files after exit".into()),
+                    );
+                }
+                self.pass(
+                    "Exiting Neovim removes decoded image/GIF/PDF cache files and all overlays",
+                );
+                self.media_path = Some(path);
+                let _ = app.update(Message::Write(1, b"exit\r".to_vec()));
+                self.next();
+            }
+            106 if delay
+                && !app.panes.contains_key(&1)
+                && self.media_path.as_ref().is_some_and(|p| !p.exists()) =>
+            {
+                self.pass("Closing the Shell removes its pane and private media cache directory");
                 return self.finish(app, None);
             }
             _ => {}
@@ -834,6 +1078,7 @@ pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir(dir).map_err(|e| e.to_string())?;
     std::fs::create_dir(dir.join("temp")).map_err(|e| e.to_string())?;
     std::fs::create_dir(dir.join("photos")).map_err(|e| e.to_string())?;
+    lumen_iced::fixtures::prepare(dir)?;
     std::fs::write(
         dir.join("probe.txt"),
         "Lumen native Neovim check\n中文显示 / terminal\n",
