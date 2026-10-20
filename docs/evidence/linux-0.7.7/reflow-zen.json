@@ -1,0 +1,1 @@
+{"error":null,"passed":["Long revealed source reflows the following preview","Leaving source restores inline layout and cached anchors without a sidebar refresh","Repeated reveal preserves source and exact terminal-cell positions"]}

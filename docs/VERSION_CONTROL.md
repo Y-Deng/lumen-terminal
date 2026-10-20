@@ -31,11 +31,11 @@ Iced migration. The existing portable release is preserved byte-for-byte.
 - `iced-native`: retained Windows Iced 0.7.6 baseline; new work targets `main`.
 - `deprecated-tauri`: deprecated Tauri 0.10.0 source plus archival notices.
   The original commit remains exactly recoverable at `v0.10.0`; do not delete it.
-- `iced-linux`: unfinished Linux port, based on Windows `iced-v0.7.6`.
-  Its draft PR targets `main`; root TASK/STATUS/EVIDENCE/HANDOFF on that branch
-  record incomplete validation and handoff. `iced-linux-wip-*` tags are
-  source checkpoints, not executable releases. The inherited Cargo version
-  is not evidence of a validated Linux release.
+- `iced-linux`: Linux Iced 0.7.7 preview, based on `iced-native` / `iced-v0.7.6`.
+  Ubuntu 24.04 / WSLg X11 build, 91 Rust tests, 114 GUI checks and portable
+  packaging are verified in EVIDENCE E13. Its PR remains draft pending Windows
+  regression and manual input checks. `iced-linux-wip-*` tags still describe
+  older unvalidated source checkpoints, not the new preview package.
 - Annotated release tags are immutable. Never force-push or silently move them.
 - Commit source, lockfiles, tests and documentation. Keep downloaded binaries,
   build output, WebView profiles, credentials and test scratch directories out of Git.

@@ -1,0 +1,20 @@
+{
+  "linuxRuntime": true,
+  "unitTests": 91,
+  "clippy": true,
+  "exitLatency": true,
+  "nativeLua": true,
+  "nativeLayout": true,
+  "nativeDense": true,
+  "nativeImages": true,
+  "nativeRich": true,
+  "nativePdf": true,
+  "nativeImageOnly": true,
+  "nativeMathSize": true,
+  "cursorReflow": true,
+  "popupStability": true,
+  "floatingKeyboard": true,
+  "lazyvim": true,
+  "sourceSha256": "76587fe52a83aaa4e4409d1ab084e91e0d164bc1e53b99c78721f46896941819",
+  "executableSha256": "5c14b201caf2a81f135bbcfe77bbb085630413c3de137292d8dd390a4a0a82d5"
+}

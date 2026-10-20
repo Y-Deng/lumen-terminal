@@ -1,0 +1,8 @@
+9a3a172cc64a9f8c9887d676355b9e6095139f1a	refs/heads/deprecated-tauri
+b908f4e19bcd305bac040e884cad41052b6a1ffa	refs/heads/iced-linux
+c184f22461a493236f8b27b1042d9df60e5bf192	refs/heads/iced-native
+877eb086e443c0073e5c2efa1d97ba724fefd611	refs/heads/main
+13b7689b6954d38422022cf35f9772c35a3db900	refs/tags/iced-v0.7.6
+c184f22461a493236f8b27b1042d9df60e5bf192	refs/tags/iced-v0.7.6^{}
+6e1c6d997beafb6bd5dc3ee53542addc382d207c	refs/tags/v0.10.0
+92188fb7cfb1375719366f198404fbf2f6e0dfdf	refs/tags/v0.10.0^{}

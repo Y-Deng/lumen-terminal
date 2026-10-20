@@ -1,0 +1,9 @@
+{
+  "mergeCommit": "e975a37",
+  "previousSourceSha256": "e80db8a28d85f29b256e49b8b165a1bc0ca0d4b347e69a6f90e702bdcf354b1c",
+  "sourceSha256": "76587fe52a83aaa4e4409d1ab084e91e0d164bc1e53b99c78721f46896941819",
+  "unchangedPayloadFiles": 7984,
+  "changedPayloadFiles": [],
+  "guiEvidenceReused": "Byte-identical binaries, plugins, fonts and runtime; verifier rerun against current source.",
+  "sourceChange": "native/README.md only; remote branch policy merged without altering native program code."
+}

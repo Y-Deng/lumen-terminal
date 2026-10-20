@@ -1,0 +1,20 @@
+{
+  "archive": "Lumen-Iced-0.7.7-linux-x64.tar.gz",
+  "sha256": "edab8127b7ee3ad5bfbf34443ecd914c2a3ba51f7412c0458be9db236e4f56d5",
+  "bytes": 105703620,
+  "verifiedFiles": 8061,
+  "relocatedDirectoryUsedChineseCharacters": true,
+  "runtime": {
+    "passed": true,
+    "checks": [
+      "pinned nvim/yazi",
+      "Unicode and shell-metacharacter argv",
+      "host config untouched",
+      "isolated config and MIME plugin",
+      "user edits preserved",
+      "missing runtime refuses host fallback",
+      "Neovim exit code preserved",
+      "source file unchanged"
+    ]
+  }
+}

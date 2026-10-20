@@ -1,0 +1,1 @@
+{"layoutClears":0,"passed":["Partial floating menu open/update/close preserves extmarks, rows and source","Complete occlusion preserves cached document layout","Real completion menu updates/selection/dismissal never reflow formulas"],"forcedRedraws":0,"error":null}

@@ -5,3 +5,5 @@
 *.zip binary
 *.ps1 text eol=crlf
 *.sh text eol=lf
+# Preserve raw tool output, including its final blank line.
+docs/evidence/**/*.log whitespace=-blank-at-eof

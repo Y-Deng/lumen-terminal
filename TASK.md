@@ -1,7 +1,7 @@
 # TASK — Lumen 富媒体终端
 
 更新日期：2026-10-20（Asia/Shanghai）。
-项目根目录：`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\outputs\lumen-terminal`。
+当前项目根目录：`/home/dengyj/Desktop/LumenDevelopment/lumen-terminal`。
 本文描述目标与验收要求，不代表所有目标已经完成。当前事实见 [STATUS.md](STATUS.md)，证据见 [EVIDENCE.md](EVIDENCE.md)，接手入口见 [HANDOFF.md](HANDOFF.md)。
 
 ## 1. 项目目标
@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | Windows Tauri 0.10.0 | `src/`、`src-tauri/`；React/xterm.js + Rust/ConPTY | 弃用归档 `deprecated-tauri`；原始标签 `v0.10.0` 不变 |
 | Windows Iced 0.7.6 | `native/`；Iced/wgpu + alacritty_terminal + portable-pty；MiTeX/Typst 公式图片 | 当前 `main` 主线；已有本机验收，保留 `iced-native` / `iced-v0.7.6` |
-| Linux Iced 移植 | `iced-linux` 分支中的 `native/` 改动 | 当前开发任务；没有可交付 Linux 包 |
+| Linux Iced 移植 | `iced-linux` 分支中的 `native/` 改动 | Linux 0.7.7 预览版；本轮已有 Linux 构建、GUI 验收和独立包 |
 
 原生模块：`backend.rs` 管理 PTY，`core.rs` 管理终端状态，`graphics.rs` / `animation.rs` 处理图片，`formula.rs` / `anchors.rs` / `tracking.rs` 管理富媒体定位，`widget.rs` 绘制，`layout.rs` / `app.rs` 管理工作区。Neovim 集成位于 `native/integrations/nvim/`。
 
@@ -39,10 +39,9 @@
 
 范围外：本轮不开发 macOS、不以运行外部 Zellij 作为主要验收目标、不承诺所有 Linux 发行版或 GPU 均兼容、不静默安装/覆盖用户系统 Neovim 配置。任意视频播放不作为当前原生 Linux 版本已实现功能。
 
-本次归档交付：用户已进一步授权将四份总结和现有 Linux 草稿提交到 GitHub，
-建立 WIP 快照和可恢复备份；不继续实现功能、不发布已验证 Linux 版本。
-用户随后授权把 Iced 设为 `main`、Tauri 转为弃用分支；Linux PR 目标同步为 `main`，
-不将未验证 Linux 代码并入主线。调整记录见 EVIDENCE E12。
+本轮用户明确要求基于 `iced-native` 继续开发 `iced-linux`，只开发 Iced Linux 版本。
+已完成实现、Linux 实机验收、独立运行包及代码提交；A2 人工输入、A9 Windows 回归仍开放。
+先前 WIP 归档和主线调整保留为历史记录（E11/E12）；本轮新证据见 E13。
 
 ## 4. 验收标准
 

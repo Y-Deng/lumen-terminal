@@ -1,0 +1,18 @@
+{
+  "date": "2026-10-20",
+  "timezone": "Asia/Shanghai",
+  "branch": "iced-linux",
+  "startingCommit": "39ee33a4e8111a4994cc26ce8054b025d59f00c7",
+  "icedNativeBase": "c184f22461a493236f8b27b1042d9df60e5bf192",
+  "osRelease": "PRETTY_NAME=\"Ubuntu 24.04.4 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nVERSION=\"24.04.4 LTS (Noble Numbat)\"\nVERSION_CODENAME=noble\nID=ubuntu\nID_LIKE=debian\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nUBUNTU_CODENAME=noble\nLOGO=ubuntu-logo\n",
+  "kernel": "Linux DESKTOP-G7EC3O9 6.18.33.2-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Thu Jun 18 21:54:43 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux",
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6",
+  "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+  "display": "WSLg X11, DISPLAY=:0, WINIT_UNIX_BACKEND=x11",
+  "renderer": "Iced/wgpu",
+  "appMinimumGlibc": "2.39",
+  "sourceSha256": "76587fe52a83aaa4e4409d1ab084e91e0d164bc1e53b99c78721f46896941819",
+  "executableSha256": "5c14b201caf2a81f135bbcfe77bbb085630413c3de137292d8dd390a4a0a82d5",
+  "packagedFilesBeforeEvidence": 7984,
+  "sourceDocumentationMerge": "e975a37"
+}

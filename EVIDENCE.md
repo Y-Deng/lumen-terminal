@@ -1,8 +1,8 @@
 # EVIDENCE — 文件、命令与验证结果
 
 核对日期：2026-10-20（Asia/Shanghai）。E01–E10 是较早的总结审计快照；
-后续用户授权的 GitHub 归档见 E11。区分“实际执行”“读取既有报告”和“尚未执行”。
-所有检查均为当前 Windows 主机上的诊断，不代表 Linux 运行成功。
+后续 GitHub 归档见 E11，主线调整见 E12，**本轮 Linux 实机验收见 E13**。
+E01–E12 保留历史措辞和路径，不作为本轮 Linux 验收结果。
 
 路径约定：
 
@@ -289,3 +289,44 @@ GitHub 上核验的是源码分支和标签，这些 ZIP/bundle 本地备份文�
 记录位置 `../../backups/iced-main-promotion-20261020-*/verification.json`。
 只有真实成功记录才表示此核验完成，不以本节计划替代结果。
 本次没有重新运行 GUI 或 Linux 构建/测试；Linux 尚未完成验证。
+
+
+## E13 — Linux 0.7.7 预览版实机验收
+
+2026-10-20，按用户“根据 iced-native 分支开发 iced-linux 分支”的要求，在真实 Linux 工作区完成实现和验收。
+基线 `c184f22`，开始时 Linux WIP 为 `39ee33a`；实现提交 `773bce2`。
+推送时远端已前进至 `b908f4e`，经审阅只含主线文档/备份策略更新；普通合并为 `e975a37`，保留双方历史。
+
+环境：Ubuntu 24.04.4 x86_64、WSL2 6.18.33.2、Rust/Cargo 1.97.1、WSLg X11。
+`DISPLAY=:0 WINIT_UNIX_BACKEND=x11`；Iced/wgpu。具体 GPU 适配器未记录。
+[环境记录](docs/evidence/linux-0.7.7/environment.json)。
+
+实际执行并通过：
+
+- Linux release 构建；91 项 Rust 测试，另行执行原本 ignored 的真实退出延迟测试；Clippy 全 targets 零 warning。
+- release GUI 114 项检查、65 张截图；操作由内部事件触发，真实 PTY/Shell/Neovim/Yazi/wgpu。`osKeyboardAndImeTested=false`。
+- Lua 公式扫描、256 密集公式、布局、图片/GIF/PDF、Space leader、菜单、重排和隔离 LazyVim。
+- Shell 退出：分屏 10.398382 ms、浮窗 10.419397 ms、最后窗格 10.477970 ms；门槛每项 <750 ms；GUI 两项各 20 ms。
+- 隔离启动器的特殊字符参数、缺少资源拒绝宿主回退、退出码 7、源文件和用户配置保留。
+- 完整包重定位到中文目录后，逐一核验 8061 个文件哈希及真实启动器检查。
+
+主要证据：
+[result.json](docs/evidence/linux-0.7.7/result.json)、
+[verification.json](docs/evidence/linux-0.7.7/verification.json)、
+[完整验证日志](docs/evidence/linux-0.7.7/verification.log)、
+[release 日志](docs/evidence/linux-0.7.7/release.log)、
+[重定位验收](docs/evidence/linux-0.7.7/archive-verification.json)。
+代表截图：[公式](docs/evidence/linux-0.7.7/44-tex-native.png)、[PDF](docs/evidence/linux-0.7.7/32-neovim-pdf-page1.png)、[浮窗](docs/evidence/linux-0.7.7/61-floating-cycle.png)。
+
+- 完整包：`/home/dengyj/Desktop/LumenDevelopment/Lumen-Iced-0.7.7-linux-x64.tar.gz`，105703620 字节。
+- SHA-256：`edab8127b7ee3ad5bfbf34443ecd914c2a3ba51f7412c0458be9db236e4f56d5`。
+- native 源码指纹：`76587fe52a83aaa4e4409d1ab084e91e0d164bc1e53b99c78721f46896941819`。
+- 主程序 SHA-256：`5c14b201caf2a81f135bbcfe77bbb085630413c3de137292d8dd390a4a0a82d5`。
+
+合并只改变 native README 的政策说明；重新封装后的 7984 个运行文件与此前 GUI 验收版本逐字节相同。
+已重新执行 verifier 并生成新指纹，随后封包与重定位复验。
+[文档同步记录](docs/evidence/linux-0.7.7/documentation-sync.json)。没有重跑未变化的 GUI，也没有将旧 Windows 证据算作 Linux 证据。
+
+限制：glibc 2.39 基线；未完成 OS 键盘/IME、系统剪贴板人工流程、Wayland、多显示器和本次共享代码 Windows 实机回归。
+主线与旧标签保留；Linux PR 继续 draft。运行包本地交付，未上传 GitHub Release。
+详细完成报告见 [本轮报告](docs/conversation_reports/2026-10-20_iced_linux_0.7.7_completion.md)。
