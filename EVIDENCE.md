@@ -209,4 +209,41 @@ Linux 构建、GUI 和端到端验证仍未完成。
   `NtCreateDirectoryObject ... 0xC0000022` 失败，改用直接可执行文件后查询成功。
 - 未重跑 Linux 编译/测试，也未新增可用性声明。
 
-提交后追加实际推送核验记录。本节预检不等同于已完成推送/备份。
+已执行的代码归档：
+
+```powershell
+git commit -m "wip(linux): checkpoint unvalidated native port and handoff"
+$env:GIT_SSH='C:\Windows\System32\OpenSSH\ssh.exe'
+$env:GIT_SSH_VARIANT='ssh'
+git push -u origin iced-linux
+git ls-remote origin refs/heads/iced-linux refs/heads/main refs/heads/iced-native 'refs/tags/v0.10.0*' 'refs/tags/iced-v0.7.6*'
+```
+
+- 代码提交：`e85e46034bc0554e1dac8cfcc61f0246db002de2`，24 个文件变更；
+  四份文档、证据 JSON 与三个新增 Rust 源文件均包含在 Git 中。
+- `git push` 退出 0，新建远端分支并设置 upstream；随后 `ls-remote` 确认远端 `iced-linux`
+  等于该提交；Windows 引用仍为上述原值。
+- README 首屏、提交说明和 STATUS 均明确 Linux 尚未完成验证。
+- 此处记录核验已发生的代码提交；本节及 STATUS 的核验说明作为后续文档提交归档，
+  最终交付提交通过 `iced-linux-wip-20261020^{commit}` 或备份 `backup.json` 确定，避免在提交内虚构自己的哈希。
+
+WIP 归档使用 annotated tag，不创建正式 GitHub Release，不上传未经验证的 Linux 可执行程序。
+独立备份命令：
+
+```powershell
+$env:GIT_SSH='C:\Windows\System32\OpenSSH\ssh.exe'
+$env:GIT_SSH_VARIANT='ssh'
+node scripts/backup-development.mjs iced-linux-wip-20261020
+```
+
+该脚本拒绝脏工作树和已存在的目标目录，先核对本地/远端标签与 Windows 保护引用，
+然后生成 Git bundle、源码 ZIP、两份未改动 Windows ZIP 副本、校验清单，
+在新目录恢复 checkout 并执行 `git fsck --full`，逐项对比源码 ZIP 与已提交 Git blob。
+运行结果写入：
+
+`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\backups\iced-linux-wip-20261020-<最终提交前7位>`
+
+目录中的 `backup.json`、`SHA256SUMS`、`archive-verification.txt`、
+`git-verification.txt`、`RESTORE.md` 是最终实际备份/恢复证据；仅脚本存在不代表运行成功。
+GitHub 上核验的是源码分支和标签，这些 ZIP/bundle 本地备份文件没有作为 Release 资产上传。
+成功的源码恢复检查也不等于 Linux 构建或运行验证。
