@@ -1,9 +1,12 @@
 # Lumen Iced 0.7.6 — Windows 原生预览版
 
-Linux 开发版的构建、运行和验收说明见 [LINUX.md](LINUX.md)。以下保留 Windows 基线说明。
+Linux Iced 0.7.7 预览版的构建、运行和验收说明见 [LINUX.md](LINUX.md)。
+以下保留 Windows 0.7.6 基线说明，历史 Windows 结果不代替新版本回归。
 
-独立迁移分支 `iced-native`；不是稳定版的替换安装，也不是完成 Kitty 全兼容的声明。
-稳定版仍是 `main` / `v0.10.0` 的 Tauri 程序，两者可以并存。
+当前默认主线为 `main`，以已验收的 Windows Iced 0.7.6 为基线；
+`iced-native` / `iced-v0.7.6` 保留迁移前的原生版本引用。
+旧 Tauri 程序已转为 `deprecated-tauri` 弃用归档，原始标签 `v0.10.0` 不变。
+两种程序的包和配置仍可并存，不自动覆盖旧安装。这不是完成 Kitty 全兼容的声明。
 
 ## 运行
 

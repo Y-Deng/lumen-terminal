@@ -13,11 +13,15 @@ Linux 处于“已添加适配代码，但未在 Linux 编译或运行验证”�
 
 - 当前分支：`iced-linux`；开发基线：`c184f22461a493236f8b27b1042d9df60e5bf192`。
 - `iced-native` 与 `iced-v0.7.6` 解引用后仍指向该 Windows 提交。
-- `main` / `v0.10.0` 解引用后仍指向 `92188fb7cfb1375719366f198404fbf2f6e0dfdf`。
+- `main` 已按用户授权快进为 Windows Iced 主线，文档提交 `877eb08`；
+  `deprecated-tauri` 以 `92188fb7cfb1375719366f198404fbf2f6e0dfdf` 为基线，
+  加入弃用说明提交 `9a3a172`。原始 `v0.10.0` 标签仍指向旧 Tauri 提交。（E12）
 - 原 13 个源文件修改、3 个新增源文件、四份总结及证据快照已纳入代码提交
   `e85e46034bc0554e1dac8cfcc61f0246db002de2`，推送至 `origin/iced-linux` 并查询确认一致。
-- 推送后实时查询确认远端 Windows 分支/标签仍不变。本次核验记录另作文档提交；
-  WIP 交付标识为 `iced-linux-wip-20261020-r1`，最终提交与备份哈希由本地 `backup.json` 精确记录。（E11）
+- E11 归档时核验 Windows 引用不变；这是主线调整前的历史记录。
+  原 WIP 标识 `iced-linux-wip-20261020-r1` 不移动，随后仅同步主线文档与备份检查。
+  当前 HEAD 应以 Git 实时查询为准，不再等同于原 WIP 标签。
+- Linux 草稿 PR #1 的新目标为 `main`，不执行合并，Linux 验证状态不变。（E12）
 - Cargo 包版本仍为 `0.7.6`，这是尚未调整的开发版本字段，不表示 Linux 0.7.6 已发布。（E01、E06）
 
 ## 3. 已完成且有证据
