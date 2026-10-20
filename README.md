@@ -1,10 +1,41 @@
-> **Iced 开发分支**：当前原生版为 **0.7.6**，使用 Iced/wgpu，不依赖 WebView。
-> 使用与构建说明见 [native/README.md](native/README.md)，
-> 当前版本说明见 [0.7.6 发布记录](docs/ICED_0.7.6_RELEASE.md)，
-> 上一个归档版本见 [0.7.4 发布记录](docs/ICED_0.7.4_RELEASE.md)。
-> `main` / `v0.10.0` 保留下面的 Tauri 稳定基线；两种版本独立发布，不互相覆盖。
+# Lumen Iced — 原生富媒体终端
 
-# Lumen Terminal 0.10.0（保留的稳定基线）
+**`main` 现为 Iced 原生主线**，以已验收的 Windows Iced **0.7.6** 为基线。
+界面使用 Rust + Iced/wgpu，不依赖 WebView；真实 PTY 运行 Shell、Neovim 与 Yazi。
+支持公式/图片预览、Kitty/SIXEL 已实现的协议路径、平铺分屏、浮动窗格与工作区标签。
+这次分支调整不新增程序功能、不提高原有兼容性声明，也不替代新的跨平台验收。
+
+## 使用当前 Iced 版本
+
+完整解压 `Lumen-Iced-0.7.6-windows-x64.zip`，运行 `Lumen-Iced.exe`，不要只复制 EXE。
+包内提供 Neovim 与 Yazi；在终端输入 `nvim 文件.tex` 或 `yazi 文件夹`。
+快捷键、公式与媒体预览、构建及测试方法见 [原生版使用说明](native/README.md)。
+已有验收范围和包哈希见 [0.7.6 发布记录](docs/ICED_0.7.6_RELEASE.md)，
+其中测试是 Windows 历史结果；OS 键盘/IME、Linux/macOS 仍不属于已完成验证。
+
+## 分支与版本
+
+| 分支/标签 | 用途 |
+| --- | --- |
+| `main` | 当前默认开发主线，Windows Iced 0.7.6 代码及后续维护 |
+| `iced-native` / `iced-v0.7.6` | 保留原 Iced 0.7.6 基线；新开发以 `main` 为准 |
+| `iced-linux` | Linux 移植草稿，未完成 Linux 编译、GUI、端到端及打包验证，不是可用发行版 |
+| `deprecated-tauri` | 弃用的 Tauri 0.10.0 归档分支，只保留历史与恢复用途 |
+| `v0.10.0` | 原始 Tauri 0.10.0 不可变标签 |
+
+Linux 的四份任务/状态/证据/交接文件保留在
+[`iced-linux` 分支](https://github.com/Y-Deng/lumen-terminal/tree/iced-linux)，
+[PR #1](https://github.com/Y-Deng/lumen-terminal/pull/1) 继续保持草稿，验证完成前不并入主线。
+版本与备份规则见 [VERSION_CONTROL](docs/VERSION_CONTROL.md)，
+本次迁移边界见 [主分支调整记录](docs/ICED_MAIN_PROMOTION.md)。
+
+## 历史 Tauri 文档（弃用）
+
+以下保留旧 Tauri 版本的操作、构建和测试说明，**不适用于当前 Iced 程序**。
+`src/`、`src-tauri/`、根目录 npm/Tauri 工具仍作为遗留源码保留，不作为默认开发入口；
+当前开发入口是 `native/`。旧 ZIP/EXE 和标签不删除、不覆盖。
+
+### Lumen Terminal 0.10.0（Tauri 历史归档）
 
 真实终端，加上与内容位置对齐的 Web 富媒体层。技术栈：**Tauri 2 + Rust + React / TypeScript + xterm.js**。独立实现，未复制 Wave Terminal 代码。
 
