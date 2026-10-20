@@ -330,3 +330,6 @@ GitHub 上核验的是源码分支和标签，这些 ZIP/bundle 本地备份文�
 限制：glibc 2.39 基线；未完成 OS 键盘/IME、系统剪贴板人工流程、Wayland、多显示器和本次共享代码 Windows 实机回归。
 主线与旧标签保留；Linux PR 继续 draft。运行包本地交付，未上传 GitHub Release。
 详细完成报告见 [本轮报告](docs/conversation_reports/2026-10-20_iced_linux_0.7.7_completion.md)。
+
+远端复核：`a0f17b991d5cc6b7d8b6a45fe3b65adbf47728af` 已推送为 `iced-linux`；其他分支和发布标签与推送前相同。
+PR #1 已更新说明并保持 draft。证据：[remote-refs.txt](docs/evidence/linux-0.7.7/remote-refs.txt)、[pull-request.json](docs/evidence/linux-0.7.7/pull-request.json)。此核验记录随后单独提交。
