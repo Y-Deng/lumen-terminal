@@ -16,8 +16,17 @@ const run=(command,args,env={})=>{
 };
 const unit=run('cargo',['test','--locked','--manifest-path','native/Cargo.toml','-j','4']);
 const count=[...unit.matchAll(/test result: ok\. (\d+) passed; 0 failed/g)].reduce((n,m)=>n+Number(m[1]),0);
-if(count<83)throw Error('Native unit test count missing');
+if(count<87)throw Error('Native unit test count missing');
 if(!report.passed.some(s=>s.includes('48-column split'))||!report.passed.some(s=>s.includes('prose baseline')))throw Error('Baseline/wrap GUI verification missing');
+for(const mode of ['normal','zen','split']){
+  const reflow=JSON.parse(await readFile(join(evidence,`reflow-${mode}.json`),'utf8'));
+  if(reflow.error!==null||reflow.passed.length!==3)throw Error(`Cursor reflow verification missing: ${mode}`);
+}
+for(const mode of ['normal','zen']){
+  const popup=JSON.parse(await readFile(join(evidence,`popup-${mode}.json`),'utf8'));
+  if(popup.error!==null||popup.passed.length!==3||popup.layoutClears!==0||popup.forcedRedraws!==0)throw Error(`Popup layout stability missing: ${mode}`);
+}
+if(!report.passed.some(s=>s.includes('Alt N creates three floating terminals'))||!report.passed.some(s=>s.includes('Closing the floating group returns focus')))throw Error('Floating keyboard verification missing');
 const clippy=run('cargo',['clippy','--locked','--manifest-path','native/Cargo.toml','--all-targets','-j','4','--','-D','warnings']);
 const exitLatency=run('cargo',['test','--locked','--offline','--manifest-path','native/Cargo.toml','-j','4','real_shell_exit_latency','--','--ignored','--nocapture','--test-threads=1'],{
   LUMEN_EXIT_TEST_RUNTIME:runtime,LUMEN_EXIT_TEST_REPORT:join(evidence,'exit-latency.json')});
@@ -27,6 +36,7 @@ const lua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','
 if(!lua.includes('PASS: native math scanner'))throw Error('Lua scanner verification missing');
 const layout=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_layout.lua'],{LUMEN_HOME:runtime});
 if(!layout.includes('PASS: prerendered compact slots'))throw Error('Lua layout verification missing');
+if(!layout.includes('PASS: text-only edits retain marks; identical buffer replacement repairs invalid ranges'))throw Error('Incremental layout regression verification missing');
 const dense=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_dense.lua'],{LUMEN_HOME:runtime});
 if(!dense.includes('PASS: 256 formulas'))throw Error('Dense math/diagnostic verification missing');
 const images=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_images.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
@@ -47,7 +57,7 @@ const lazy=run(join(runtime,'bin/nvim.exe'),['--headless','-i','NONE','-c',"lua 
 const lazyReport=JSON.parse(await readFile(join(evidence,'lazyvim.json'),'utf8'));
 if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyReport.error);
 if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
-const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,lazyvim:true,sourceSha256,executableSha256};
+const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,sourceSha256,executableSha256};
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
 await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+dense+'\n'+images+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy);

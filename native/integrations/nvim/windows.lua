@@ -1,5 +1,13 @@
 -- Cell rectangles owned by Neovim; higher UI windows mask only the covered pixels.
 local M = {}
+-- Screen coordinates are zero-based, like the protocol clip rectangles.
+-- A popup covers a cell; it does not remove that cell from the document.
+function M.exposed(view,row,col)
+  for _,clip in ipairs(view.clips) do
+    if row>=clip.row and row<clip.row+clip.height and col>=clip.col and col<clip.col+clip.width then return true end
+  end
+  return false
+end
 function M.intersect(a,b)
   local x,y=math.max(a.col,b.col),math.max(a.row,b.row)
   local r,d=math.min(a.col+a.width,b.col+b.width),math.min(a.row+a.height,b.row+b.height)
@@ -42,7 +50,7 @@ function M.collect()
   table.sort(all,function(a,b) return a.z==b.z and a.win<b.win or a.z<b.z end)
   local screen={row=0,col=0,width=vim.o.columns,height=vim.o.lines}
   for n,a in ipairs(all) do
-    local visible=M.intersect(a.text,screen);a.clips=visible and {visible} or {}
+    local visible=M.intersect(a.text,screen);a.viewport=visible;a.clips=visible and {visible} or {}
     for j=n+1,#all do if all[j].z>0 then a.clips=M.subtract(a.clips,all[j].outer) end end
     if vim.fn.pumvisible()==1 then
       local p=vim.fn.pum_getpos()

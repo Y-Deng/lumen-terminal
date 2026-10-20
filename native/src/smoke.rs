@@ -27,6 +27,10 @@ pub struct Smoke {
     media_path: Option<PathBuf>,
     cursor_steps: usize,
     exit_timings_ms: std::collections::BTreeMap<String, u128>,
+    float_pids: std::collections::BTreeMap<u64, Option<u32>>,
+    tiled_test_id: Option<u64>,
+    base_panes: std::collections::BTreeSet<u64>,
+    base_tiles: Vec<u64>,
 }
 impl Smoke {
     pub fn new(dir: PathBuf) -> Self {
@@ -45,6 +49,10 @@ impl Smoke {
             media_path: None,
             cursor_steps: 0,
             exit_timings_ms: Default::default(),
+            float_pids: Default::default(),
+            tiled_test_id: None,
+            base_panes: Default::default(),
+            base_tiles: vec![],
         }
     }
     fn next(&mut self) {
@@ -53,6 +61,18 @@ impl Smoke {
     }
     fn pass(&mut self, check: &str) {
         self.passed.push(check.into());
+    }
+    fn key(app: &mut App, character: &str, modifiers: iced::keyboard::Modifiers) {
+        use iced::keyboard::{key, Event, Key, Location};
+        let _ = app.update(Message::Key(Event::KeyPressed {
+            key: Key::Character(character.into()),
+            modified_key: Key::Character(character.into()),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        }));
     }
     fn centered_blocks(app: &App) -> bool {
         let core = &app.panes[&1].core;
@@ -578,6 +598,167 @@ impl Smoke {
                 return self.capture("59-baseline-wrap-resized.png");
             }
             168 if delay => {
+                let script = self
+                    .dir
+                    .join("nvim-reflow-ui.lua")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let report = self
+                    .dir
+                    .join("reflow-normal.json")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _ = app.update(Message::Write(1, format!(":only\r:enew\r:lua vim.g.lumen_reflow_report='{report}';dofile('{script}')\r").into_bytes()));
+                self.next();
+            }
+            169 if delay && self.dir.join("reflow-normal.json").exists() => {
+                let report: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(self.dir.join("reflow-normal.json")).unwrap(),
+                )
+                .unwrap();
+                if !report["error"].is_null() {
+                    return self.finish(app, Some(format!("Cursor reflow: {}", report["error"])));
+                }
+                if !Self::uniform_math(app, 2) {
+                    return Task::none();
+                }
+                self.pass("Cursor reveal and conceal retry wrapped inline placements without resizing or recreating cached anchors");
+                self.next();
+                return self.capture("60-cursor-reflow-restored.png");
+            }
+            170 if delay => {
+                let script = self
+                    .dir
+                    .join("nvim-reflow-ui.lua")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let report = self
+                    .dir
+                    .join("reflow-zen.json")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _=app.update(Message::Write(1,format!(":lua Snacks.zen()\r:lua vim.g.lumen_reflow_report='{report}';dofile('{script}')\r").into_bytes()));
+                self.next();
+            }
+            171 if delay && self.dir.join("reflow-zen.json").exists() => {
+                let report: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(self.dir.join("reflow-zen.json")).unwrap(),
+                )
+                .unwrap();
+                if !report["error"].is_null() {
+                    return self
+                        .finish(app, Some(format!("Zen cursor reflow: {}", report["error"])));
+                }
+                if !Self::uniform_math(app, 2) {
+                    return Task::none();
+                }
+                self.pass(
+                    "Zen cursor reveal restores exact cell positions and complete cached rasters",
+                );
+                self.next();
+                return self.capture("62-cursor-reflow-zen.png");
+            }
+            172 if delay => {
+                let script = self
+                    .dir
+                    .join("nvim-reflow-ui.lua")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let report = self
+                    .dir
+                    .join("reflow-split.json")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _=app.update(Message::Write(1,format!(":lua Snacks.zen()\r:vsplit\r\x17=:lua vim.g.lumen_reflow_report='{report}';dofile('{script}')\r").into_bytes()));
+                self.next();
+            }
+            173 if delay && self.dir.join("reflow-split.json").exists() => {
+                let report: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(self.dir.join("reflow-split.json")).unwrap(),
+                )
+                .unwrap();
+                if !report["error"].is_null() {
+                    return self.finish(
+                        app,
+                        Some(format!("Split cursor reflow: {}", report["error"])),
+                    );
+                }
+                if !Self::uniform_math(app, 2)
+                    || app.panes[&1]
+                        .core
+                        .formulas
+                        .placements(&app.panes[&1].core.term)
+                        .len()
+                        != 4
+                {
+                    return Task::none();
+                }
+                self.pass("Both Neovim splits restore all four image placements after repeated source reveal without modifying text");
+                self.next();
+                return self.capture("63-cursor-reflow-split.png");
+            }
+            174 if delay => {
+                let script = self
+                    .dir
+                    .join("nvim-popup-ui.lua")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let report = self
+                    .dir
+                    .join("popup-normal.json")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _=app.update(Message::Write(1,format!(":only\r:enew\r:lua vim.g.lumen_popup_report='{report}';dofile('{script}')\r").into_bytes()));
+                self.next();
+            }
+            175 if delay && self.dir.join("popup-normal.json").exists() => {
+                let report: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(self.dir.join("popup-normal.json")).unwrap(),
+                )
+                .unwrap();
+                if !report["error"].is_null() {
+                    return self.finish(app, Some(format!("Popup stability: {}", report["error"])));
+                }
+                if !Self::uniform_math(app, 2) {
+                    return Task::none();
+                }
+                self.pass("Floating and built-in completion menus open/update/dismiss with no document layout clears or forced redraws");
+                self.next();
+                return self.capture("64-popup-stability.png");
+            }
+            176 if delay => {
+                let script = self
+                    .dir
+                    .join("nvim-popup-ui.lua")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let report = self
+                    .dir
+                    .join("popup-zen.json")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _=app.update(Message::Write(1,format!(":lua Snacks.zen()\r:lua vim.g.lumen_popup_report='{report}';dofile('{script}')\r").into_bytes()));
+                self.next();
+            }
+            177 if delay && self.dir.join("popup-zen.json").exists() => {
+                let report: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(self.dir.join("popup-zen.json")).unwrap(),
+                )
+                .unwrap();
+                if !report["error"].is_null() {
+                    return self.finish(
+                        app,
+                        Some(format!("Zen popup stability: {}", report["error"])),
+                    );
+                }
+                if !Self::uniform_math(app, 2) {
+                    return Task::none();
+                }
+                self.pass("Zen completion and floating menus preserve source, extmarks and image positions without forced document redraws");
+                self.next();
+                return self.capture("65-popup-zen-stability.png");
+            }
+            178 if delay => {
                 let _ = app.update(Message::Write(1, b":qa!\r".to_vec()));
                 self.stage = 125;
                 self.since = Instant::now();
@@ -1711,6 +1892,138 @@ impl Smoke {
                 self.pass(
                     "Pre-rendered math assets and anchored placements are removed on Neovim exit",
                 );
+                self.base_panes = app.panes.keys().copied().collect();
+                self.base_tiles = app.workspaces[app.active].tree.as_ref().unwrap().leaves();
+                Self::key(app, "f", iced::keyboard::Modifiers::ALT);
+                self.stage = 180;
+                self.since = Instant::now();
+            }
+            180..=182
+                if delay
+                    && app.workspaces[app.active]
+                        .focus
+                        .is_some_and(|id| app.panes[&id].core.plain_text().contains("PS ")) =>
+            {
+                let w = &app.workspaces[app.active];
+                let id = w.focus.unwrap();
+                if !w.focused_float() || w.tree.as_ref().unwrap().leaves() != self.base_tiles {
+                    return self.finish(
+                        app,
+                        Some("Alt N created a tile while a floating pane was active".into()),
+                    );
+                }
+                self.float_pids
+                    .insert(id, app.panes[&id].session.as_ref().and_then(|s| s.pid));
+                if self.stage < 182 {
+                    Self::key(app, "n", iced::keyboard::Modifiers::ALT);
+                } else {
+                    let mut visited = std::collections::BTreeSet::new();
+                    for _ in 0..3 {
+                        Self::key(app, "p", iced::keyboard::Modifiers::CTRL);
+                        Self::key(app, "p", iced::keyboard::Modifiers::empty());
+                        let w = &app.workspaces[app.active];
+                        let id = w.focus.unwrap();
+                        visited.insert(id);
+                        if w.floats.last().map(|f| f.id) != Some(id) {
+                            return self.finish(app, Some("Focused float was not raised".into()));
+                        }
+                    }
+                    if visited
+                        != self
+                            .float_pids
+                            .keys()
+                            .copied()
+                            .collect::<std::collections::BTreeSet<_>>()
+                    {
+                        return self.finish(app, Some("Float cycling skipped a pane".into()));
+                    }
+                    for direction in ["h", "j", "k", "l"] {
+                        Self::key(app, direction, iced::keyboard::Modifiers::ALT);
+                        if !app.workspaces[app.active].focused_float() {
+                            return self.finish(
+                                app,
+                                Some("Directional float focus escaped into tiled layer".into()),
+                            );
+                        }
+                    }
+                    if self
+                        .float_pids
+                        .iter()
+                        .any(|(id, pid)| app.panes[id].session.as_ref().and_then(|s| s.pid) != *pid)
+                    {
+                        return self
+                            .finish(app, Some("Float switching restarted a process".into()));
+                    }
+                    self.pass("Alt N creates three floating terminals; pane-cycle and Alt directions raise floats without restarting processes or entering tiled layer");
+                    self.next();
+                    return self.capture("61-floating-cycle.png");
+                }
+                self.next();
+            }
+            183 if delay => {
+                Self::key(app, "f", iced::keyboard::Modifiers::ALT);
+                Self::key(app, "n", iced::keyboard::Modifiers::ALT);
+                self.tiled_test_id = app.workspaces[app.active].focus;
+                self.next();
+            }
+            184 if delay
+                && self
+                    .tiled_test_id
+                    .is_some_and(|id| app.panes[&id].core.plain_text().contains("PS ")) =>
+            {
+                let w = &app.workspaces[app.active];
+                let id = self.tiled_test_id.unwrap();
+                if w.show_floats
+                    || !w.tree.as_ref().unwrap().leaves().contains(&id)
+                    || w.floats.len() != 3
+                {
+                    return self.finish(app, Some("Hidden float layer captured Alt N".into()));
+                }
+                self.pass("Hiding float layer makes Alt N create a tiled pane without changing the three floating sessions");
+                let _ = app.update(Message::Write(id, b"exit\r".to_vec()));
+                self.next();
+            }
+            185 if delay && !app.panes.contains_key(&self.tiled_test_id.unwrap()) => {
+                Self::key(app, "f", iced::keyboard::Modifiers::ALT);
+                let id = app.workspaces[app.active].focus.unwrap();
+                self.tiled_test_id = Some(id);
+                let _ = app.update(Message::Write(id, b"exit\r".to_vec()));
+                self.next();
+            }
+            186 if delay && !app.panes.contains_key(&self.tiled_test_id.unwrap()) => {
+                let w = &app.workspaces[app.active];
+                if !w.focused_float() || w.floats.len() != 2 {
+                    return self.finish(
+                        app,
+                        Some("Exiting float lost focus to background tiled pane".into()),
+                    );
+                }
+                self.pass(
+                    "Exiting the active float closes it and focuses a surviving floating terminal",
+                );
+                for id in w.floats.iter().map(|f| f.id).collect::<Vec<_>>() {
+                    let _ = app.update(Message::Write(id, b"exit\r".to_vec()));
+                }
+                self.next();
+            }
+            187 if delay && app.workspaces[app.active].floats.is_empty() => {
+                if app.workspaces[app.active].focus != self.base_tiles.first().copied()
+                    || app
+                        .panes
+                        .keys()
+                        .copied()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        != self.base_panes
+                    || app.panes[&1].session.as_ref().and_then(|s| s.pid) != self.pid
+                {
+                    return self.finish(
+                        app,
+                        Some("Closing float group did not restore original tiled session".into()),
+                    );
+                }
+                self.pass(
+                    "Closing the floating group returns focus to the unchanged original Shell",
+                );
                 let _ = app.update(Message::Write(1, b"exit\r".to_vec()));
                 self.stage = 106;
                 self.since = Instant::now();
@@ -1761,6 +2074,16 @@ fn process_running(pid: u32) -> bool {
 }
 pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir(dir).map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("nvim-popup-ui.lua"),
+        include_str!("../tests/nvim_popup_ui.lua"),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("nvim-reflow-ui.lua"),
+        include_str!("../tests/nvim_reflow_ui.lua"),
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::create_dir(dir.join("temp")).map_err(|e| e.to_string())?;
     std::fs::create_dir(dir.join("photos")).map_err(|e| e.to_string())?;
     lumen_iced::fixtures::prepare(dir)?;

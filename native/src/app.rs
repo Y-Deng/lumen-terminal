@@ -2,7 +2,7 @@ use crate::{
     backend::{Output, Session},
     core::Core,
     input,
-    layout::{Axis, Id, Rect, Snapshot, Tree, Workspace},
+    layout::{Axis, Id, Rect, Snapshot, Workspace},
     widget::TerminalView,
 };
 use alacritty_terminal::{
@@ -404,16 +404,7 @@ impl App {
                 }
                 let id = self.spawn();
                 let w = &mut self.workspaces[self.active];
-                let target = w.focus;
-                if let Some(tree) = &mut w.tree {
-                    let target = target
-                        .filter(|id| tree.leaves().contains(id))
-                        .unwrap_or(tree.leaves()[0]);
-                    tree.split(target, id, axis);
-                } else {
-                    w.tree = Some(Tree::Leaf(id));
-                }
-                w.focus = Some(id);
+                w.insert(id, axis);
                 self.zoom = None;
             }
             Message::NewTab => {
@@ -445,17 +436,7 @@ impl App {
                     if self.panes.len() < 8 {
                         let id = self.spawn();
                         let w = &mut self.workspaces[self.active];
-                        w.floats.push(crate::layout::Float {
-                            id,
-                            rect: Rect {
-                                x: 0.15,
-                                y: 0.15,
-                                w: 0.7,
-                                h: 0.7,
-                            },
-                        });
-                        w.focus = Some(id);
-                        w.show_floats = true;
+                        w.add_float(id);
                     }
                 } else {
                     w.show_floats = !w.show_floats;
@@ -637,9 +618,23 @@ impl App {
                 }
             }
             if modifiers.alt() {
-                match c.as_str() {
+                let direction = match key.as_ref() {
+                    Key::Named(Named::ArrowLeft) => "h",
+                    Key::Named(Named::ArrowRight) => "l",
+                    Key::Named(Named::ArrowUp) => "k",
+                    Key::Named(Named::ArrowDown) => "j",
+                    _ => c.as_str(),
+                };
+                match direction {
                     "n" => return self.update(Message::NewPane(Axis::Vertical)),
                     "f" => return self.update(Message::ToggleFloats),
+                    "h" | "j" | "k" | "l" => {
+                        return self
+                            .focus()
+                            .and_then(|id| self.workspace().neighbor(id, direction))
+                            .map(|id| self.update(Message::Focus(id)))
+                            .unwrap_or_else(Task::none);
+                    }
                     _ => {}
                 }
             }
@@ -649,6 +644,7 @@ impl App {
                     return Task::none();
                 }
                 let direction = match key.as_ref() {
+                    Key::Named(Named::Tab) => "p",
                     Key::Named(Named::ArrowLeft) => "h",
                     Key::Named(Named::ArrowRight) => "l",
                     Key::Named(Named::ArrowUp) => "k",
@@ -662,6 +658,10 @@ impl App {
                     ('p', "w") => Some(Message::ToggleFloats),
                     ('p', "f") => Some(Message::Zoom),
                     ('p', "x") => Some(Message::Close),
+                    ('p', "p") => self
+                        .focus()
+                        .and_then(|id| self.workspace().cycle(id, modifiers.shift()))
+                        .map(Message::Focus),
                     ('t', "n") => Some(Message::NewTab),
                     ('t', "h") => Some(Message::Tab(
                         (self.active + self.workspaces.len() - 1) % self.workspaces.len(),
@@ -768,7 +768,7 @@ impl App {
         tabs = tabs
             .push(button("+").padding([2, 8]).on_press(Message::NewTab))
             .push(Space::new().width(Length::Fill))
-            .push(text("LUMEN / ICED 0.7.4 PREVIEW").size(11));
+            .push(text("LUMEN / ICED 0.7.6 PREVIEW").size(11));
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
                 .width(Length::Fill)

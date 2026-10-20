@@ -163,6 +163,52 @@ pub struct Workspace {
     pub focus: Option<Id>,
 }
 impl Workspace {
+    pub fn focused_float(&self) -> bool {
+        self.show_floats && self.floats.iter().any(|f| Some(f.id) == self.focus)
+    }
+    pub fn add_float(&mut self, id: Id) {
+        // Cascade without moving existing panes; focus order is independent
+        // of this paint/z order so cycling cannot get stuck on two panes.
+        let offset = (self.floats.len() % 5) as f32 * 0.035;
+        self.floats.push(Float {
+            id,
+            rect: Rect {
+                x: 0.08 + offset,
+                y: 0.08 + offset,
+                w: 0.7,
+                h: 0.7,
+            },
+        });
+        self.show_floats = true;
+        self.focus = Some(id);
+    }
+    pub fn insert(&mut self, id: Id, axis: Axis) {
+        if self.focused_float() {
+            self.add_float(id);
+        } else {
+            if let Some(tree) = &mut self.tree {
+                let target = self
+                    .focus
+                    .filter(|id| tree.leaves().contains(id))
+                    .unwrap_or(tree.leaves()[0]);
+                tree.split(target, id, axis);
+            } else {
+                self.tree = Some(Tree::Leaf(id));
+            }
+            self.focus = Some(id);
+        }
+    }
+    pub fn cycle(&self, id: Id, backwards: bool) -> Option<Id> {
+        let mut ids = if self.show_floats && self.floats.iter().any(|f| f.id == id) {
+            self.floats.iter().map(|f| f.id).collect()
+        } else {
+            self.tree.as_ref().map(Tree::leaves).unwrap_or_default()
+        };
+        ids.sort_unstable();
+        let index = ids.iter().position(|i| *i == id)?;
+        (ids.len() > 1)
+            .then(|| ids[(index + if backwards { ids.len() - 1 } else { 1 }) % ids.len()])
+    }
     pub fn remap(&mut self, ids: &std::collections::BTreeMap<Id, Id>) {
         if let Some(t) = &mut self.tree {
             t.remap(ids);
@@ -174,7 +220,8 @@ impl Workspace {
     }
     pub fn neighbor(&self, id: Id, direction: &str) -> Option<Id> {
         let mut rects = vec![];
-        if let Some(t) = &self.tree {
+        let floating = self.show_floats && self.floats.iter().any(|f| f.id == id);
+        if let Some(t) = self.tree.as_ref().filter(|_| !floating) {
             t.rects(
                 Rect {
                     x: 0.,
@@ -185,7 +232,7 @@ impl Workspace {
                 &mut rects,
             );
         }
-        if self.show_floats {
+        if floating {
             rects.extend(self.floats.iter().map(|f| {
                 (
                     f.id,
@@ -214,6 +261,11 @@ impl Workspace {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(id, _)| id)
+            .or_else(|| {
+                floating
+                    .then(|| self.cycle(id, matches!(direction, "h" | "k")))
+                    .flatten()
+            })
     }
     pub fn new(name: String, id: Id) -> Self {
         Self {
@@ -230,10 +282,21 @@ impl Workspace {
         ids
     }
     pub fn remove(&mut self, id: Id) {
+        let was_float = self.show_floats && self.floats.iter().any(|f| f.id == id);
         self.tree = self.tree.take().and_then(|t| t.remove(id));
         self.floats.retain(|f| f.id != id);
         if self.focus == Some(id) {
-            self.focus = self.ids().first().copied();
+            self.focus = if was_float {
+                self.floats.last().map(|f| f.id)
+            } else {
+                None
+            }
+            .or_else(|| self.tree.as_ref().and_then(|t| t.leaves().first().copied()))
+            .or_else(|| {
+                self.show_floats
+                    .then(|| self.floats.last().map(|f| f.id))
+                    .flatten()
+            });
         }
     }
     pub fn toggle_float(&mut self, id: Id) {
@@ -314,6 +377,74 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_panes_follow_active_layer_and_hidden_floats_do_not_capture_tiling() {
+        let mut w = Workspace::new("one".into(), 1);
+        w.add_float(2);
+        w.insert(3, Axis::Vertical);
+        w.insert(4, Axis::Horizontal);
+        assert_eq!(w.tree.as_ref().unwrap().leaves(), vec![1]);
+        assert_eq!(
+            w.floats.iter().map(|f| f.id).collect::<Vec<_>>(),
+            vec![2, 3, 4]
+        );
+        assert_eq!(w.focus, Some(4));
+        assert_ne!(w.floats[0].rect, w.floats[1].rect);
+        w.show_floats = false;
+        w.focus = Some(1);
+        w.insert(5, Axis::Vertical);
+        assert_eq!(w.tree.as_ref().unwrap().leaves(), vec![1, 5]);
+        assert_eq!(w.floats.len(), 3);
+        assert!(Snapshot::decode(
+            &serde_json::to_vec(&Snapshot {
+                version: 1,
+                active: 0,
+                workspaces: vec![w]
+            })
+            .unwrap()
+        )
+        .is_ok());
+    }
+    #[test]
+    fn overlapping_float_navigation_cycles_independently_of_paint_order() {
+        let mut w = Workspace::new("one".into(), 1);
+        for id in 2..=4 {
+            w.add_float(id);
+        }
+        let r = w.floats[0].rect;
+        for f in &mut w.floats {
+            f.rect = r;
+        }
+        for direction in ["h", "k", "j", "l"] {
+            let mut id = 2;
+            let mut visited = std::collections::BTreeSet::new();
+            for _ in 0..3 {
+                visited.insert(id);
+                id = w.neighbor(id, direction).unwrap();
+                let index = w.floats.iter().position(|f| f.id == id).unwrap();
+                let f = w.floats.remove(index);
+                w.floats.push(f);
+            }
+            assert_eq!(
+                visited,
+                [2, 3, 4]
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<Id>>()
+            );
+            assert_eq!(id, 2);
+        }
+        assert_eq!(w.neighbor(1, "l"), None);
+    }
+    #[test]
+    fn exiting_float_keeps_focus_on_remaining_float_before_tiled_panes() {
+        let mut w = Workspace::new("one".into(), 1);
+        w.add_float(2);
+        w.add_float(3);
+        w.remove(3);
+        assert_eq!(w.focus, Some(2));
+        w.remove(2);
+        assert_eq!(w.focus, Some(1));
+    }
     #[test]
     fn arbitrary_nested_split_collapses_only_closed_leaf() {
         let mut t = Tree::Leaf(1);

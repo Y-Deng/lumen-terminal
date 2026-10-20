@@ -28,6 +28,20 @@ for _=1,10 do
 end
 assert(#frames==last, "Cursor movement resent identical frames")
 assert(vim.api.nvim_buf_get_changedtick(0)==tick and vim.deep_equal(lines,vim.api.nvim_buf_get_lines(0,0,-1,false)))
+local before=vim.api.nvim_buf_get_extmarks(0,ns,0,-1,{details=true})
+vim.api.nvim_buf_set_text(0,0,#lines[1],0,#lines[1],{"!"});lines[1]=lines[1].."!"
+plugin.refresh();vim.wait(150)
+assert(vim.deep_equal(before,vim.api.nvim_buf_get_extmarks(0,ns,0,-1,{details=true})),
+  "Typing outside math rebuilt unrelated formula marks")
+-- Replacement APIs can invalidate/move extmarks even for identical source.
+vim.api.nvim_buf_set_lines(0,0,-1,false,lines);plugin.refresh();vim.wait(150)
+local replaced=vim.api.nvim_buf_get_extmarks(0,ns,0,-1,{details=true})
+assert(#replaced==#before)
+for n,m in ipairs(replaced) do
+  assert(m[2]==before[n][2] and m[3]==before[n][3] and m[4].end_col==before[n][4].end_col,
+    "Identical buffer replacement reused stale mark ranges")
+end
+print("PASS: text-only edits retain marks; identical buffer replacement repairs invalid ranges")
 vim.api.nvim_win_set_cursor(0,{3,18}); plugin.refresh()
 assert(vim.wait(2000,function() return #frames[#frames].items==2 end,20), "Cursor in source did not reveal it")
 plugin.disable()

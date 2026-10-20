@@ -1,11 +1,11 @@
-# Lumen Iced 0.7.4 — Windows 原生预览版
+# Lumen Iced 0.7.6 — Windows 原生预览版
 
 独立迁移分支 `iced-native`；不是稳定版的替换安装，也不是完成 Kitty 全兼容的声明。
 稳定版仍是 `main` / `v0.10.0` 的 Tauri 程序，两者可以并存。
 
 ## 运行
 
-完整解压 `Lumen-Iced-0.7.4-windows-x64.zip`，双击 `Lumen-Iced.exe`。
+完整解压 `Lumen-Iced-0.7.6-windows-x64.zip`，双击 `Lumen-Iced.exe`。
 不要只复制 EXE。需要 Windows x64、可用的 wgpu 图形后端；目前仅在开发机验收。
 在 PowerShell 中直接输入 `nvim 文件名` 或 `yazi 文件夹`。
 Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端协商使用 SIXEL 预览。
@@ -24,8 +24,10 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 
 | 操作 | 快捷键 |
 | --- | --- |
+| 在当前层新建窗格 | `Alt N` 或 `Ctrl P` 后 `n`；当前为浮窗时新建浮窗，否则新建分屏 |
 | 左右 / 上下分屏 | `Ctrl P`，然后 `r` / `d` |
-| 方向切换窗格 | `Ctrl P`，然后 `h/j/k/l` 或方向键 |
+| 方向切换窗格 | `Alt h/j/k/l` / `Alt 方向键`，或 `Ctrl P` 后 `h/j/k/l` / 方向键；浮窗之间切换并置前 |
+| 循环切换当前层的所有窗格 | `Ctrl P` 后 `p` 或 `Tab`；`Shift Tab` 反向，重叠浮窗也能切换 |
 | 当前窗格浮动 / 平铺 | `Ctrl P`，然后 `e` |
 | 显示 / 隐藏浮窗组 | `Alt F`，或 `Ctrl P` 后 `w`；尚无浮窗时创建一个 |
 | 当前窗格放大 / 还原 | `Ctrl P`，然后 `f` |
@@ -38,6 +40,10 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 | 保存布局 | `Ctrl Shift S` |
 
 浮窗顶部可拖动，底部可调整大小。分屏、浮动、标签切换都保留同一 PTY/进程。
+0.7.5 在浮窗中执行新建（包括窗格模式 `n/r/d`）会继续创建浮窗；
+隐藏浮窗组或聚焦平铺窗格后再新建，才创建平铺分屏。
+浮窗切换不会把焦点移到被遮住的平铺层，选中的浮窗自动置前。
+关闭当前浮窗后优先聚焦剩余浮窗，最后一个浮窗关闭后回到平铺层。
 最多 8 个终端、8 个工作区。与 Zellij 的默认键位尽量相近，但不是完整复刻。
 窗口关闭、窗格关闭都会确认；关闭会终止该窗格的进程树，请先保存编辑内容。
 0.6.4 在 Shell 正常退出时立即通知界面移除窗格，不再等 ConPTY 输出管道的 2 秒超时。
@@ -72,6 +78,15 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 完整图片自动放到紧邻该段的独立预览行。扩宽窗口后重试行内排版，
 不更改正文、自动折行选项或公式基础字号。超出窗口宽度的行内公式保留源码并提示，
 而不是显示半张图片。过宽的展示公式仍会按窗口宽度等比例缩小。
+0.7.5 在光标进入/离开公式导致源码展开/收起时，重新判定换行与行内占位，
+并更新 Neovim 的占位与预留行；不再残留必须打开侧栏才恢复的段后预览位置。
+图片缓存和私有锚点保持不变，无关光标移动不会触发重新排版或重新生成图片。
+0.7.6 将菜单遮挡与正文布局分离：补全菜单、浮动菜单出现、更新、选择和关闭时，
+仅更新图片的可见裁剪区域，不再把菜单覆盖的字符误判成损坏的公式占位。
+即使菜单完全盖住编辑区，也保留正文占位与预留行；高公式的未遮挡部分保留原尺寸和基线。
+输入补全前缀等不改变公式布局的编辑保留既有标记，不再强制重绘整个缓冲区。
+这里的布局更新不是重新生成整个文件的公式图片：源码修改时仍会重新扫描受大小限制的当前
+缓冲区，但只为可见范围计算预览；有效占位改变时才更新标记，未改变的图片继续使用缓存。
 对齐与折行演示：`nvim "$env:LUMEN_HOME\examples\baseline-wrap.tex"`。
 字号对比演示：`nvim "$env:LUMEN_HOME\examples\consistent-size.tex"`。
 保留原有自动折行设置。折行尾文与预留行之间若只有空白，图片可使用这段空白；
@@ -215,7 +230,7 @@ cargo build --release --locked --manifest-path native/Cargo.toml
 先打包生成独立原生运行目录（其中含原生 Neovim 插件），开发运行使用该目录：
 
 ```powershell
-native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.7.4-windows-x64
+native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.7.6-windows-x64
 ```
 
 可选参数：`--cwd DIR`、`--state-file FILE`。验收参数 `--self-test NEW_DIR` 只接受一个
@@ -225,16 +240,16 @@ native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.7.4-windows-x
 建议用等待 GUI 进程结束并校验报告的入口，例如：
 
 ```powershell
-node native/scripts/smoke.mjs ../Lumen-Iced-0.7.4-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.4-windows-x64 ../../work/iced-acceptance-new
+node native/scripts/smoke.mjs ../Lumen-Iced-0.7.6-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.6-windows-x64 ../../work/iced-acceptance-new
 ```
 
 打包是独立操作，拒绝覆盖已有发布目录：
 
 ```powershell
-node native/scripts/package.mjs ../Lumen-0.10.0-windows-x64 ../Lumen-Iced-0.7.4-windows-x64
-node native/scripts/smoke.mjs ../Lumen-Iced-0.7.4-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.4-windows-x64 ../../work/iced-acceptance-final
-node native/scripts/verify.mjs ../Lumen-Iced-0.7.4-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.4-windows-x64 ../../work/iced-acceptance-final
-node native/scripts/seal.mjs ../Lumen-Iced-0.7.4-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/package.mjs ../Lumen-0.10.0-windows-x64 ../Lumen-Iced-0.7.6-windows-x64
+node native/scripts/smoke.mjs ../Lumen-Iced-0.7.6-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.6-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/verify.mjs ../Lumen-Iced-0.7.6-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.6-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/seal.mjs ../Lumen-Iced-0.7.6-windows-x64 ../../work/iced-acceptance-final
 ```
 
 输出的 SHA-256 清单覆盖便携包文件；`Cargo.lock` 固定原生依赖；原生测试不能替代稳定版测试。

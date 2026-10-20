@@ -271,7 +271,18 @@ impl Formulas {
                     continue;
                 };
                 let i = &overlay.item;
-                if !Self::slot_foreground(cell.fg, overlay.background)
+                let exposed = |y: usize, x: usize| {
+                    i.clips.as_ref().is_none_or(|clips| {
+                        clips.iter().any(|c| {
+                            y >= c.row as usize
+                                && y < c.row as usize + c.height as usize
+                                && x >= c.col as usize
+                                && x < c.col as usize + c.width as usize
+                        })
+                    })
+                };
+                if !exposed(row, col)
+                    || !Self::slot_foreground(cell.fg, overlay.background)
                     || code < anchor
                     || code >= anchor + i.width as u32
                 {
@@ -289,16 +300,35 @@ impl Formulas {
                 }
                 let mut height = 1;
                 let mut above = 0;
+                let start = col.checked_sub(offset);
+                // Neovim's composed grid contains menu text over hidden slot
+                // cells. Validate exposed cells only, preserving the full
+                // image geometry on either side of a clipping hole.
+                let complete = offset == 0 && count == i.width as usize
+                    || i.clips.is_some()
+                        && start.is_some_and(|start| {
+                            start + i.width as usize <= grid.columns()
+                                && (start..start + i.width as usize).all(|x| {
+                                    let c = &grid[Line(row as i32)][Column(x)];
+                                    !exposed(row, x)
+                                        || (c.c as u32 == anchor + (x - start) as u32
+                                            && Self::slot_foreground(c.fg, overlay.background))
+                                })
+                        });
                 // A measured image may bridge blank columns in a wrapped prose tail
                 // ONLY if plugin-owned reserved rows are found immediately below.
                 // Never cross text, borders, other images or a missing reservation.
-                if offset == 0 && count == i.width as usize {
+                if complete {
+                    let start = start.unwrap_or(col);
+                    let end = start + i.width as usize;
                     // Above-row ink may use only explicit Neovim reservations.
                     // Never paint through a preceding wrapped prose row.
                     for up in 1..=usize::from(i.above).min(row) {
-                        if !(col..col + count).all(|x| {
+                        if !(start..end).all(|x| {
                             let c = &grid[Line((row - up) as i32)][Column(x)];
-                            c.c == '\u{f8ff}' && Self::slot_foreground(c.fg, overlay.background)
+                            !exposed(row - up, x)
+                                || (c.c == '\u{f8ff}'
+                                    && Self::slot_foreground(c.fg, overlay.background))
                         }) {
                             break;
                         }
@@ -310,7 +340,9 @@ impl Formulas {
                             break;
                         }
                         let cells = || {
-                            (col..col + count).map(|x| &grid[Line((row + down) as i32)][Column(x)])
+                            (start..end)
+                                .filter(|x| exposed(row + down, *x))
+                                .map(|x| &grid[Line((row + down) as i32)][Column(x)])
                         };
                         let reserved = cells().all(|c| {
                             c.c == '\u{f8ff}' && Self::slot_foreground(c.fg, overlay.background)
@@ -800,6 +832,75 @@ mod tests {
         assert_eq!(core.formulas.overlays[0].raster.handle.id(), handle);
         core.feed(b"\x1b[?1049l");
         assert!(core.formulas.overlays.is_empty());
+    }
+    #[test]
+    fn popup_clips_preserve_tall_slot_fragments_without_covering_visible_prose() {
+        let mut core = crate::core::Core::new(40, 12);
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        let image = lumen_iced::media::single(image::RgbaImage::new(54, 60), (54, 60), 1, 1);
+        let id = lumen_iced::media::save_cache(dir.path(), &image).unwrap();
+        core.formulas.media_dir = Some(dir);
+        let mut frame = serde_json::json!({"v":3,"owner":"nvim","cols":40,"rows":12,"foreground":"#ffffff","background":"#14181b","images":[id],"items":[{
+            "id":"slot","kind":"math","image":0,"anchor":983040,"row":0,"col":0,"width":6,"height":3,"above":1,
+            "baseline":25.0,"raster_scale":0.6666667,"inline":true,
+            "clips":[{"row":0,"col":0,"width":40,"height":12}]}]});
+        let send = |core: &mut crate::core::Core, frame: &serde_json::Value| {
+            core.formulas
+                .receive(STANDARD.encode(frame.to_string()).as_bytes(), 40, 12);
+        };
+        send(&mut core, &frame);
+        for _ in 0..100 {
+            core.formulas.poll();
+            if !core.formulas.overlays.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let handle = core.formulas.overlays[0].raster.handle.id();
+        let slot: String = (0xf0000..0xf0006)
+            .map(|n| char::from_u32(n).unwrap())
+            .collect();
+        let reserved = "\u{f8ff}".repeat(6);
+        core.feed(format!("\x1b[38;2;20;24;27m\x1b[2;6H{reserved}\x1b[3;6H{slot}\x1b[4;6H{reserved}\x1b[5;6H{reserved}").as_bytes());
+        frame["items"][0]["clips"] = serde_json::json!([
+            {"row":0,"col":0,"width":40,"height":1},{"row":5,"col":0,"width":40,"height":7},
+            {"row":1,"col":0,"width":7,"height":4},{"row":1,"col":9,"width":31,"height":4}]);
+        send(&mut core, &frame);
+        for row in 2..=5 {
+            core.feed(format!("\x1b[{row};8HMM").as_bytes());
+        }
+        let placements = core.formulas.placements(&core.term);
+        assert_eq!(placements.len(), 2);
+        assert!(placements
+            .iter()
+            .all(|p| p.col == 5 && p.height == 3 && p.above == 1 && p.clip_width == 2));
+        assert_eq!(placements[0].clip_col, 5);
+        assert_eq!(placements[1].clip_col, 9);
+        assert_eq!(core.formulas.overlays[0].raster.handle.id(), handle);
+        // Visible non-reserved text is still a hard boundary, never an occlusion.
+        core.feed(b"\x1b[4;6HXX");
+        assert!(core
+            .formulas
+            .placements(&core.term)
+            .iter()
+            .all(|p| p.height == 1));
+        core.feed(
+            format!("\x1b[2;6H{reserved}\x1b[3;6H{slot}\x1b[4;6H{reserved}\x1b[5;6H{reserved}")
+                .as_bytes(),
+        );
+        frame["items"][0]["clips"] = serde_json::json!([{"row":0,"col":0,"width":40,"height":12}]);
+        send(&mut core, &frame);
+        let placements = core.formulas.placements(&core.term);
+        assert_eq!(placements.len(), 1);
+        assert_eq!(
+            (
+                placements[0].height,
+                placements[0].above,
+                placements[0].clip_width
+            ),
+            (3, 1, 6)
+        );
+        assert_eq!(core.formulas.overlays[0].raster.handle.id(), handle);
     }
     #[test]
     fn private_cache_v2_only_reads_valid_ids_and_checks_geometry() {
