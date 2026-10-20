@@ -1,5 +1,10 @@
 # Version control and recovery
 
+> Deprecated archive as of 2026-10-20: this branch is `deprecated-tauri`.
+> Active Iced development now uses `main`; `v0.10.0` preserves the original
+> Tauri source unchanged. The policies and verification below describe the
+> historical Tauri baseline, not the current main branch or a new release.
+
 ## Stable baseline
 
 `v0.10.0` records the Windows Tauri/React/xterm.js implementation before the

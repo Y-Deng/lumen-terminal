@@ -1,4 +1,9 @@
-# Lumen Terminal 0.10.0
+# Lumen Terminal 0.10.0 — Tauri 弃用归档
+
+> **Deprecated（2026-10-20）**：此 `deprecated-tauri` 分支保留旧 Tauri 实现，
+> 不再作为默认开发路线。当前主线是 [main 上的 Iced 原生版本](https://github.com/Y-Deng/lumen-terminal/tree/main)。
+> 原始源码仍由不可变标签 `v0.10.0` 保存；旧运行包不删除、不覆盖。
+> 本分支相对原版本只增加弃用说明，以下为历史使用与测试记录，不代表新的验收。
 
 真实终端，加上与内容位置对齐的 Web 富媒体层。技术栈：**Tauri 2 + Rust + React / TypeScript + xterm.js**。独立实现，未复制 Wave Terminal 代码。
 
