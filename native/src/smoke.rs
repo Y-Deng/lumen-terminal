@@ -162,7 +162,12 @@ impl Smoke {
     fn emit(&self, app: &mut App, bytes: &[u8]) {
         use base64::Engine;
         let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let _=app.update(Message::Write(1,format!("[Console]::Write([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data}')))\r").into_bytes()));
+        let command = if cfg!(windows) {
+            format!("[Console]::Write([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data}')))\r")
+        } else {
+            format!("printf '%s' '{data}' | base64 -d\r")
+        };
+        let _ = app.update(Message::Write(1, command.into_bytes()));
     }
     fn finish(&mut self, app: &mut App, error: Option<String>) -> Task<Message> {
         self.finished = true;
@@ -224,9 +229,11 @@ impl Smoke {
             }
         }
         match self.stage {
-            0 if self.since.elapsed() > Duration::from_secs(4) && text.contains("PS ") => {
+            0 if self.since.elapsed() > Duration::from_secs(4)
+                && text.contains(crate::backend::test_prompt()) =>
+            {
                 self.pid = app.panes[&1].session.as_ref().and_then(|s| s.pid);
-                self.pass("A real PowerShell process renders in the native wgpu window");
+                self.pass("A real interactive Shell process renders in the native wgpu window");
                 let _ = app.update(Message::Write(
                     1,
                     b"nvim --version; yazi --version\r".to_vec(),
@@ -780,7 +787,12 @@ impl Smoke {
                     .replace('\'', "''");
                 let _ = app.update(Message::Write(
                     1,
-                    format!("$env:TEMP='{tmp}'; $env:TMP=$env:TEMP; yazi '{path}'\r").into_bytes(),
+                    if cfg!(windows) {
+                        format!("$env:TEMP='{tmp}'; $env:TMP=$env:TEMP; yazi '{path}'\r")
+                    } else {
+                        format!("yazi '{path}'\r")
+                    }
+                    .into_bytes(),
                 ));
                 self.next();
             }
@@ -869,7 +881,9 @@ impl Smoke {
                         Some(format!("Split exit exceeded latency budget: {ms} ms")),
                     );
                 }
-                self.pass("Normal split exit removes the pane within 750 ms without waiting for ConPTY EOF");
+                self.pass(
+                    "Normal split exit removes the pane within 750 ms without waiting for PTY EOF",
+                );
                 self.pass("Successful Shell exit removes the split and leaves its sibling alive");
                 let _ = app.update(Message::NewTab);
                 let _ = app.update(Message::Tab(0));
@@ -887,7 +901,12 @@ impl Smoke {
                     .join("child.pid")
                     .to_string_lossy()
                     .replace('\'', "''");
-                let _=app.update(Message::Write(1,format!("$probe=Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 120' -PassThru; [IO.File]::WriteAllText('{path}',[string]$probe.Id)\r").into_bytes()));
+                let command = if cfg!(windows) {
+                    format!("$probe=Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 120' -PassThru; [IO.File]::WriteAllText('{path}',[string]$probe.Id)\r")
+                } else {
+                    format!("sleep 120 & printf '%s' \"$!\" > '{path}'\r")
+                };
+                let _ = app.update(Message::Write(1, command.into_bytes()));
                 self.next();
             }
             14 if delay && self.dir.join("child.pid").is_file() => {
@@ -908,7 +927,7 @@ impl Smoke {
             {
                 self.pass("Confirmed close removes only its own session and all graphics");
                 self.pass(
-                    "Closing a pane terminates its owned background descendant via its Job Object",
+                    "Closing a pane terminates its owned background descendant via its platform process owner",
                 );
                 if std::fs::read_to_string(self.dir.join("probe.txt")).unwrap_or_default()
                     != "Lumen native Neovim check\n中文显示 / terminal\n"
@@ -919,7 +938,9 @@ impl Smoke {
                 *app = app.restart_for_test();
                 self.next();
             }
-            16 if self.since.elapsed() > Duration::from_secs(2) && text.contains("PS ") => {
+            16 if self.since.elapsed() > Duration::from_secs(2)
+                && text.contains(crate::backend::test_prompt()) =>
+            {
                 if app.workspaces.len() != 2
                     || app.panes.len() != 2
                     || app.panes[&1].session.as_ref().and_then(|s| s.pid) == self.pid
@@ -931,7 +952,10 @@ impl Smoke {
                 }
                 self.pass("Saved layout restores both workspaces with new Shell processes");
                 // The probe travels through the real PTY, not directly into the renderer.
-                let _=app.update(Message::Write(1,b"[Console]::Write(([char]27)+'[2J'+([char]27)+'[3;3H'+([char]27)+'_Ga=T,f=24,s=1,v=1,i=101,c=12,r=6,q=2;/wAA'+([char]27)+'\\')\r".to_vec()));
+                self.emit(
+                    app,
+                    b"\x1b[2J\x1b[3;3H\x1b_Ga=T,f=24,s=1,v=1,i=101,c=12,r=6,q=2;/wAA\x1b\\",
+                );
                 self.next();
             }
             17 if delay
@@ -944,8 +968,14 @@ impl Smoke {
                 return self.capture("06-native-kitty.png");
             }
             18 if delay && self.colored_pixels > 5000 => {
-                self.pass("Direct Kitty RGB transmit renders actual red pixels through ConPTY");
-                let _=app.update(Message::Write(1,b"[Console]::Write(([char]27)+'_Ga=d,d=I,i=101,q=2'+([char]27)+'\\'); 1..80 | ForEach-Object { Write-Output ('scroll '+$_) }\r".to_vec()));
+                self.pass(
+                    "Direct Kitty RGB transmit renders actual red pixels through the native PTY",
+                );
+                let mut bytes = b"\x1b_Ga=d,d=I,i=101,q=2\x1b\\".to_vec();
+                for line in 1..=80 {
+                    bytes.extend_from_slice(format!("scroll {line}\r\n").as_bytes());
+                }
+                self.emit(app, &bytes);
                 self.next();
             }
             19 if delay
@@ -1085,7 +1115,7 @@ impl Smoke {
             }
             33 if delay && self.green_pixels > 5000 && self.colored_pixels < 500 => {
                 self.pass(
-                    "Real ConPTY Kitty animation advances red to green in wgpu, finite loop stops",
+                    "Real PTY Kitty animation advances red to green in wgpu, finite loop stops",
                 );
                 let rows = app.panes[&1].core.rows;
                 self.emit(app,format!("\x1b_Ga=d,d=I,i=202,q=2\x1b\\\x1b[2J\x1b[10;3H\x1b_Ga=T,i=203,f=24,s=1,v=1,c=12,r=6,q=2;/wAA\x1b\\\x1b[{rows};1H{}","\n".repeat(12)).as_bytes());
@@ -1659,9 +1689,7 @@ impl Smoke {
                 return self.capture("32-neovim-pdf-page1.png");
             }
             95 if delay && self.colored_pixels > 5000 && self.green_pixels < 1000 => {
-                self.pass(
-                    "Windows native PDF page one appears in Neovim with actual colored pixels",
-                );
+                self.pass("Native PDF page one appears in Neovim with actual colored pixels");
                 let _ = app.update(Message::Write(1, b"\x1b[6~".to_vec()));
                 self.next();
             }
@@ -1900,9 +1928,12 @@ impl Smoke {
             }
             180..=182
                 if delay
-                    && app.workspaces[app.active]
-                        .focus
-                        .is_some_and(|id| app.panes[&id].core.plain_text().contains("PS ")) =>
+                    && app.workspaces[app.active].focus.is_some_and(|id| {
+                        app.panes[&id]
+                            .core
+                            .plain_text()
+                            .contains(crate::backend::test_prompt())
+                    }) =>
             {
                 let w = &app.workspaces[app.active];
                 let id = w.focus.unwrap();
@@ -1967,9 +1998,12 @@ impl Smoke {
                 self.next();
             }
             184 if delay
-                && self
-                    .tiled_test_id
-                    .is_some_and(|id| app.panes[&id].core.plain_text().contains("PS ")) =>
+                && self.tiled_test_id.is_some_and(|id| {
+                    app.panes[&id]
+                        .core
+                        .plain_text()
+                        .contains(crate::backend::test_prompt())
+                }) =>
             {
                 let w = &app.workspaces[app.active];
                 let id = self.tiled_test_id.unwrap();
@@ -2066,7 +2100,11 @@ fn process_running(pid: u32) -> bool {
         CloseHandle(h);
         running
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        crate::process_session::running(pid)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = pid;
         false

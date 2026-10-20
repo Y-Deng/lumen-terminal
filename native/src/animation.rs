@@ -256,12 +256,9 @@ fn blend(
             let da = d[3] as u32;
             let alpha = sa * 255 + da * (255 - sa);
             for k in 0..3 {
-                d[k] = if alpha == 0 {
-                    0
-                } else {
-                    ((s[k] as u32 * sa * 255 + d[k] as u32 * da * (255 - sa) + alpha / 2) / alpha)
-                        as u8
-                };
+                d[k] = (s[k] as u32 * sa * 255 + d[k] as u32 * da * (255 - sa) + alpha / 2)
+                    .checked_div(alpha)
+                    .unwrap_or(0) as u8;
             }
             d[3] = ((alpha + 127) / 255) as u8;
         }

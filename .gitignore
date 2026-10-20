@@ -7,12 +7,14 @@ test-results/
 playwright-report/
 native-test-results/
 .DS_Store
+/nvim.log
 runtime/downloads/
 runtime/conpty/*.dll
 runtime/conpty/*.exe
 runtime/zellij/
 runtime/yazi/
 runtime/yazi-mime/
+runtime/linux-*/
 **/target/
 .env
 .env.*

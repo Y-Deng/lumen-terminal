@@ -1,5 +1,7 @@
 # Lumen Iced 0.7.6 — Windows 原生预览版
 
+Linux 开发版的构建、运行和验收说明见 [LINUX.md](LINUX.md)。以下保留 Windows 基线说明。
+
 独立迁移分支 `iced-native`；不是稳定版的替换安装，也不是完成 Kitty 全兼容的声明。
 稳定版仍是 `main` / `v0.10.0` 的 Tauri 程序，两者可以并存。
 

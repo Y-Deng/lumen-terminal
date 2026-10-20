@@ -3,6 +3,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {resolve,join} from 'node:path';
 import {root,sha256,sourceFingerprint} from './integrity.mjs';
+const ext = process.platform === 'win32' ? '.exe' : '';
 const [exe,runtime,evidence]=process.argv.slice(2).map(x=>resolve(x));
 if(!evidence)throw Error('Usage: verify.mjs EXE RUNTIME EXISTING_ACCEPTANCE_DIRECTORY');
 const report=JSON.parse(await readFile(join(evidence,'result.json'),'utf8'));
@@ -14,6 +15,7 @@ const run=(command,args,env={})=>{
   if(p.error||p.status!==0)throw Error(`${command} failed: ${p.error??''}\n${p.stdout}\n${p.stderr}`);
   return p.stdout+'\n'+p.stderr;
 };
+const linuxRuntime=process.platform==='linux' ? run('python3',['native/scripts/check-linux-runtime.py',runtime]) : '';
 const unit=run('cargo',['test','--locked','--manifest-path','native/Cargo.toml','-j','4']);
 const count=[...unit.matchAll(/test result: ok\. (\d+) passed; 0 failed/g)].reduce((n,m)=>n+Number(m[1]),0);
 if(count<87)throw Error('Native unit test count missing');
@@ -31,34 +33,34 @@ const clippy=run('cargo',['clippy','--locked','--manifest-path','native/Cargo.to
 const exitLatency=run('cargo',['test','--locked','--offline','--manifest-path','native/Cargo.toml','-j','4','real_shell_exit_latency','--','--ignored','--nocapture','--test-threads=1'],{
   LUMEN_EXIT_TEST_RUNTIME:runtime,LUMEN_EXIT_TEST_REPORT:join(evidence,'exit-latency.json')});
 const timings=JSON.parse(await readFile(join(evidence,'exit-latency.json'),'utf8'));
-if(timings.length!==3||timings.some(t=>!Number.isFinite(t.milliseconds)||t.milliseconds>=750))throw Error('Real ConPTY exit latency verification failed');
-const lua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_math.lua']);
+if(timings.length!==3||timings.some(t=>!Number.isFinite(t.milliseconds)||t.milliseconds>=750))throw Error('Real PTY exit latency verification failed');
+const lua=run(join(runtime,`nvim/bin/nvim${ext}`),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_math.lua']);
 if(!lua.includes('PASS: native math scanner'))throw Error('Lua scanner verification missing');
-const layout=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_layout.lua'],{LUMEN_HOME:runtime});
+const layout=run(join(runtime,`nvim/bin/nvim${ext}`),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_layout.lua'],{LUMEN_HOME:runtime});
 if(!layout.includes('PASS: prerendered compact slots'))throw Error('Lua layout verification missing');
 if(!layout.includes('PASS: text-only edits retain marks; identical buffer replacement repairs invalid ranges'))throw Error('Incremental layout regression verification missing');
-const dense=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_dense.lua'],{LUMEN_HOME:runtime});
+const dense=run(join(runtime,`nvim/bin/nvim${ext}`),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_dense.lua'],{LUMEN_HOME:runtime});
 if(!dense.includes('PASS: 256 formulas'))throw Error('Dense math/diagnostic verification missing');
-const images=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_images.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
+const images=run(join(runtime,`nvim/bin/nvim${ext}`),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_images.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
 if(!images.includes('PASS: local image reads'))throw Error('Lua local image verification missing');
-const rich=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_rich.lua'],{LUMEN_HOME:runtime});
+const rich=run(join(runtime,`nvim/bin/nvim${ext}`),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_rich.lua'],{LUMEN_HOME:runtime});
 if(!rich.includes('PASS: sidebar, popup clipping'))throw Error('Rich window/TeX verification missing');
-const pdf=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_pdf.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
+const pdf=run(join(runtime,`nvim/bin/nvim${ext}`),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_pdf.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
 if(!pdf.includes('PASS: PDF immediate paging keys'))throw Error('PDF navigation verification missing');
 if(!pdf.includes('PASS: PDF preserves Space leader mappings'))throw Error('PDF leader-key regression verification missing');
-const imageOnly=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_image_only.lua'],{LUMEN_HOME:runtime});
+const imageOnly=run(join(runtime,`nvim/bin/nvim${ext}`),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_image_only.lua'],{LUMEN_HOME:runtime});
 if(!imageOnly.includes('PASS: image-only TeX preview'))throw Error('Image-only math regression verification missing');
-const mathSize=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_math_size.lua'],{LUMEN_HOME:runtime});
+const mathSize=run(join(runtime,`nvim/bin/nvim${ext}`),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_math_size.lua'],{LUMEN_HOME:runtime});
 if(!mathSize.includes('PASS: consistent math em'))throw Error('Math font-size regression verification missing');
-const lazy=run(join(runtime,'bin/nvim.exe'),['--headless','-i','NONE','-c',"lua dofile('native/tests/lazyvim.lua')"],{
+const lazy=run(join(runtime,`bin/nvim${ext}`),['--headless','-i','NONE','-c',"lua dofile('native/tests/lazyvim.lua')"],{
   LUMEN_NVIM_STATE:join(evidence,'lazyvim-test-state'),LUMEN_TEST_REPORT:join(evidence,'lazyvim.json'),
   VIMINIT:'throw "HOST CONFIG MUST NOT LOAD"',NVIM_APPNAME:'nvim',
   XDG_CONFIG_HOME:join(evidence,'host-config-must-not-load')});
 const lazyReport=JSON.parse(await readFile(join(evidence,'lazyvim.json'),'utf8'));
 if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyReport.error);
 if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
-const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,sourceSha256,executableSha256};
+const summary={linuxRuntime:process.platform==='linux' ? JSON.parse(linuxRuntime).passed : null,unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,sourceSha256,executableSha256};
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
-await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+dense+'\n'+images+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy);
+await writeFile(join(evidence,'verification.log'),linuxRuntime+'\n'+unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+dense+'\n'+images+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy);
 console.log(JSON.stringify(summary,null,2));

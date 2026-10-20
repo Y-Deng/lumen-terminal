@@ -553,7 +553,11 @@ fn draw_glyph(
             size: 14.into(),
             line_height: text::LineHeight::Absolute(CELL_H.into()),
             font: Font {
-                family: iced::font::Family::Name("Cascadia Mono"),
+                family: if cfg!(windows) {
+                    iced::font::Family::Name("Cascadia Mono")
+                } else {
+                    iced::font::Family::Monospace
+                },
                 weight: if cell.flags.contains(Flags::BOLD) {
                     iced::font::Weight::Bold
                 } else {

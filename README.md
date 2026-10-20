@@ -1,5 +1,7 @@
-> **Linux 开发快照（WIP / 未完成验证）**：本分支为 `iced-linux`。
-> Linux 适配代码尚未在 Linux 编译、运行或打包，不是可用发行版；Cargo 中的 0.7.6 是继承的版本字段。
+> **Linux Iced 0.7.7 原生预览版**：本分支为 `iced-linux`，基于 `iced-native` 0.7.6。
+> Ubuntu 24.04 / WSLg x86_64 已完成构建、91 项 Rust 测试、114 项实际窗口检查及独立打包。
+> 运行使用 Iced/wgpu，不需要 Tauri/WebView。请从 [Linux 使用说明](native/LINUX.md) 开始。
+> OS 键盘/中文 IME、多显示器及本次修改的 Windows 实机回归尚未验收；不是全部平台的正式稳定发行。
 > 状态与交接见 [TASK](TASK.md)、[STATUS](STATUS.md)、[EVIDENCE](EVIDENCE.md)、[HANDOFF](HANDOFF.md)。
 >
 > 已验证的 **Windows Iced 原生版为 0.7.6**，保留在 `iced-native` / `iced-v0.7.6`，使用 Iced/wgpu，不依赖 WebView。

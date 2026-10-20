@@ -28,8 +28,7 @@ pub struct Pane {
 mod tests {
     use super::*;
     #[test]
-    #[cfg(windows)]
-    #[ignore = "requires an explicit bundled runtime; records real ConPTY exit latency"]
+    #[ignore = "requires an explicit bundled runtime; records real PTY exit latency"]
     fn real_shell_exit_latency() {
         use std::time::Instant;
         let root =
@@ -50,7 +49,12 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         };
-        wait(&mut app, &|a| a.panes[&1].core.plain_text().contains("PS "));
+        wait(&mut app, &|a| {
+            a.panes[&1]
+                .core
+                .plain_text()
+                .contains(crate::backend::test_prompt())
+        });
         let mut timings = Vec::new();
         for mode in ["split", "float", "last"] {
             let id = if mode == "last" {
@@ -60,7 +64,10 @@ mod tests {
                 app.next
             };
             wait(&mut app, &|a| {
-                a.panes[&id].core.plain_text().contains("PS ")
+                a.panes[&id]
+                    .core
+                    .plain_text()
+                    .contains(crate::backend::test_prompt())
             });
             if mode == "float" {
                 let _ = app.update(Message::Float);
@@ -89,11 +96,18 @@ mod tests {
         let _ = app.update(Message::NewPane(Axis::Vertical));
         let id = app.next;
         wait(&mut app, &|a| {
-            a.panes[&id].core.plain_text().contains("PS ")
+            a.panes[&id]
+                .core
+                .plain_text()
+                .contains(crate::backend::test_prompt())
         });
         let _ = app.update(Message::Write(
             id,
-            b"[Console]::WriteLine('LUMEN_FAILURE_TAIL'); exit 7\r".to_vec(),
+            if cfg!(windows) {
+                b"[Console]::WriteLine('LUMEN_FAILURE_TAIL'); exit 7\r".to_vec()
+            } else {
+                b"printf 'LUMEN_FAILURE_TAIL\\n'; exit 7\r".to_vec()
+            },
         ));
         wait(&mut app, &|a| a.panes[&id].session.is_none());
         assert!(app.panes[&id]
@@ -768,7 +782,14 @@ impl App {
         tabs = tabs
             .push(button("+").padding([2, 8]).on_press(Message::NewTab))
             .push(Space::new().width(Length::Fill))
-            .push(text("LUMEN / ICED 0.7.6 PREVIEW").size(11));
+            .push(
+                text(concat!(
+                    "LUMEN / ICED ",
+                    env!("CARGO_PKG_VERSION"),
+                    " PREVIEW"
+                ))
+                .size(11),
+            );
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
                 .width(Length::Fill)
@@ -877,7 +898,7 @@ impl App {
         let mut body = column![];
         if floating {
             let title = format!(
-                "PowerShell {id} · PID {}",
+                "Shell {id} · PID {}",
                 p.session.as_ref().and_then(|s| s.pid).unwrap_or(0)
             );
             body = body.push(

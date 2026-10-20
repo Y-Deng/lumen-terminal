@@ -2,45 +2,100 @@
 //! Only fixed executables + argv; untrusted paths never become shell commands.
 use crate::media::{single, Media};
 use std::{
-    io::Write,
+    io::{Read, Write},
     process::{Command, Stdio},
 };
 
-fn poppler(name: &str, args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
-    let output = Command::new(name)
+fn poppler(
+    name: &str,
+    args: &[&std::ffi::OsStr],
+    input: &[u8],
+    limit: u64,
+) -> Result<Vec<u8>, String> {
+    let mut command = Command::new(name);
+    command
         .args(args)
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let parent = std::process::id() as libc::pid_t;
+        // Superseded requests/watchdog may kill lumen-media, so Poppler must
+        // not outlive it. Close the fork->prctl race by rechecking the parent.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::getppid() != parent {
+                    return Err(std::io::Error::other("PDF helper exited"));
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child = command
+        .spawn()
         .map_err(|e| format!("PDF preview: {name}: {e}. Install poppler-utils."))?;
-    if !output.status.success() {
+    let mut stdin = child.stdin.take().unwrap();
+    let bytes = input.to_vec();
+    let writer = std::thread::spawn(move || stdin.write_all(&bytes));
+    let stderr = child.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.take(4096).read_to_end(&mut bytes);
+        bytes
+    });
+    let mut output = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .unwrap()
+        .take(limit + 1)
+        .read_to_end(&mut output);
+    if read.is_err() || output.len() as u64 > limit {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = writer.join();
+    let stderr = errors.join().unwrap_or_default();
+    read.map_err(|e| e.to_string())?;
+    if output.len() as u64 > limit {
+        return Err("PDF output limit".into());
+    }
+    if !status.success() {
         return Err(format!(
             "PDF preview: {name} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8_lossy(&stderr)
                 .chars()
                 .take(400)
                 .collect::<String>()
         ));
     }
-    if output.stdout.len() > 65536 {
-        return Err("PDF metadata limit".into());
-    }
-    Ok(output.stdout)
+    Ok(output)
 }
 
 pub fn render(bytes: &[u8], page: u32) -> Result<Media, String> {
     if page == 0 {
         return Err("PDF page out of range".into());
     }
-    let dir = tempfile::Builder::new()
-        .prefix("lumen-pdf-")
-        .tempdir()
-        .map_err(|e| e.to_string())?;
-    let source = dir.path().join("input.pdf");
-    std::fs::File::create(&source)
-        .and_then(|mut f| f.write_all(bytes))
-        .map_err(|e| e.to_string())?;
-    let metadata = poppler("/usr/bin/pdfinfo", &[source.as_os_str()])?;
+    // Pipes avoid orphaned PDF/raster scratch files when a request is killed.
+    let page_arg = page.to_string();
+    let metadata = poppler(
+        "/usr/bin/pdfinfo",
+        &[
+            "-f".as_ref(),
+            page_arg.as_ref(),
+            "-l".as_ref(),
+            page_arg.as_ref(),
+            "-".as_ref(),
+        ],
+        bytes,
+        65536,
+    )?;
     let metadata = String::from_utf8_lossy(&metadata);
     let pages = metadata
         .lines()
@@ -53,9 +108,40 @@ pub fn render(bytes: &[u8], page: u32) -> Result<Media, String> {
     if page > pages {
         return Err("PDF page out of range".into());
     }
-    let output = dir.path().join("page");
-    let page_arg = page.to_string();
-    poppler(
+    let mut dimensions = metadata
+        .lines()
+        .find_map(|line| {
+            let (_, size) = line.split_once("size:")?;
+            let mut values = size.split_whitespace();
+            let width = values.next()?.parse::<f64>().ok()?;
+            if values.next()? != "x" {
+                return None;
+            }
+            let height = values.next()?.parse::<f64>().ok()?;
+            // Match Windows PDF's 96-DPI logical source dimensions (PDF uses 72 pt).
+            (width.is_finite()
+                && height.is_finite()
+                && width > 0.
+                && height > 0.
+                && width <= 1_000_000.
+                && height <= 1_000_000.)
+                .then_some((
+                    (width * 96. / 72.).round() as u32,
+                    (height * 96. / 72.).round() as u32,
+                ))
+        })
+        .ok_or("PDF page dimensions unavailable")?;
+    let rotation = metadata
+        .lines()
+        .find_map(|line| {
+            line.split_once("rot:")
+                .and_then(|(_, value)| value.trim().parse::<i32>().ok())
+        })
+        .unwrap_or(0);
+    if rotation.rem_euclid(180) == 90 {
+        dimensions = (dimensions.1, dimensions.0);
+    }
+    let encoded = poppler(
         "/usr/bin/pdftoppm",
         &[
             "-f".as_ref(),
@@ -66,21 +152,18 @@ pub fn render(bytes: &[u8], page: u32) -> Result<Media, String> {
             "2048".as_ref(),
             "-singlefile".as_ref(),
             "-png".as_ref(),
-            source.as_os_str(),
-            output.as_os_str(),
+            "-".as_ref(),
         ],
+        bytes,
+        32 * 1024 * 1024,
     )?;
-    let file = output.with_extension("png");
-    if std::fs::metadata(&file).map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024 {
-        return Err("PDF raster limit".into());
-    }
-    let mut reader = image::ImageReader::open(&file).map_err(|e| e.to_string())?;
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(encoded), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(2048);
     limits.max_image_height = Some(2048);
     limits.max_alloc = Some(32 * 1024 * 1024);
     reader.limits(limits);
     let rgba = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
-    let dimensions = rgba.dimensions();
     Ok(single(rgba, dimensions, page, pages))
 }

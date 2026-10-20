@@ -1,0 +1,68 @@
+{
+  "architecture": "x86_64",
+  "assets": [
+    {
+      "name": "neovim",
+      "version": "0.12.6",
+      "url": "https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.tar.gz",
+      "sha256": "474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87",
+      "prefix": "nvim-linux-x86_64",
+      "destination": "nvim"
+    },
+    {
+      "name": "yazi",
+      "version": "26.9.1",
+      "url": "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-unknown-linux-gnu.zip",
+      "sha256": "a02fe91d3304294048c681f010f1100856872a4e98ecf6927328e888d40a6ad2",
+      "prefix": "yazi-x86_64-unknown-linux-gnu",
+      "destination": "yazi"
+    }
+  ],
+  "files": [
+    {
+      "url": "https://raw.githubusercontent.com/yazi-rs/plugins/9558da93a257225536c5b2e230152efbe1efbbcf/mime-ext.yazi/main.lua",
+      "sha256": "1232d8379de77e154ca533689af2e42629dd7574bda5a0a390799849f07607c3",
+      "destination": "integrations/yazi/plugins/mime-ext.yazi/main.lua"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/yazi-rs/plugins/9558da93a257225536c5b2e230152efbe1efbbcf/mime-ext.yazi/local.lua",
+      "sha256": "c2aafe56efc73dc5b44dc23fe83c00e98ffff69859e1bbfe41de760d8350f9c8",
+      "destination": "integrations/yazi/plugins/mime-ext.yazi/local.lua"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/yazi-rs/plugins/9558da93a257225536c5b2e230152efbe1efbbcf/LICENSE",
+      "sha256": "06a2b04a7ed4f030a87d10b884fc1a2215c5e91b371f69dfe173448e834f3752",
+      "destination": "third-party/yazi-mime-LICENSE"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/sxyazi/yazi/v26.9.1/LICENSE-ICONS",
+      "sha256": "dff7f6aef077add7cab5fc8e2449770aea01bbc875058a33e9b8a884ac9fc648",
+      "destination": "third-party/yazi-LICENSE-ICONS"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/sxyazi/yazi/v26.9.1/yazi-term/LICENSE",
+      "sha256": "aabc8a0969740254081531946238befc85943ac8612f199d0fd4ff83481b48f5",
+      "destination": "third-party/yazi-LICENSE-TERM"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+      "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+      "destination": "fonts/NotoSansCJKsc-Regular.otf"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/LICENSE",
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+      "destination": "third-party/NotoSansCJK-LICENSE"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.4.0/patched-fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf",
+      "sha256": "f0f624d9b474bea1662cf7e862d44aebe1ae1f6c7f9cb7a0ca5d0e5ac9561c60",
+      "destination": "fonts/SymbolsNerdFontMono-Regular.ttf"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.4.0/LICENSE",
+      "sha256": "1f6ad4edae6479aaace3112ede5279a23284ae54b2a34db66357aef5f64df160",
+      "destination": "third-party/NerdFonts-LICENSE"
+    }
+  ]
+}

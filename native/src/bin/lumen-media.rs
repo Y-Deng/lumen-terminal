@@ -7,7 +7,10 @@ fn main() {
         std::process::exit(124);
     });
     let result = (|| -> Result<serde_json::Value, String> {
+        #[cfg(windows)]
         let _limit = memory_limit()?;
+        #[cfg(unix)]
+        memory_limit()?;
         let mut args = std::env::args_os().skip(1);
         let path = PathBuf::from(args.next().ok_or("Missing local file")?);
         let root = PathBuf::from(

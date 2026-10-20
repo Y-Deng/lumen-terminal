@@ -433,9 +433,9 @@ fn rasterize_measured(document: String) -> Result<(image::RgbaImage, Option<f32>
     let mut rgba = pixmap.data().to_vec();
     for p in rgba.chunks_exact_mut(4) {
         let a = p[3] as u32;
-        if a > 0 {
-            for c in &mut p[..3] {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+        for c in &mut p[..3] {
+            if let Some(value) = (*c as u32 * 255 + a / 2).checked_div(a) {
+                *c = value.min(255) as u8;
             }
         }
     }

@@ -13,6 +13,8 @@ mod input;
 mod layout;
 #[cfg(windows)]
 mod process_job;
+#[cfg(target_os = "linux")]
+mod process_session;
 mod smoke;
 mod tracking;
 mod widget;
@@ -62,7 +64,11 @@ fn main() -> iced::Result {
     root = std::path::absolute(root).expect("Absolute runtime path");
     cwd = std::path::absolute(cwd).expect("Absolute working directory");
     state = std::path::absolute(state).expect("Absolute state path");
-    iced::application(
+    #[cfg(target_os = "linux")]
+    let cjk_font = std::fs::read(root.join("fonts/NotoSansCJKsc-Regular.otf")).ok();
+    #[cfg(target_os = "linux")]
+    let symbols_font = std::fs::read(root.join("fonts/SymbolsNerdFontMono-Regular.ttf")).ok();
+    let application = iced::application(
         move || {
             let mut app = app::App::new(
                 root.clone(),
@@ -80,6 +86,18 @@ fn main() -> iced::Result {
     .theme(|_: &app::App| iced::Theme::Dark)
     .subscription(app::App::subscription)
     .window_size((1440., 920.))
-    .exit_on_close_request(false)
-    .run()
+    .exit_on_close_request(false);
+    #[cfg(target_os = "linux")]
+    let application = match cjk_font {
+        Some(font) => application
+            .font(font)
+            .default_font(iced::Font::with_name("Noto Sans CJK SC")),
+        None => application,
+    };
+    #[cfg(target_os = "linux")]
+    let application = match symbols_font {
+        Some(font) => application.font(font),
+        None => application,
+    };
+    application.run()
 }
