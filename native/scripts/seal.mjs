@@ -6,17 +6,18 @@ const [dir,evidence]=process.argv.slice(2).map(x=>resolve(x));
 if(!evidence)throw Error('Usage: node native/scripts/seal.mjs PORTABLE_DIRECTORY PASSED_TEST_DIRECTORY');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const report=JSON.parse(await readFile(join(evidence,'result.json'),'utf8'));
-if(report.failure!==null||report.passed.length<66||report.exitStatus!==0||report.executableSha256!==hash(await readFile(join(dir,'Lumen-Iced.exe'))))throw Error('Acceptance missing, failed or stale');
+if(report.failure!==null||report.passed.length<105||report.exitStatus!==0||report.executableSha256!==hash(await readFile(join(dir,'Lumen-Iced.exe'))))throw Error('Acceptance missing, failed or stale');
 const manifest=JSON.parse(await readFile(join(dir,'manifest.json'),'utf8'));
 const verification=JSON.parse(await readFile(join(evidence,'verification.json'),'utf8'));
-if(verification.unitTests<56||!verification.clippy||!verification.nativeLua||!verification.nativeImages||!verification.lazyvim||verification.sourceSha256!==manifest.sourceSha256||verification.executableSha256!==report.executableSha256)throw Error('Unit/lint/source verification missing or stale');
-for(const file of ['bin/lumen-media.exe','bin/nvim.exe','integrations/nvim/lumen.lua','integrations/nvim/media.lua'])if(report.runtimeHashes?.[file]!==manifest.files[file])throw Error('Runtime evidence stale: '+file);
+if(verification.unitTests<83||!verification.exitLatency||!verification.clippy||!verification.nativeLua||!verification.nativeLayout||!verification.nativeDense||!verification.nativeImages||!verification.nativeRich||!verification.nativePdf||!verification.nativeImageOnly||!verification.nativeMathSize||!verification.lazyvim||verification.sourceSha256!==manifest.sourceSha256||verification.executableSha256!==report.executableSha256)throw Error('Unit/lint/source verification missing or stale');
+if(Object.keys(report.exitTimingsMs??{}).length!==2||Object.values(report.exitTimingsMs).some(ms=>!Number.isFinite(ms)||ms>=750))throw Error('GUI exit latency missing or over budget');
+for(const file of ['bin/lumen-media.exe','bin/nvim.exe','integrations/nvim/bootstrap.lua','integrations/nvim/lumen.lua','integrations/nvim/media.lua','integrations/nvim/math.lua','integrations/nvim/windows.lua','integrations/nvim/tex.lua'])if(report.runtimeHashes?.[file]!==manifest.files[file])throw Error('Runtime evidence stale: '+file);
 if(manifest.channel!=='iced-native-preview')throw Error('Not a native preview package');
 for(const [name,expected] of Object.entries(manifest.files))if(hash(await readFile(join(dir,name)))!==expected)throw Error('Package modified: '+name);
 const zip=dir+'.zip';
 if(await stat(zip).then(()=>true,()=>false))throw Error('Archive exists; refusing to overwrite');
 await mkdir(join(dir,'test-evidence')); // one-time sealing only
-for(const name of ['result.json','verification.json','verification.log','lazyvim.json',...(await readdir(evidence)).filter(n=>n.endsWith('.png'))])await cp(join(evidence,name),join(dir,'test-evidence',name),{force:false,errorOnExist:true});
+for(const name of ['result.json','verification.json','verification.log','exit-latency.json','lazyvim.json',...(await readdir(evidence)).filter(n=>n.endsWith('.png'))])await cp(join(evidence,name),join(dir,'test-evidence',name),{force:false,errorOnExist:true});
 async function visit(folder){for(const e of await readdir(folder,{withFileTypes:true})){const p=join(folder,e.name);if(e.isDirectory())await visit(p);else if(e.isFile()&&p!==join(dir,'manifest.json'))manifest.files[relative(dir,p).replaceAll('\\','/')]=hash(await readFile(p));}}
 await visit(dir);manifest.acceptance={checks:report.passed.length,unitTests:verification.unitTests,nativeLua:true,lazyvim:true,clippy:true,osKeyboardAndImeTested:false};
 await writeFile(join(dir,'manifest.json'),JSON.stringify(manifest,null,2));

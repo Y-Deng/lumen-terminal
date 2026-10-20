@@ -146,7 +146,7 @@ impl Core {
         }
     }
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.formulas.clear();
+        self.formulas.resize();
         self.cols = cols.clamp(2, 500);
         self.rows = rows.clamp(2, 300);
         let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
@@ -345,6 +345,41 @@ mod tests {
         assert!(r.iter().any(|r| r == b"\x1b[5;10R"));
         c.resize(100, 30);
         assert_eq!((c.cols, c.rows), (100, 30));
+    }
+    #[test]
+    fn application_cursor_styles_and_visibility_reach_renderer() {
+        use ansi::CursorShape;
+        let mut c = Core::new(80, 24);
+        for (code, shape) in [
+            (1, CursorShape::Block),
+            (2, CursorShape::Block),
+            (3, CursorShape::Underline),
+            (4, CursorShape::Underline),
+            (5, CursorShape::Beam),
+            (6, CursorShape::Beam),
+        ] {
+            c.feed(format!("\x1b[{code} q").as_bytes());
+            assert_eq!(c.term.renderable_content().cursor.shape, shape);
+            c.feed(b"\x1b[?25l");
+            assert_eq!(
+                c.term.renderable_content().cursor.shape,
+                CursorShape::Hidden
+            );
+            c.feed(b"\x1b[?25h");
+            assert_eq!(c.term.renderable_content().cursor.shape, shape);
+        }
+    }
+    #[test]
+    fn wide_character_cursor_uses_leading_cell_and_tracks_resize() {
+        let mut c = Core::new(80, 24);
+        c.feed("中\x1b[1;2H".as_bytes());
+        let cursor = c.term.renderable_content().cursor;
+        assert_eq!(cursor.point.column.0, 0);
+        assert!(c.term.grid()[cursor.point]
+            .flags
+            .contains(alacritty_terminal::term::cell::Flags::WIDE_CHAR));
+        c.resize(40, 12);
+        assert_eq!(c.term.renderable_content().cursor.point.column.0, 0);
     }
     #[test]
     fn graphics_and_exit_cleanup() {

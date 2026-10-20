@@ -27,6 +27,7 @@ fn command(root: &Path, state: &Path) -> Result<Command, String> {
         "integrations/nvim/bootstrap.lua",
         "integrations/nvim/lumen.lua",
         "integrations/nvim/media.lua",
+        "integrations/nvim/math.lua",
         "bin/lumen-media.exe",
         "integrations/nvim/profile/init.lua",
         "plugins/lazy.nvim/lua/lazy/init.lua",
@@ -107,7 +108,7 @@ fn main() -> ExitCode {
             .map(PathBuf::from)
             .or_else(|| {
                 std::env::var_os("LOCALAPPDATA")
-                    .map(|p| PathBuf::from(p).join("LumenIced/nvim-0.5"))
+                    .map(|p| PathBuf::from(p).join("LumenIced/nvim-0.6"))
             })
             .ok_or("LOCALAPPDATA unavailable; cannot create an isolated editor profile")?;
         let mut cmd = command(root, &state)?;

@@ -3,9 +3,10 @@
 use crate::{
     app::{App, Message},
     layout::Axis,
+    widget::{measured_preview_bounds, rich_preview_bounds, CELL_H, CELL_W, TEXT_BASELINE},
 };
-use alacritty_terminal::term::TermMode;
-use iced::{window, Task};
+use alacritty_terminal::{term::TermMode, vte::ansi::CursorShape};
+use iced::{window, Rectangle, Size, Task};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -24,6 +25,8 @@ pub struct Smoke {
     child_pid: Option<u32>,
     frame: String,
     media_path: Option<PathBuf>,
+    cursor_steps: usize,
+    exit_timings_ms: std::collections::BTreeMap<String, u128>,
 }
 impl Smoke {
     pub fn new(dir: PathBuf) -> Self {
@@ -40,6 +43,8 @@ impl Smoke {
             child_pid: None,
             frame: String::new(),
             media_path: None,
+            cursor_steps: 0,
+            exit_timings_ms: Default::default(),
         }
     }
     fn next(&mut self) {
@@ -49,9 +54,84 @@ impl Smoke {
     fn pass(&mut self, check: &str) {
         self.passed.push(check.into());
     }
+    fn centered_blocks(app: &App) -> bool {
+        let core = &app.panes[&1].core;
+        let placements = core.formulas.placements(&core.term);
+        let blocks: Vec<_> = placements
+            .iter()
+            .filter(|p| p.overlay.item.kind == "math" && !p.overlay.item.inline)
+            .collect();
+        !blocks.is_empty()
+            && blocks.iter().all(|p| {
+                let area = Rectangle {
+                    x: p.col as f32 * CELL_W,
+                    y: p.row as f32 * CELL_H,
+                    width: p.overlay.item.width as f32 * CELL_W,
+                    height: p.height as f32 * CELL_H,
+                };
+                let raster = &p.overlay.raster;
+                rich_preview_bounds(
+                    area,
+                    Size::new(raster.width as f32, raster.height as f32),
+                    "math",
+                    false,
+                    p.overlay.item.raster_scale,
+                )
+                .is_some_and(|bounds| {
+                    (bounds.center_x() - area.center_x()).abs() < 0.01
+                        && bounds.x >= area.x
+                        && bounds.x + bounds.width <= area.x + area.width
+                })
+            })
+    }
     fn edit(&self, app: &mut App, file: &str) {
         let path = self.dir.join(file).to_string_lossy().replace('\\', "/");
         let _ = app.update(Message::Write(1, format!(":edit {path}\r").into_bytes()));
+    }
+    fn has_unicode_math(text: &str) -> bool {
+        ["π", "→", "⁺", "⁻", "α", "β", "σ", "°"]
+            .iter()
+            .any(|symbol| text.contains(symbol))
+    }
+    fn uniform_math(app: &App, expected: usize) -> bool {
+        let core = &app.panes[&1].core;
+        let overlays = &core.formulas.overlays;
+        let placements = core.formulas.placements(&core.term);
+        if placements.len() < expected
+            || placements.iter().any(|p| {
+                p.height != p.overlay.item.height
+                    || p.above != p.overlay.item.above
+                    || p.clip_width != p.overlay.item.width
+            })
+        {
+            return false;
+        }
+        overlays.len() == expected
+            && overlays.iter().all(|o| {
+                let i = &o.item;
+                let raster = Size::new(o.raster.width as f32, o.raster.height as f32);
+                let area = Rectangle::new(
+                    iced::Point::ORIGIN,
+                    Size::new(i.width as f32 * CELL_W, i.height as f32 * CELL_H),
+                );
+                i.inline
+                    && i.raster_scale == Some(2. / 3.)
+                    && i.baseline.is_some()
+                    && measured_preview_bounds(
+                        area,
+                        raster,
+                        "math",
+                        true,
+                        i.raster_scale,
+                        i.baseline,
+                    )
+                    .is_some_and(|b| {
+                        (b.height / raster.height - 2. / 3.).abs() < 0.0001
+                            && b.y >= -(i.above as f32) * CELL_H
+                            && b.y + b.height <= area.height
+                            && (b.y + i.baseline.unwrap() * 2. / 3. - TEXT_BASELINE).abs() < 0.001
+                    })
+            })
     }
     fn capture(&self, name: &str) -> Task<Message> {
         let path = self.dir.join(name);
@@ -67,7 +147,7 @@ impl Smoke {
     fn finish(&mut self, app: &mut App, error: Option<String>) -> Task<Message> {
         self.finished = true;
         let panes:Vec<_>=app.panes.iter().map(|(id,p)|serde_json::json!({"id":id,"pid":p.session.as_ref().and_then(|s|s.pid),"text":p.core.plain_text(),"images":p.core.graphics.pictures.len(),"graphicsErrors":p.core.graphics.errors,"formulas":p.core.formulas.overlays.len(),"formulaErrors":p.core.formulas.errors,"error":p.error})).collect();
-        let report = serde_json::json!({"passed":self.passed,"failure":error,"stage":self.stage,"panes":panes,"osKeyboardAndImeTested":false,"renderer":"Iced/wgpu (no WebView)","coloredPixels":self.colored_pixels});
+        let report = serde_json::json!({"passed":self.passed,"failure":error,"stage":self.stage,"panes":panes,"osKeyboardAndImeTested":false,"renderer":"Iced/wgpu (no WebView)","coloredPixels":self.colored_pixels,"exitTimingsMs":self.exit_timings_ms});
         std::fs::write(
             self.dir.join("result.json"),
             serde_json::to_vec_pretty(&report).unwrap(),
@@ -98,6 +178,31 @@ impl Smoke {
             .panes
             .get(&1)
             .is_some_and(|p| p.core.term.mode().contains(TermMode::ALT_SCREEN));
+        if self.stage == 46 {
+            let ids = format!(
+                "{:?}",
+                app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .map(|o| o.raster.handle.id())
+                    .collect::<Vec<_>>()
+            );
+            if ids != self.frame
+                || app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .len()
+                    != 4
+            {
+                return self.finish(
+                    app,
+                    Some("Cursor-only navigation cleared or recreated formula rasters".into()),
+                );
+            }
+        }
         match self.stage {
             0 if self.since.elapsed() > Duration::from_secs(4) && text.contains("PS ") => {
                 self.pid = app.panes[&1].session.as_ref().and_then(|s| s.pid);
@@ -126,8 +231,361 @@ impl Smoke {
                 return self.capture("01-native-neovim.png");
             }
             3 if delay => {
-                let _ = app.update(Message::Write(1, b":q!\r".to_vec()));
+                if app.panes[&1].core.term.renderable_content().cursor.shape != CursorShape::Block {
+                    return self.finish(
+                        app,
+                        Some("Neovim Normal mode did not request a block cursor".into()),
+                    );
+                }
+                self.pass("Real Neovim Normal mode requests a full-cell block cursor");
+                let _ = app.update(Message::Write(1, b"i".to_vec()));
+                self.stage = 114;
+                self.since = Instant::now();
+            }
+            114 if delay
+                && app.panes[&1].core.term.renderable_content().cursor.shape
+                    == CursorShape::Beam =>
+            {
+                self.pass("Real Neovim Insert mode switches to a distinct thick beam cursor");
                 self.next();
+                return self.capture("39-cursor-insert-beam.png");
+            }
+            115 if delay => {
+                let _ = app.update(Message::Write(1, b"\x1bR".to_vec()));
+                self.next();
+            }
+            116 if delay
+                && app.panes[&1].core.term.renderable_content().cursor.shape
+                    == CursorShape::Underline =>
+            {
+                self.pass("Real Neovim Replace mode switches to an underline cursor");
+                self.next();
+                return self.capture("40-cursor-replace-underline.png");
+            }
+            117 if delay => {
+                let _ = app.update(Message::Write(1, b"\x1b".to_vec()));
+                self.next();
+            }
+            118 if delay
+                && app.panes[&1].core.term.renderable_content().cursor.shape
+                    == CursorShape::Block =>
+            {
+                self.pass("Escape restores the block cursor without modifying the buffer");
+                self.edit(app, "dense.md");
+                self.next();
+            }
+            119 if delay
+                && app.panes[&1].core.formulas.overlays.len() == 97
+                && text.contains("unknown command:") =>
+            {
+                if app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .len()
+                    != 97
+                {
+                    return Task::none();
+                }
+                self.pass("96 distinct inline formulas plus a numbered equation render beside a visible per-formula failure diagnostic");
+                if !Self::centered_blocks(app) {
+                    return self.finish(
+                        app,
+                        Some("Numbered display equation is not centered".into()),
+                    );
+                }
+                self.pass("Numbered display math centers in the Neovim text area while inline slots retain their positions");
+                self.next();
+                return self.capture("41-dense-numbered-diagnostic.png");
+            }
+            120 if delay => {
+                let _ = app.update(Message::Write(1, b":vsplit\r".to_vec()));
+                self.next();
+            }
+            121 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .len()
+                    >= 160 =>
+            {
+                let core = &app.panes[&1].core;
+                let placements = core.formulas.placements(&core.term);
+                let middle = core.cols / 2;
+                let left: std::collections::HashSet<_> = placements
+                    .iter()
+                    .filter(|p| p.clip_col < middle)
+                    .filter_map(|p| p.overlay.item.anchor)
+                    .collect();
+                let right: std::collections::HashSet<_> = placements
+                    .iter()
+                    .filter(|p| p.clip_col > middle)
+                    .filter_map(|p| p.overlay.item.anchor)
+                    .collect();
+                if left.len() < 80 || left != right {
+                    return Task::none();
+                }
+                if placements
+                    .iter()
+                    .any(|p| p.clip_col < middle && p.clip_col + p.clip_width > middle)
+                {
+                    return self
+                        .finish(app, Some("Dense formula crossed the split boundary".into()));
+                }
+                self.pass("Dense formulas retain independent placements in two real Neovim splits");
+                if !Self::centered_blocks(app) {
+                    return self.finish(
+                        app,
+                        Some("Display equation is not centered in its own Neovim split".into()),
+                    );
+                }
+                self.pass(
+                    "Display equations recenter independently inside both real Neovim splits",
+                );
+                self.next();
+                return self.capture("42-dense-splits.png");
+            }
+            122 if delay => {
+                let _ = app.update(Message::Write(1, b"\x17o8\x05".to_vec()));
+                self.next();
+            }
+            123 if delay
+                && !app.panes[&1].core.formulas.overlays.is_empty()
+                && app.panes[&1].core.formulas.overlays.len() < 97 =>
+            {
+                self.pass("Scrolling a dense formula page discards offscreen placements without clearing the visible formulas");
+                self.next();
+                return self.capture("43-dense-scroll.png");
+            }
+            124 if delay => {
+                self.edit(app, "preview.tex");
+                self.stage = 126;
+                self.since = Instant::now();
+            }
+            126 if delay && app.panes[&1].core.formulas.overlays.len() == 4 => {
+                self.pass("Real LazyVim TeX buffer renders inline math, a numbered equation, a native table and includegraphics");
+                self.next();
+                return self.capture("44-tex-native.png");
+            }
+            127 if delay => {
+                let _ = app.update(Message::Write(1, b":lua Snacks.explorer()\r".to_vec()));
+                self.next();
+            }
+            128 if self.since.elapsed() > Duration::from_secs(2)
+                && app.panes[&1].core.formulas.overlays.len() >= 4
+                && text.contains("Explorer") =>
+            {
+                self.pass("Real Snacks file explorer keeps the document previews visible");
+                self.next();
+                return self.capture("45-tex-explorer.png");
+            }
+            129 if delay => {
+                let _ = app.update(Message::Write(
+                    1,
+                    b":lua for _,p in ipairs(Snacks.picker.get()) do p:close() end; Snacks.zen()\r"
+                        .to_vec(),
+                ));
+                self.next();
+            }
+            130 if self.since.elapsed() > Duration::from_secs(2)
+                && app.panes[&1].core.formulas.overlays.len() == 4
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .all(|o| o.item.clips.as_ref().is_some_and(|c| !c.is_empty())) =>
+            {
+                self.pass("Real Snacks Zen floating window retains all four rich previews with explicit visible clips");
+                self.next();
+                return self.capture("46-tex-zen.png");
+            }
+            131 if delay => {
+                let _ = app.update(Message::Write(1, b"5G".to_vec()));
+                self.next();
+            }
+            132 if delay && app.panes[&1].core.formulas.overlays.len() == 3 => {
+                self.pass("Entering the TeX equation reveals only that environment and retains image, table and inline previews");
+                self.next();
+                return self.capture("47-tex-source-edit.png");
+            }
+            133 if delay => {
+                let _ = app.update(Message::Write(1, b"gg".to_vec()));
+                self.next();
+            }
+            134 if delay && app.panes[&1].core.formulas.overlays.len() == 4 => {
+                self.pass("Leaving the equation restores its preview inside Zen mode");
+                let _ = app.update(Message::Write(1, b":lua Snacks.zen()\r".to_vec()));
+                self.next();
+            }
+            135 if delay && app.panes[&1].core.formulas.overlays.len() == 4 => {
+                self.pass("Leaving Zen mode preserves the document previews");
+                self.edit(app, "image-only.tex");
+                self.stage = 147;
+                self.since = Instant::now();
+            }
+            147 if delay && app.panes[&1].core.formulas.overlays.len() == 5 => {
+                if Self::has_unicode_math(&text) || text.contains("\\pi") {
+                    return self.finish(app, Some("TeX image preview has competing Unicode/source math in the terminal grid".into()));
+                }
+                self.pass("Normal TeX preview contains only native formula images, without Unicode math tails in the actual terminal grid");
+                self.next();
+                return self.capture("50-image-only-normal.png");
+            }
+            148 if delay => {
+                let _ = app.update(Message::Write(1, b":lua Snacks.zen()\r".to_vec()));
+                self.next();
+            }
+            149 if self.since.elapsed() > Duration::from_secs(2)
+                && app.panes[&1].core.formulas.overlays.len() == 5 =>
+            {
+                if Self::has_unicode_math(&text) {
+                    return self.finish(
+                        app,
+                        Some("Zen mode restored Unicode formula substitutions".into()),
+                    );
+                }
+                self.pass(
+                    "Snacks Zen retains image-only formula rendering without Unicode duplicates",
+                );
+                self.next();
+                return self.capture("51-image-only-zen.png");
+            }
+            150 if delay => {
+                let _ = app.update(Message::Write(1, b"2G10|".to_vec()));
+                self.next();
+            }
+            151 if delay && app.panes[&1].core.formulas.overlays.len() == 4 => {
+                if Self::has_unicode_math(&text) || !text.contains(r"\to\pi") {
+                    return self.finish(
+                        app,
+                        Some("Editing a TeX formula did not expose literal source".into()),
+                    );
+                }
+                self.pass("Entering one inline formula exposes literal TeX, not Unicode math, while the other four remain images");
+                self.next();
+                return self.capture("52-image-only-edit-source.png");
+            }
+            152 if delay => {
+                let _ = app.update(Message::Write(1, b"gg:lua Snacks.zen()\r".to_vec()));
+                self.next();
+            }
+            153 if delay && app.panes[&1].core.formulas.overlays.len() == 5 => {
+                if Self::has_unicode_math(&text) || text.contains("\\pi") {
+                    return self.finish(
+                        app,
+                        Some("Returning from Zen restored duplicate math text".into()),
+                    );
+                }
+                self.pass("Leaving source editing and Zen restores only images without changing document text");
+                self.edit(app, "consistent-size.tex");
+                self.next();
+            }
+            154 if delay && Self::uniform_math(app, 5) => {
+                self.pass("Simple, radical, sum, fraction and integral use one logical math em with measured space");
+                self.next();
+                return self.capture("53-consistent-math-normal.png");
+            }
+            155 if delay => {
+                let _ = app.update(Message::Write(1, b":lua Snacks.zen()\r".to_vec()));
+                self.next();
+            }
+            156 if self.since.elapsed() > Duration::from_secs(2) && Self::uniform_math(app, 5) => {
+                self.pass("Zen mode preserves the same font scale for every formula structure");
+                self.next();
+                return self.capture("54-consistent-math-zen.png");
+            }
+            157 if delay => {
+                let _ = app.update(Message::Write(1, b":lua Snacks.zen()\r:vsplit\r".to_vec()));
+                self.next();
+            }
+            158 if delay
+                && Self::uniform_math(app, 5)
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .len()
+                    >= 10 =>
+            {
+                self.pass(
+                    "Split windows retain measured formula font sizes and independent placements",
+                );
+                self.next();
+                return self.capture("55-consistent-math-split.png");
+            }
+            159 if delay => {
+                let _ = app.update(Message::Write(1, b":only\r".to_vec()));
+                self.edit(app, "baseline-wrap.tex");
+                self.next();
+            }
+            160 if delay && Self::uniform_math(app, 4) => {
+                self.pass("Reaction, parentheses, fraction and integral align to the prose baseline without clipped ink in wrapped paragraphs");
+                self.next();
+                return self.capture("56-baseline-wrap-normal.png");
+            }
+            161 if delay => {
+                let _ = app.update(Message::Write(1, b":lua Snacks.zen()\r".to_vec()));
+                self.next();
+            }
+            162 if self.since.elapsed() > Duration::from_secs(2) && Self::uniform_math(app, 4) => {
+                self.pass("Zen wrapped paragraphs retain complete baseline-aligned images and safe detached rows");
+                self.next();
+                return self.capture("57-baseline-wrap-zen.png");
+            }
+            163 if delay => {
+                let _ = app.update(Message::Write(
+                    1,
+                    b":lua Snacks.zen()\r:vsplit\r:vertical resize 48\r".to_vec(),
+                ));
+                self.next();
+            }
+            164 if delay
+                && Self::uniform_math(app, 4)
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .len()
+                    == 8 =>
+            {
+                self.pass("Asymmetric 48-column split keeps all eight formula placements complete without crossing prose or window borders");
+                self.next();
+                return self.capture("58-baseline-wrap-split.png");
+            }
+            165 if delay => {
+                let _ = app.update(Message::Write(1, b"\x17=:normal! 4Gzt\r".to_vec()));
+                self.next();
+            }
+            166 if delay => {
+                // Return to the top after actual vertical scrolling; no new
+                // renderer process or scale change is needed for cached assets.
+                let _ = app.update(Message::Write(1, b"gg".to_vec()));
+                self.next();
+            }
+            167 if delay
+                && Self::uniform_math(app, 4)
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .len()
+                    == 8 =>
+            {
+                self.pass("Rebalancing splits and scrolling away/back restores full formula geometry with unchanged em and baseline");
+                self.next();
+                return self.capture("59-baseline-wrap-resized.png");
+            }
+            168 if delay => {
+                let _ = app.update(Message::Write(1, b":qa!\r".to_vec()));
+                self.stage = 125;
+                self.since = Instant::now();
+            }
+            125 if delay && !alt && app.panes[&1].core.formulas.overlays.is_empty() => {
+                self.pass("Exiting dense Neovim preview removes all formula placements");
+                self.stage = 4;
+                self.since = Instant::now();
             }
             4 if delay && !alt => {
                 self.pass(
@@ -221,7 +679,16 @@ impl Smoke {
                 let _ = app.update(Message::Write(2, b"exit\r".to_vec()));
                 self.next();
             }
-            12 if delay && !app.panes.contains_key(&2) => {
+            12 if !app.panes.contains_key(&2) => {
+                let ms = self.since.elapsed().as_millis();
+                self.exit_timings_ms.insert("split".into(), ms);
+                if ms >= 750 {
+                    return self.finish(
+                        app,
+                        Some(format!("Split exit exceeded latency budget: {ms} ms")),
+                    );
+                }
+                self.pass("Normal split exit removes the pane within 750 ms without waiting for ConPTY EOF");
                 self.pass("Successful Shell exit removes the split and leaves its sibling alive");
                 let _ = app.update(Message::NewTab);
                 let _ = app.update(Message::Tab(0));
@@ -342,14 +809,21 @@ impl Smoke {
                 return self.capture("08-native-neovim-math.png");
             }
             23 if delay => {
+                self.frame = format!(
+                    "{:?}",
+                    app.panes[&1]
+                        .core
+                        .formulas
+                        .overlays
+                        .iter()
+                        .map(|o| o.raster.handle.id())
+                        .collect::<Vec<_>>()
+                );
                 let _ = app.update(Message::Write(1, b"i".to_vec()));
-                if !app.panes[&1].core.formulas.overlays.is_empty() {
-                    return self.finish(app, Some("Input did not hide stale math".into()));
-                }
                 self.next();
             }
-            24 if delay && app.panes[&1].core.formulas.overlays.is_empty() => {
-                self.pass("Insert mode exposes editable source instead of covering the editor");
+            24 if delay && app.panes[&1].core.formulas.overlays.len() >= 4 => {
+                self.pass("Insert mode outside a formula retains the unrelated previews");
                 let _ = app.update(Message::Write(
                     1,
                     b"\x1b:call setline(3, '$$\\frac{a-b}{c}$$')\r".to_vec(),
@@ -358,12 +832,16 @@ impl Smoke {
             }
             25 if delay
                 && app.panes[&1].core.formulas.overlays.len() >= 4
-                && app.panes[&1]
-                    .core
-                    .formulas
-                    .overlays
-                    .iter()
-                    .any(|o| o.item.source.contains("a-b")) =>
+                && format!(
+                    "{:?}",
+                    app.panes[&1]
+                        .core
+                        .formulas
+                        .overlays
+                        .iter()
+                        .map(|o| o.raster.handle.id())
+                        .collect::<Vec<_>>()
+                ) != self.frame =>
             {
                 self.pass(
                     "Editing a real Neovim buffer refreshes the formula on return to normal mode",
@@ -376,6 +854,13 @@ impl Smoke {
                     return self.finish(app, Some("Math float restarted shell".into()));
                 }
                 self.pass("Formula overlays re-anchor after float and PTY resize without restarting Neovim");
+                if !Self::centered_blocks(app) {
+                    return self.finish(
+                        app,
+                        Some("Display equations lost centering after float/resize".into()),
+                    );
+                }
+                self.pass("Floating terminal resize preserves centered display equations inside the resized text area");
                 self.next();
                 return self.capture("09-native-math-float.png");
             }
@@ -521,23 +1006,82 @@ impl Smoke {
                     .formulas
                     .overlays
                     .iter()
-                    .find(|o| o.item.source.contains("frac"))
+                    .max_by_key(|o| o.raster.height)
                     .unwrap();
-                if fraction.item.height < 4 || fraction.raster.height > 98 {
+                if fraction.item.raster_scale != Some(2. / 3.)
+                    || (fraction.item.height + fraction.item.above) as f32 * CELL_H - 2.
+                        < fraction.raster.height as f32 * (2. / 3.)
+                    || fraction.raster.height < 40
+                    || fraction.raster.height > 98
+                {
                     return self.finish(
                         app,
                         Some("Inline fraction lost its readable vertical reservation".into()),
                     );
                 }
-                self.pass("Inline fraction has four reserved rows with a full display-style numerator and denominator");
+                self.pass("Inline fraction reserves its measured height at a consistent em with full display-style numerator and denominator");
+                let core = &app.panes[&1].core;
+                let line = core
+                    .plain_text()
+                    .lines()
+                    .find(|l| l.contains("English") && l.contains("neighbors"))
+                    .unwrap_or("")
+                    .to_owned();
+                let middle = line
+                    .split("English ")
+                    .nth(1)
+                    .and_then(|s| s.split(" neighbors").next())
+                    .unwrap_or("");
+                let count = middle.chars().count();
+                if count == 0
+                    || count >= 12
+                    || !middle
+                        .chars()
+                        .all(|c| (0xf0000..0xff000).contains(&(c as u32)))
+                {
+                    return self.finish(
+                        app,
+                        Some(format!(
+                            "Inline pion formula did not compact Neovim text: {line:?}"
+                        )),
+                    );
+                }
+                self.pass("Neovim conceals the LaTeX source and moves neighboring prose to measured raster width");
+                self.frame = format!(
+                    "{:?}",
+                    core.formulas
+                        .overlays
+                        .iter()
+                        .map(|o| o.raster.handle.id())
+                        .collect::<Vec<_>>()
+                );
                 self.next();
                 return self.capture("16-native-inline.png");
             }
             46 if delay => {
+                if self.cursor_steps < 20 {
+                    let key = if self.cursor_steps % 4 < 2 {
+                        b"j"
+                    } else {
+                        b"k"
+                    };
+                    let _ = app.update(Message::Write(1, key.to_vec()));
+                    self.cursor_steps += 1;
+                    self.since = Instant::now();
+                    return Task::none();
+                }
+                self.pass("Twenty real Neovim cursor line moves retain identical raster handles without empty frames");
                 let _ = app.update(Message::Write(1, b":vsplit\r".to_vec()));
                 self.next();
             }
-            47 if delay && app.panes[&1].core.formulas.overlays.len() >= 8 => {
+            47 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .len()
+                    >= 8 =>
+            {
                 self.pass(
                     "Neovim vertical splits place independent inline overlays in both windows",
                 );
@@ -739,8 +1283,8 @@ impl Smoke {
                 let _ = app.update(Message::Write(1, b"i".to_vec()));
                 self.next();
             }
-            78 if delay && app.panes[&1].core.formulas.overlays.is_empty() => {
-                self.pass("Editing Markdown exposes the image link source with no covering pixels");
+            78 if delay && app.panes[&1].core.formulas.overlays.len() == 2 => {
+                self.pass("Editing outside Markdown image links keeps both image previews");
                 let path = self
                     .dir
                     .join("readable.md")
@@ -752,15 +1296,7 @@ impl Smoke {
                 ));
                 self.next();
             }
-            79 if delay
-                && app.panes[&1].core.formulas.overlays.len() == 2
-                && app.panes[&1]
-                    .core
-                    .formulas
-                    .overlays
-                    .iter()
-                    .all(|o| o.item.inline && o.item.height == 4) =>
-            {
+            79 if delay && Self::uniform_math(app, 2) => {
                 self.next();
                 return self.capture("28-readable-fraction-integral.png");
             }
@@ -779,8 +1315,8 @@ impl Smoke {
                         Some("Adjacent formulas or following text misplaced".into()),
                     );
                 }
-                self.pass("Adjacent inline fraction and integral share four rows without covering following prose");
-                let _ = app.update(Message::Write(1, b":LumenInlineRows 1\r".to_vec()));
+                self.pass("Adjacent inline fraction and integral share measured row space without covering following prose");
+                let _ = app.update(Message::Write(1, b":LumenInlineRows 7\r".to_vec()));
                 self.next();
             }
             81 if delay
@@ -790,10 +1326,11 @@ impl Smoke {
                     .formulas
                     .overlays
                     .iter()
-                    .all(|o| o.item.height == 1) =>
+                    .all(|o| o.item.height == 7)
+                && Self::uniform_math(app, 2) =>
             {
-                self.pass("Compact inline mode remains available without restarting the editor");
-                let _ = app.update(Message::Write(1, b":LumenInlineRows 4\r".to_vec()));
+                self.pass("Increasing row padding does not enlarge the math font");
+                let _ = app.update(Message::Write(1, b":LumenInlineRows 0\r".to_vec()));
                 self.next();
             }
             82 if delay
@@ -803,7 +1340,8 @@ impl Smoke {
                     .formulas
                     .overlays
                     .iter()
-                    .all(|o| o.item.height == 4) =>
+                    .all(|o| o.item.height < 7)
+                && Self::uniform_math(app, 2) =>
             {
                 let _ = app.update(Message::Write(1, b":qa!\r".to_vec()));
                 self.next();
@@ -943,7 +1481,7 @@ impl Smoke {
                 self.pass(
                     "Windows native PDF page one appears in Neovim with actual colored pixels",
                 );
-                let _ = app.update(Message::Write(1, b"]".to_vec()));
+                let _ = app.update(Message::Write(1, b"\x1b[6~".to_vec()));
                 self.next();
             }
             96 if self.since.elapsed() > Duration::from_secs(2)
@@ -957,11 +1495,48 @@ impl Smoke {
                 self.pass(
                     "PDF next-page shortcut replaces page one with page two without old pixels",
                 );
+                let _ = app.update(Message::Write(1, b"gp".to_vec()));
+                self.stage = 140;
+                self.since = Instant::now();
+            }
+            140 if delay && text.contains("PDF page") => {
+                let _ = app.update(Message::Write(1, b"1\r".to_vec()));
+                self.next();
+            }
+            141 if delay && text.contains("Page 1/2") => {
+                self.next();
+                return self.capture("48-pdf-jump-page1.png");
+            }
+            142 if delay && self.colored_pixels > 5000 && self.green_pixels < 1000 => {
+                self.pass(
+                    "PDF gp opens a real LazyVim page prompt and jumps back to the requested page",
+                );
+                let _ = app.update(Message::Write(1, b" |".to_vec()));
+                self.next();
+            }
+            143 if delay
+                && text.contains("Page 1/2")
+                && app.panes[&1].core.formulas.overlays.len() == 2 =>
+            {
+                self.pass("Space leader plus | opens a real LazyVim split from a PDF without changing its page");
+                self.next();
+                return self.capture("49-pdf-space-leader-split.png");
+            }
+            144 if delay && self.colored_pixels > 5000 && self.green_pixels < 1000 => {
+                let _ = app.update(Message::Write(1, b"\x17on".to_vec()));
+                self.stage = 146;
+                self.since = Instant::now();
+            }
+            146 if delay
+                && text.contains("Page 2/2")
+                && app.panes[&1].core.formulas.overlays.len() == 1 =>
+            {
                 let _ = app.update(Message::Write(
                     1,
                     b":LumenZoom 200\r:LumenPan 0 100\r".to_vec(),
                 ));
-                self.next();
+                self.stage = 98;
+                self.since = Instant::now();
             }
             98 if delay
                 && app.panes[&1]
@@ -989,12 +1564,24 @@ impl Smoke {
                 self.edit(app, "scroll-image.md");
                 self.next();
             }
-            101 if delay && app.panes[&1].core.formulas.overlays.len() == 1 => {
+            101 if delay
+                && text.contains("scroll-image.md")
+                && app.panes[&1].core.formulas.overlays.is_empty() =>
+            {
+                self.pass(
+                    "A cursor on a Markdown image link exposes its source instead of covering it",
+                );
+                let _ = app.update(Message::Write(1, b"2G".to_vec()));
+                self.stage = 145;
+                self.since = Instant::now();
+            }
+            145 if delay && app.panes[&1].core.formulas.overlays.len() == 1 => {
                 let _ = app.update(Message::Write(
                     1,
-                    b":setlocal scrolloff=0\rgg\x05\x05\x05".to_vec(),
+                    b":setlocal scrolloff=0\r\x05\x05\x05".to_vec(),
                 ));
-                self.next();
+                self.stage = 102;
+                self.since = Instant::now();
             }
             102 if delay
                 && app.panes[&1]
@@ -1031,20 +1618,118 @@ impl Smoke {
                 {
                     return self.finish(
                         app,
-                        Some("Neovim left preview cache files after exit".into()),
+                        Some(format!(
+                            "Neovim left preview cache files after exit: {:?}",
+                            std::fs::read_dir(&path)
+                                .unwrap()
+                                .flatten()
+                                .map(|e| e.file_name())
+                                .collect::<Vec<_>>()
+                        )),
                     );
                 }
                 self.pass(
                     "Exiting Neovim removes decoded image/GIF/PDF cache files and all overlays",
                 );
                 self.media_path = Some(path);
-                let _ = app.update(Message::Write(1, b"exit\r".to_vec()));
+                let path = self
+                    .dir
+                    .join("layout.md")
+                    .to_string_lossy()
+                    .replace('\'', "''");
+                let _ = app.update(Message::Write(1, format!("nvim '{path}'\r").into_bytes()));
+                self.stage = 107;
+                self.since = Instant::now();
+            }
+            107 if delay
+                && alt
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .len()
+                    >= 3 =>
+            {
+                if text.contains("\\pi^") || text.contains("$E=") {
+                    return self
+                        .finish(app, Some("Wrapped formula source was not concealed".into()));
+                }
+                self.pass("Real Neovim wraps Chinese/tabbed prose and multiple measured formula slots without raw source gaps");
+                self.next();
+                return self.capture("36-inline-wrapped-prose.png");
+            }
+            108 if delay => {
+                let _ = app.update(Message::Write(1, b":setlocal nowrap\r5G80zl".to_vec()));
                 self.next();
             }
-            106 if delay
-                && !app.panes.contains_key(&1)
-                && self.media_path.as_ref().is_some_and(|p| !p.exists()) =>
+            109 if delay
+                && !text.contains("right ")
+                && text.contains("suffix")
+                && !app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .is_empty() =>
             {
+                self.pass("Horizontal Neovim scrolling positions raster slices using actual cells");
+                self.next();
+                return self.capture("37-inline-horizontal-scroll.png");
+            }
+            110 if delay => {
+                let _ = app.update(Message::Write(1, b":setlocal wrap\r:vsplit\rgg".to_vec()));
+                self.next();
+            }
+            111 if delay
+                && app.panes[&1]
+                    .core
+                    .formulas
+                    .placements(&app.panes[&1].core.term)
+                    .len()
+                    >= 6 =>
+            {
+                self.pass(
+                    "Narrow Neovim splits independently wrap and anchor the same rendered assets",
+                );
+                self.next();
+                return self.capture("38-inline-wrapped-splits.png");
+            }
+            112 if delay => {
+                let _ = app.update(Message::Write(1, b":qa!\r".to_vec()));
+                self.next();
+            }
+            113 if delay && !alt && app.panes[&1].core.formulas.overlays.is_empty() => {
+                if std::fs::read_dir(self.media_path.as_ref().unwrap())
+                    .unwrap()
+                    .flatten()
+                    .any(|e| e.path().extension().is_some_and(|s| s == "lmp"))
+                {
+                    return self.finish(
+                        app,
+                        Some("Math renderer left cache after clean exit".into()),
+                    );
+                }
+                self.pass(
+                    "Pre-rendered math assets and anchored placements are removed on Neovim exit",
+                );
+                let _ = app.update(Message::Write(1, b"exit\r".to_vec()));
+                self.stage = 106;
+                self.since = Instant::now();
+            }
+            106 if !app.panes.contains_key(&1) => {
+                let ms = *self
+                    .exit_timings_ms
+                    .entry("media-pane".into())
+                    .or_insert_with(|| self.since.elapsed().as_millis());
+                if ms >= 750 {
+                    return self.finish(
+                        app,
+                        Some(format!("Media pane exit exceeded latency budget: {ms} ms")),
+                    );
+                }
+                if self.media_path.as_ref().is_none_or(|p| p.exists()) {
+                    return Task::none();
+                }
+                self.pass("Normal exit removes the media pane within 750 ms while its private cache is cleaned asynchronously");
                 self.pass("Closing the Shell removes its pane and private media cache directory");
                 return self.finish(app, None);
             }
@@ -1079,12 +1764,35 @@ pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir(dir.join("temp")).map_err(|e| e.to_string())?;
     std::fs::create_dir(dir.join("photos")).map_err(|e| e.to_string())?;
     lumen_iced::fixtures::prepare(dir)?;
+    std::fs::write(dir.join("dense.md"), include_str!("../examples/dense.md"))
+        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("preview.tex"),
+        include_str!("../examples/preview.tex"),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("image-only.tex"),
+        include_str!("../examples/image-only.tex"),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("consistent-size.tex"),
+        include_str!("../examples/consistent-size.tex"),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("baseline-wrap.tex"),
+        include_str!("../examples/baseline-wrap.tex"),
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::write(
         dir.join("probe.txt"),
         "Lumen native Neovim check\n中文显示 / terminal\n",
     )
     .map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("inline.md"),format!("# Inline native math\n\nEnglish $x^2+y^2$ neighbors\n\n中文公式 \\(\\alpha+\\beta\\) 相邻文字\n\nEnergy $E=mc^2$ stays inline\n\nFraction $\\frac{{a+b}}{{c}}$ end\n\n{}", "Plain text for scrolling\n".repeat(80))).map_err(|e|e.to_string())?;
+    std::fs::write(dir.join("inline.md"),format!("# Inline native math\n\nEnglish $\\pi^+\\pi^-$ neighbors\n\n中文公式 \\(\\alpha+\\beta\\) 相邻文字\n\nEnergy $E=mc^2$ stays inline\n\nFraction $\\frac{{a+b}}{{c}}$ end\n\n{}", "Plain text for scrolling\n".repeat(80))).map_err(|e|e.to_string())?;
+    std::fs::write(dir.join("layout.md"),format!("# Measured layout\n\n中文\tprefix $\\pi^+\\pi^-$ tail {} $\\alpha+\\beta$ end\n\nright {} $E=mc^2$ suffix\n", "word ".repeat(30), "m".repeat(170))).map_err(|e|e.to_string())?;
     std::fs::write(dir.join("math.md"),format!("# Native math preview\n\n$$\\frac{{a+b}}{{c}}$$\n\n$$\\int_0^\\infty e^{{-x^2}}\\,dx = \\frac{{\\sqrt{{\\pi}}}}{{2}}$$\n\n$$\\sum_{{n=1}}^{{\\infty}}\\frac{{1}}{{n^2}}$$\n\n$$\\begin{{pmatrix}}a&b\\\\c&d\\end{{pmatrix}}$$\n\n{}", "Plain text for scrolling\n".repeat(80))).map_err(|e|e.to_string())?;
     image::RgbImage::from_pixel(320, 200, image::Rgb([240, 40, 30]))
         .save(dir.join("photos/01-red.png"))

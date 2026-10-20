@@ -22,6 +22,8 @@ pub struct Session {
     _job: crate::process_job::ProcessJob,
     pub pid: Option<u32>,
     pub output: mpsc::Receiver<Output>,
+    // Normal exit must not queue behind PTY bytes or wait for ConPTY EOF.
+    pub closed: mpsc::Receiver<()>,
     input: Option<mpsc::SyncSender<Input>>,
     killer: Arc<Mutex<Box<dyn ChildKiller + Send + Sync>>>,
 }
@@ -45,7 +47,7 @@ impl Session {
         if !std::fs::read_to_string(root.join("integrations/nvim/bootstrap.lua"))
             .is_ok_and(|s| s.contains("LumenIced"))
         {
-            return Err("Native Neovim integration missing. Use the complete Iced 0.5 portable package, not the stable runtime directory.".into());
+            return Err("Native Neovim integration missing. Use the complete Iced 0.6 portable package, not the stable runtime directory.".into());
         }
         let mut cmd = match shell {
             "powershell" => {
@@ -116,6 +118,7 @@ impl Session {
         let (output_tx, output) = mpsc::sync_channel(16);
         let (input, input_rx) = mpsc::sync_channel(128);
         let (drained_tx, drained_rx) = mpsc::channel();
+        let (closed_tx, closed) = mpsc::channel();
         let error_tx = output_tx.clone();
         thread::spawn(move || {
             let mut buf = [0; 16384];
@@ -159,8 +162,7 @@ impl Session {
         });
         thread::spawn(move || {
             let code = child.wait().ok().map(|s| s.exit_code());
-            let _ = drained_rx.recv_timeout(std::time::Duration::from_secs(2));
-            let _ = error_tx.send(Output::Exit(code));
+            report_exit(code, drained_rx, error_tx, closed_tx);
         });
         Ok(Self {
             media_dir,
@@ -168,6 +170,7 @@ impl Session {
             _job: job,
             pid,
             output,
+            closed,
             input: Some(input),
             killer,
         })
@@ -189,6 +192,23 @@ impl Session {
             .map_err(|e| e.to_string())
     }
 }
+fn report_exit(
+    code: Option<u32>,
+    drained: mpsc::Receiver<()>,
+    output: mpsc::SyncSender<Output>,
+    closed: mpsc::Sender<()>,
+) {
+    if code == Some(0) {
+        // EOF may require dropping the pseudo-console, which follows pane removal.
+        // Waiting for EOF here created a two-second shutdown dependency cycle.
+        let _ = closed.send(());
+    } else {
+        // Failed sessions remain visible with their final diagnostic output.
+        let _ = drained.recv_timeout(std::time::Duration::from_secs(2));
+        let _ = output.send(Output::Exit(code));
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         self.input.take();
@@ -206,5 +226,49 @@ fn size(cols: u16, rows: u16) -> PtySize {
         cols: cols.clamp(2, 500),
         pixel_width: cols.clamp(2, 500) * 9,
         pixel_height: rows.clamp(2, 300) * 20,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn successful_exit_bypasses_full_output_queue_and_open_reader() {
+        let (output_tx, output) = mpsc::sync_channel(1);
+        output_tx
+            .send(Output::Bytes(b"pending output".to_vec()))
+            .unwrap();
+        let (_reader_still_open, drained) = mpsc::channel();
+        let (closed_tx, closed) = mpsc::channel();
+        let worker = thread::spawn(move || report_exit(Some(0), drained, output_tx, closed_tx));
+        closed
+            .recv_timeout(Duration::from_millis(250))
+            .expect("Exit waited for output/EOF");
+        assert!(matches!(output.try_recv(), Ok(Output::Bytes(_))));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn failed_exit_preserves_final_output_and_never_signals_auto_close() {
+        for code in [Some(7), None] {
+            let (output_tx, output) = mpsc::sync_channel(1);
+            output_tx
+                .send(Output::Bytes(b"final diagnostic".to_vec()))
+                .unwrap();
+            let (reader, drained) = mpsc::channel();
+            let (closed_tx, closed) = mpsc::channel();
+            reader.send(()).unwrap();
+            let worker = thread::spawn(move || report_exit(code, drained, output_tx, closed_tx));
+            assert!(
+                matches!(output.recv().unwrap(), Output::Bytes(bytes) if bytes == b"final diagnostic")
+            );
+            assert!(
+                matches!(output.recv_timeout(Duration::from_secs(1)).unwrap(), Output::Exit(value) if value == code)
+            );
+            worker.join().unwrap();
+            assert!(closed.try_recv().is_err());
+        }
     }
 }

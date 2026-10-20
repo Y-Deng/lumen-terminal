@@ -1,0 +1,520 @@
+//! Sandboxed math rasterizer shared by the Neovim-owned renderer and legacy protocol.
+use std::sync::OnceLock;
+use typst::LibraryExt;
+use typst::{
+    diag::{FileError, FileResult},
+    foundations::{Bytes, Datetime},
+    layout::PagedDocument,
+    syntax::{FileId, Source},
+    text::{Font, FontBook},
+    utils::LazyHash,
+    Library, World,
+};
+
+struct Assets {
+    library: LazyHash<Library>,
+    book: LazyHash<FontBook>,
+    fonts: Vec<Font>,
+}
+fn assets() -> &'static Assets {
+    static ASSETS: OnceLock<Assets> = OnceLock::new();
+    ASSETS.get_or_init(|| {
+        let fonts: Vec<_> = typst_assets::fonts()
+            .flat_map(|f| Font::iter(Bytes::new(f)))
+            .collect();
+        Assets {
+            book: LazyHash::new(FontBook::from_fonts(&fonts)),
+            fonts,
+            library: LazyHash::new(Library::default()),
+        }
+    })
+}
+struct MathWorld {
+    source: Source,
+}
+impl World for MathWorld {
+    fn library(&self) -> &LazyHash<Library> {
+        &assets().library
+    }
+    fn book(&self) -> &LazyHash<FontBook> {
+        &assets().book
+    }
+    fn main(&self) -> FileId {
+        self.source.id()
+    }
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        if id == self.main() {
+            Ok(self.source.clone())
+        } else {
+            Err(FileError::AccessDenied)
+        }
+    }
+    fn file(&self, _: FileId) -> FileResult<Bytes> {
+        Err(FileError::AccessDenied)
+    }
+    fn font(&self, index: usize) -> Option<Font> {
+        assets().fonts.get(index).cloned()
+    }
+    fn today(&self, _: Option<i64>) -> Option<Datetime> {
+        None
+    }
+}
+fn color(s: &str) -> Option<[u8; 3]> {
+    if s.len() != 7 || !s.starts_with('#') || !s[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some([
+        u8::from_str_radix(&s[1..3], 16).ok()?,
+        u8::from_str_radix(&s[3..5], 16).ok()?,
+        u8::from_str_radix(&s[5..7], 16).ok()?,
+    ])
+}
+// Extract only a top-level explicit equation tag. Never rewrite the editor buffer.
+// A small balanced scanner avoids regex truncation of tags such as \tag{\text{A.1}}.
+fn equation_tag(source: &str) -> Result<(String, Option<(String, bool)>), String> {
+    let bytes = source.as_bytes();
+    let (mut at, mut depth, mut tag) = (0, 0, None);
+    let mut body = String::new();
+    let mut copied = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => {
+                let start = at;
+                at += 1;
+                if at < bytes.len() && !bytes[at].is_ascii_alphabetic() {
+                    at += 1;
+                    continue;
+                }
+                while at < bytes.len() && bytes[at].is_ascii_alphabetic() {
+                    at += 1;
+                }
+                if &source[start..at] != "\\tag" {
+                    continue;
+                }
+                if depth != 0 || tag.is_some() {
+                    return Err("Only one top-level equation tag is supported".into());
+                }
+                let starred = bytes.get(at) == Some(&b'*');
+                if starred {
+                    at += 1;
+                }
+                while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+                    at += 1;
+                }
+                if bytes.get(at) != Some(&b'{') {
+                    return Err("Equation tag needs braces".into());
+                }
+                at += 1;
+                let label_start = at;
+                let mut braces = 1;
+                while at < bytes.len() && braces > 0 {
+                    match bytes[at] {
+                        b'\\' => {
+                            at += 1;
+                        }
+                        b'{' => braces += 1,
+                        b'}' => braces -= 1,
+                        _ => {}
+                    }
+                    at += 1;
+                }
+                if braces != 0 {
+                    return Err("Unbalanced equation tag".into());
+                }
+                let label = &source[label_start..at - 1];
+                if label.trim().is_empty() || label.len() > 128 {
+                    return Err("Equation tag must contain 1..128 bytes".into());
+                }
+                body.push_str(&source[copied..start]);
+                copied = at;
+                tag = Some((label.to_owned(), starred));
+            }
+            b'{' => {
+                depth += 1;
+                at += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    body.push_str(&source[copied..]);
+    Ok((body, tag))
+}
+
+fn convert(source: &str) -> Result<String, String> {
+    if source.is_empty() || source.len() > 4096 {
+        return Err("Math input limit".into());
+    }
+    // Macro expansion is disabled. Disallow code escapes and resource/execution commands
+    // before conversion; World additionally denies ALL external file/package access.
+    if source.contains(['#', '$', '\0']) {
+        return Err("Math code escape is not supported".into());
+    }
+    let mut depth = 0i32;
+    for c in source.chars() {
+        if c == '{' {
+            depth += 1;
+        }
+        if c == '}' {
+            depth -= 1;
+        }
+        if !(0..=48).contains(&depth) {
+            return Err("Math nesting limit".into());
+        }
+    }
+    if depth != 0 {
+        return Err("Unbalanced braces".into());
+    }
+    for word in [
+        "\\def",
+        "\\newcommand",
+        "\\renewcommand",
+        "\\input",
+        "\\include",
+        "\\write",
+        "\\loop",
+        "\\catcode",
+        "\\csname",
+        "\\usepackage",
+        "\\hspace",
+        "\\vspace",
+        "\\rule",
+    ] {
+        if source.contains(word) {
+            return Err("Unsupported math command".into());
+        }
+    }
+    let (body, tag) = equation_tag(source)?;
+    let mut converted = mitex::convert_math_no_macro(&body, None)?;
+    if let Some((label, starred)) = tag {
+        let label = if let Some(text) = label
+            .strip_prefix("\\text{")
+            .and_then(|s| s.strip_suffix('}'))
+        {
+            if text.contains(['\\', '{', '}']) {
+                return Err("Nested commands in text tags are not supported".into());
+            }
+            serde_json::to_string(text).map_err(|e| e.to_string())?
+        } else {
+            mitex::convert_math_no_macro(&label, None)?
+        };
+        let label = if starred {
+            format!("upright({label})")
+        } else {
+            format!("upright(lr(\\( {label} \\)))")
+        };
+        converted.push_str(&format!(" quad {label}"));
+    }
+    for (name, delim) in [
+        ("pmatrix", "("),
+        ("bmatrix", "["),
+        ("Bmatrix", "{"),
+        ("vmatrix", "|"),
+        ("Vmatrix", "||"),
+    ] {
+        converted = converted.replace(&format!("{name}("), &format!("mat(delim: \"{delim}\", "));
+    }
+    converted = converted.replace("matrix(", "mat(delim: none, ");
+    converted = converted
+        .replace("mitexsqrt(", "sqrt(")
+        .replace("mitexdisplay(", "display(");
+    if converted.len() > 32768 || converted.contains('#') {
+        return Err("Converted math limit".into());
+    }
+    Ok(converted)
+}
+
+pub fn render(source: &str, foreground: &str, inline: bool) -> Result<image::RgbaImage, String> {
+    render_document(source, foreground, inline, false).and_then(rasterize)
+}
+
+fn render_document(
+    source: &str,
+    foreground: &str,
+    inline: bool,
+    measured: bool,
+) -> Result<String, String> {
+    if color(foreground).is_none() {
+        return Err("Invalid foreground".into());
+    }
+    let converted = convert(source)?;
+    let converted = if measured {
+        // Zero-width transparent text has an actual shaped-text baseline.
+        // Page/box frames may discard their baseline, so read this marker's
+        // position instead. The marker never paints or consumes formula width.
+        format!("#box(width: 0pt, text(fill: rgb(\"#00000000\"), \"LUMENBASELINE\")) {converted}")
+    } else {
+        converted
+    };
+    let margin = if inline { 0 } else { 5 };
+    let math = if inline {
+        // Keep text-style math metrics, but use a block's full vertical bounds:
+        // inline paragraphs on auto-height pages may clip fraction descenders.
+        format!("$ inline({converted}) $")
+    } else {
+        format!("$ {converted} $")
+    };
+    Ok(format!("#set page(width: auto, height: auto, margin: {margin}pt, fill: none)\n#set text(size: 18pt, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n{math}"))
+}
+
+pub struct MeasuredMath {
+    pub rgba: image::RgbaImage,
+    pub baseline: f32,
+}
+pub fn render_measured(
+    source: &str,
+    foreground: &str,
+    compact: bool,
+) -> Result<MeasuredMath, String> {
+    let (rgba, baseline) = rasterize_measured(render_document(source, foreground, compact, true)?)?;
+    let baseline = baseline.ok_or("Math baseline is missing")?;
+    let mut left = rgba.width();
+    let mut top = rgba.height();
+    let (mut right, mut bottom) = (0, 0);
+    for (x, y, p) in rgba.enumerate_pixels() {
+        if p.0[3] > 0 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    if right == 0 {
+        return Err("Formula has no visible content".into());
+    }
+    // Drop page/line padding, not glyph pixels, and keep the baseline in this
+    // tight image's coordinate system. It may lie just below the ink.
+    Ok(MeasuredMath {
+        rgba: image::imageops::crop_imm(&rgba, left, top, right - left, bottom - top).to_image(),
+        baseline: baseline - top as f32,
+    })
+}
+pub fn render_table(source: &str, foreground: &str) -> Result<image::RgbaImage, String> {
+    #[derive(serde::Deserialize)]
+    struct Table {
+        align: Vec<String>,
+        rows: Vec<Vec<String>>,
+    }
+    if source.len() > 4096 || color(foreground).is_none() {
+        return Err("Table input limit".into());
+    }
+    let table: Table = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    if table.align.is_empty()
+        || table.align.len() > 12
+        || table.rows.is_empty()
+        || table.rows.len() > 40
+        || table.rows.iter().any(|r| r.len() != table.align.len())
+    {
+        return Err("Table shape limit".into());
+    }
+    let align = table
+        .align
+        .iter()
+        .map(|s| match s.as_str() {
+            "l" => Ok("left"),
+            "c" => Ok("center"),
+            "r" => Ok("right"),
+            _ => Err("Unsupported table alignment"),
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .join(",");
+    let mut cells = String::new();
+    for row in table.rows {
+        for cell in row {
+            if cell.len() > 512 {
+                return Err("Table cell limit".into());
+            }
+            // Only explicit math delimiters enter the math converter. All other text
+            // is quoted, so neither Typst syntax nor TeX macros can execute here.
+            let mut content = String::new();
+            let mut start = 0;
+            let mut math = false;
+            for (at, c) in cell.char_indices() {
+                if c != '$' || cell[..at].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1
+                {
+                    continue;
+                }
+                let part = &cell[start..at];
+                if math {
+                    content.push_str(&format!("$inline({})$", convert(part)?));
+                } else {
+                    content.push_str(&format!(
+                        "#text({})",
+                        serde_json::to_string(&table_text(part)?).map_err(|e| e.to_string())?
+                    ));
+                }
+                math = !math;
+                start = at + 1;
+            }
+            if math {
+                return Err("Unclosed table-cell math".into());
+            }
+            content.push_str(&format!(
+                "#text({})",
+                serde_json::to_string(&table_text(&cell[start..])?).map_err(|e| e.to_string())?
+            ));
+            cells.push_str(&format!("[{content}],"));
+        }
+    }
+    rasterize(format!("#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text(size: 16pt, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n#table(columns: {}, align: ({align},), inset: 5pt, stroke: 0.5pt + rgb(\"{foreground}\"), {cells})",table.align.len()))
+}
+
+fn table_text(source: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut chars = source.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let mut command = String::new();
+            while chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+                command.push(chars.next().unwrap());
+            }
+            if command.is_empty() {
+                let escaped = chars.next().ok_or("Incomplete table escape")?;
+                if !"%&_$#{}".contains(escaped) {
+                    return Err("Unsupported table escape".into());
+                }
+                out.push(escaped);
+            } else if !["textbf", "textit", "emph", "textrm", "text", "textnormal"]
+                .contains(&command.as_str())
+            {
+                return Err(format!("Unsupported table text command: {command}"));
+            }
+        } else if !matches!(c, '{' | '}') {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+fn rasterize(document: String) -> Result<image::RgbaImage, String> {
+    rasterize_measured(document).map(|(rgba, _)| rgba)
+}
+fn rasterize_measured(document: String) -> Result<(image::RgbaImage, Option<f32>), String> {
+    let world = MathWorld {
+        source: Source::detached(document),
+    };
+    let result = typst::compile::<PagedDocument>(&world)
+        .output
+        .map_err(|errors| {
+            errors
+                .iter()
+                .map(|e| e.message.to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        })?;
+    if result.pages.len() != 1 {
+        return Err("Math page limit".into());
+    }
+    let page = &result.pages[0];
+    fn baseline(frame: &typst::layout::Frame, y: f64) -> Option<f32> {
+        for (pos, item) in frame.items() {
+            if let typst::layout::FrameItem::Group(group) = item {
+                if let Some(b) = baseline(&group.frame, y + pos.y.to_pt()) {
+                    return Some(b);
+                }
+            } else if let typst::layout::FrameItem::Text(text) = item {
+                if text.text == "LUMENBASELINE" {
+                    return Some(((y + pos.y.to_pt()) * 1.5) as f32);
+                }
+            }
+        }
+        None
+    }
+    let baseline = baseline(&page.frame, 0.);
+    let size = page.frame.size();
+    if size.x.to_pt() > 1365. || size.y.to_pt() > 682. {
+        return Err("Math raster limit".into());
+    }
+    let pixmap = typst_render::render(page, 1.5);
+    let (width, height) = (pixmap.width(), pixmap.height());
+    let mut rgba = pixmap.data().to_vec();
+    for p in rgba.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        if a > 0 {
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    image::RgbaImage::from_raw(width, height, rgba)
+        .map(|rgba| (rgba, baseline))
+        .ok_or_else(|| "Invalid math raster".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn measured_math_carries_the_typesetter_baseline() {
+        for (source, compact) in [
+            (r"e^+e^-\to\pi^+\pi^-+X", true),
+            (r"\sigma(e^+e^-\to\pi^+\pi^-+X)", true),
+            (r"\frac{a+b}{c}", false),
+            (r"\int_0^1 x\,dx", false),
+            (r"\sum_q e_q^2D_q", false),
+        ] {
+            let m = render_measured(source, "#ffffff", compact).unwrap();
+            assert!(
+                m.baseline.is_finite()
+                    && m.baseline > 0.
+                    && m.baseline < m.rgba.height() as f32 + 5.
+            );
+        }
+        let reaction = render_measured(r"e^+e^-\to\pi^+\pi^-+X", "#ffffff", true).unwrap();
+        let sigma = render_measured(r"\sigma(e^+e^-\to\pi^+\pi^-+X)", "#ffffff", true).unwrap();
+        assert!((reaction.baseline - sigma.baseline).abs() < 0.01);
+        assert!(sigma.rgba.height() > reaction.rgba.height()); // descenders, not a lower baseline
+    }
+    #[test]
+    fn aligned_tex_environments_render_without_external_packages() {
+        let image = render(
+            r"\begin{aligned}a &= b+c\\d &= \frac{1}{2}\end{aligned}",
+            "#ffffff",
+            false,
+        )
+        .unwrap();
+        assert!(image.height() > 40 && image.width() > 40);
+    }
+    #[test]
+    fn native_tables_render_quoted_text_and_math_and_reject_commands() {
+        let source = serde_json::json!({"align":["l","c"],"rows":[["Name","Value"],["\\textbf{Mass}","$\\frac{a}{b}$"]]});
+        let image = render_table(&source.to_string(), "#ffffff").unwrap();
+        assert!(image.width() > 100 && image.height() > 50);
+        assert!(
+            image.width() > image.height(),
+            "Table-cell math must not create display blocks"
+        );
+        assert!(table_text(r"\input{secret}").is_err());
+        let malicious = serde_json::json!({"align":["l"],"rows":[["#read(\"secret\")"]]});
+        assert!(render_table(&malicious.to_string(), "#ffffff").is_ok()); // literal text, never a file read
+        assert!(render_table(r#"{"align":["eval"],"rows":[["x"]]}"#, "#ffffff").is_err());
+    }
+    #[test]
+    fn numbered_equations_and_starred_text_tags_render() {
+        let base = render(r"\frac{a+b}{c}", "#ffffff", false).unwrap();
+        for tag in [r"\tag{2}", r"\tag{A.1}", r"\tag{\text{B.2}}", r"\tag*{3}"] {
+            let numbered = render(&format!("\\frac{{a+b}}{{c}} {tag}"), "#ffffff", false).unwrap();
+            assert!(numbered.width() > base.width() + 20);
+            assert!(numbered.height() >= base.height());
+        }
+    }
+    #[test]
+    fn tag_parser_is_balanced_and_rejects_ambiguous_numbering() {
+        assert_eq!(
+            equation_tag(r"x\tag{\text{A.1}} + y").unwrap(),
+            ("x + y".into(), Some((r"\text{A.1}".into(), false)))
+        );
+        for bad in [
+            r"x\tag{}",
+            r"x\tag 1",
+            r"x\tag{1}\tag{2}",
+            r"\frac{\tag{1}}{x}",
+        ] {
+            assert!(equation_tag(bad).is_err(), "{bad}");
+        }
+        assert!(render(r"x\tag{\input{secret}}", "#ffffff", false).is_err());
+    }
+}

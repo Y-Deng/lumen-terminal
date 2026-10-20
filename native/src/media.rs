@@ -119,6 +119,12 @@ pub fn read_cache(root: &Path, id: &str) -> Result<Media, String> {
     Ok(Media { info, pixels })
 }
 pub fn save_cache(root: &Path, media: &Media) -> Result<String, String> {
+    save_owned_cache(root, media, "")
+}
+pub fn save_owned_cache(root: &Path, media: &Media, owner: &str) -> Result<String, String> {
+    if !owner.is_empty() && (owner.len() != 16 || !owner.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Err("Invalid cache owner".into());
+    }
     // A per-session directory is created by the GUI, never by a terminal escape.
     let mut size = 0;
     for e in std::fs::read_dir(root).map_err(error)? {
@@ -132,7 +138,7 @@ pub fn save_cache(root: &Path, media: &Media) -> Result<String, String> {
         return Err("Preview disk budget reached; close unused image buffers".into());
     }
     let mut file = tempfile::Builder::new()
-        .prefix("asset-")
+        .prefix(&format!("asset-{owner}"))
         .suffix(".lmp")
         .tempfile_in(root)
         .map_err(error)?;

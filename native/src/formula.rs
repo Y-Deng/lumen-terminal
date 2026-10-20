@@ -3,68 +3,9 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    sync::{mpsc, Arc, OnceLock},
+    sync::{mpsc, Arc},
     time::Instant,
 };
-use typst::LibraryExt;
-use typst::{
-    diag::{FileError, FileResult},
-    foundations::{Bytes, Datetime},
-    layout::PagedDocument,
-    syntax::{FileId, Source},
-    text::{Font, FontBook},
-    utils::LazyHash,
-    Library, World,
-};
-
-struct Assets {
-    library: LazyHash<Library>,
-    book: LazyHash<FontBook>,
-    fonts: Vec<Font>,
-}
-fn assets() -> &'static Assets {
-    static ASSETS: OnceLock<Assets> = OnceLock::new();
-    ASSETS.get_or_init(|| {
-        let fonts: Vec<_> = typst_assets::fonts()
-            .flat_map(|f| Font::iter(Bytes::new(f)))
-            .collect();
-        Assets {
-            book: LazyHash::new(FontBook::from_fonts(&fonts)),
-            fonts,
-            library: LazyHash::new(Library::default()),
-        }
-    })
-}
-struct MathWorld {
-    source: Source,
-}
-impl World for MathWorld {
-    fn library(&self) -> &LazyHash<Library> {
-        &assets().library
-    }
-    fn book(&self) -> &LazyHash<FontBook> {
-        &assets().book
-    }
-    fn main(&self) -> FileId {
-        self.source.id()
-    }
-    fn source(&self, id: FileId) -> FileResult<Source> {
-        if id == self.main() {
-            Ok(self.source.clone())
-        } else {
-            Err(FileError::AccessDenied)
-        }
-    }
-    fn file(&self, _: FileId) -> FileResult<Bytes> {
-        Err(FileError::AccessDenied)
-    }
-    fn font(&self, index: usize) -> Option<Font> {
-        assets().fonts.get(index).cloned()
-    }
-    fn today(&self, _: Option<i64>) -> Option<Datetime> {
-        None
-    }
-}
 #[derive(Clone)]
 pub struct Raster {
     pub width: u32,
@@ -82,106 +23,25 @@ fn color(s: &str) -> Option<[u8; 3]> {
     ])
 }
 pub fn render(source: &str, foreground: &str, inline: bool) -> Result<Raster, String> {
-    if source.is_empty() || source.len() > 4096 || color(foreground).is_none() {
-        return Err("Math input limit".into());
-    }
-    // Macro expansion is disabled. Disallow code escapes and resource/execution commands
-    // before conversion; World additionally denies ALL external file/package access.
-    if source.contains(['#', '$', '\0']) {
-        return Err("Math code escape is not supported".into());
-    }
-    let mut depth = 0i32;
-    for c in source.chars() {
-        if c == '{' {
-            depth += 1;
-        }
-        if c == '}' {
-            depth -= 1;
-        }
-        if !(0..=48).contains(&depth) {
-            return Err("Math nesting limit".into());
-        }
-    }
-    if depth != 0 {
-        return Err("Unbalanced braces".into());
-    }
-    for word in [
-        "\\def",
-        "\\newcommand",
-        "\\renewcommand",
-        "\\input",
-        "\\include",
-        "\\write",
-        "\\loop",
-        "\\catcode",
-        "\\csname",
-        "\\usepackage",
-        "\\hspace",
-        "\\vspace",
-        "\\rule",
-    ] {
-        if source.contains(word) {
-            return Err("Unsupported math command".into());
-        }
-    }
-    let mut converted = mitex::convert_math_no_macro(source, None)?;
-    for (name, delim) in [
-        ("pmatrix", "("),
-        ("bmatrix", "["),
-        ("Bmatrix", "{"),
-        ("vmatrix", "|"),
-        ("Vmatrix", "||"),
-    ] {
-        converted = converted.replace(&format!("{name}("), &format!("mat(delim: \"{delim}\", "));
-    }
-    converted = converted.replace("matrix(", "mat(delim: none, ");
-    converted = converted
-        .replace("mitexsqrt(", "sqrt(")
-        .replace("mitexdisplay(", "display(");
-    if converted.len() > 32768 || converted.contains('#') {
-        return Err("Converted math limit".into());
-    }
-    let margin = if inline { 0 } else { 5 };
-    let math = if inline {
-        // Keep text-style math metrics, but use a block's full vertical bounds:
-        // inline paragraphs on auto-height pages may clip fraction descenders.
-        format!("$ inline({converted}) $")
-    } else {
-        format!("$ {converted} $")
-    };
-    let document = format!("#set page(width: auto, height: auto, margin: {margin}pt, fill: none)\n#set text(size: 18pt, fill: rgb(\"{foreground}\"))\n{math}");
-    let world = MathWorld {
-        source: Source::detached(document),
-    };
-    let result = typst::compile::<PagedDocument>(&world)
-        .output
-        .map_err(|e| format!("{converted}: {e:?}"))?;
-    if result.pages.len() != 1 {
-        return Err("Math page limit".into());
-    }
-    let page = &result.pages[0];
-    let size = page.frame.size();
-    if size.x.to_pt() > 1365. || size.y.to_pt() > 682. {
-        return Err("Math raster limit".into());
-    }
-    let pixmap = typst_render::render(page, 1.5);
-    let (width, height) = (pixmap.width(), pixmap.height());
-    let mut rgba = pixmap.data().to_vec();
-    for p in rgba.chunks_exact_mut(4) {
-        let a = p[3] as u32;
-        if a > 0 {
-            for c in &mut p[..3] {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
-    }
+    let rgba = lumen_iced::math::render(source, foreground, inline)?;
     Ok(Raster {
-        width,
-        height,
-        handle: iced::advanced::image::Handle::from_rgba(width, height, rgba),
+        width: rgba.width(),
+        height: rgba.height(),
+        handle: iced::advanced::image::Handle::from_rgba(
+            rgba.width(),
+            rgba.height(),
+            rgba.into_raw(),
+        ),
     })
 }
 
+#[derive(Clone, Deserialize)]
+pub struct ClipRect {
+    pub row: u16,
+    pub col: u16,
+    pub width: u16,
+    pub height: u16,
+}
 #[derive(Clone, Deserialize)]
 pub struct Item {
     #[serde(default)]
@@ -195,6 +55,14 @@ pub struct Item {
     pub source: String,
     #[serde(default)]
     pub inline: bool,
+    /// v3 producer-chosen logical pixels per raster pixel. Not a fit-to-row font size.
+    #[serde(default)]
+    pub raster_scale: Option<f32>,
+    /// Raster pixels above the math baseline; v3 measured inline math only.
+    #[serde(default)]
+    pub baseline: Option<f32>,
+    #[serde(default)]
+    pub above: u16,
     #[serde(default)]
     pub image: Option<usize>,
     #[serde(default)]
@@ -211,9 +79,19 @@ pub struct Item {
     pub paused: bool,
     #[serde(default)]
     pub viewer: bool,
+    /// v3 inline cells are laid out by Neovim, not inferred from source columns.
+    #[serde(default)]
+    pub anchor: Option<u32>,
+    /// Visible portions of the owning Neovim windows, excluding higher popups.
+    #[serde(default)]
+    pub clips: Option<Vec<ClipRect>>,
 }
 fn one() -> f32 {
     1.
+}
+fn valid_anchor(a: u32) -> bool {
+    ((0xe000..0xf800).contains(&a) && (a - 0xe000).is_multiple_of(128))
+        || ((0xf0000..0xff000).contains(&a) && (a - 0xf0000).is_multiple_of(128))
 }
 #[derive(Deserialize)]
 struct Frame {
@@ -282,6 +160,15 @@ pub struct Overlay {
     visual: Arc<Visual>,
     key: String,
 }
+pub struct Placement<'a> {
+    pub overlay: &'a Overlay,
+    pub row: u16,
+    pub col: i32,
+    pub height: u16,
+    pub above: u16,
+    pub clip_col: u16,
+    pub clip_width: u16,
+}
 struct Visual {
     frames: Vec<Raster>,
     info: lumen_iced::media::Info,
@@ -330,6 +217,128 @@ pub struct Formulas {
     tick: Option<Instant>,
 }
 impl Formulas {
+    fn slot_foreground(fg: alacritty_terminal::vte::ansi::Color, background: iced::Color) -> bool {
+        matches!(fg, alacritty_terminal::vte::ansi::Color::Spec(rgb)
+            if iced::Color::from_rgb8(rgb.r,rgb.g,rgb.b) == background)
+    }
+    pub fn hides_cell(&self, c: char, fg: alacritty_terminal::vte::ansi::Color) -> bool {
+        if !(0xe000..=0xf8ff).contains(&(c as u32)) && !(0xf0000..0xff000).contains(&(c as u32)) {
+            return false;
+        }
+        self.overlays.iter().any(|o| {
+            Self::slot_foreground(fg, o.background)
+                && o.item.anchor.is_some_and(|a| {
+                    c == '\u{f8ff}' || (c as u32 >= a && (c as u32) < a + o.item.width as u32)
+                })
+        })
+    }
+    pub fn placements(
+        &self,
+        term: &alacritty_terminal::term::Term<crate::core::Events>,
+    ) -> Vec<Placement<'_>> {
+        use alacritty_terminal::{
+            grid::Dimensions,
+            index::{Column, Line},
+        };
+        let grid = term.grid();
+        let mut out = Vec::new();
+        let mut slots = HashMap::new();
+        for overlay in &self.overlays {
+            let i = &overlay.item;
+            let Some(anchor) = i.anchor else {
+                out.push(Placement {
+                    overlay,
+                    row: i.row,
+                    col: i.col as i32,
+                    height: i.height,
+                    above: 0,
+                    clip_col: i.col,
+                    clip_width: i.width,
+                });
+                continue;
+            };
+            slots.insert(anchor, overlay);
+        }
+        // One grid traversal, not one traversal per formula (dense pages can contain 256).
+        for row in 0..grid.screen_lines() {
+            let mut col = 0;
+            while col < grid.columns() {
+                let cell = &grid[Line(row as i32)][Column(col)];
+                let code = cell.c as u32;
+                let anchor = code & !127;
+                let Some(&overlay) = slots.get(&anchor) else {
+                    col += 1;
+                    continue;
+                };
+                let i = &overlay.item;
+                if !Self::slot_foreground(cell.fg, overlay.background)
+                    || code < anchor
+                    || code >= anchor + i.width as u32
+                {
+                    col += 1;
+                    continue;
+                }
+                let offset = (code - anchor) as usize;
+                let mut count = 1;
+                while col + count < grid.columns()
+                    && offset + count < i.width as usize
+                    && grid[Line(row as i32)][Column(col + count)].c as u32 == code + count as u32
+                    && grid[Line(row as i32)][Column(col + count)].fg == cell.fg
+                {
+                    count += 1;
+                }
+                let mut height = 1;
+                let mut above = 0;
+                // A measured image may bridge blank columns in a wrapped prose tail
+                // ONLY if plugin-owned reserved rows are found immediately below.
+                // Never cross text, borders, other images or a missing reservation.
+                if offset == 0 && count == i.width as usize {
+                    // Above-row ink may use only explicit Neovim reservations.
+                    // Never paint through a preceding wrapped prose row.
+                    for up in 1..=usize::from(i.above).min(row) {
+                        if !(col..col + count).all(|x| {
+                            let c = &grid[Line((row - up) as i32)][Column(x)];
+                            c.c == '\u{f8ff}' && Self::slot_foreground(c.fg, overlay.background)
+                        }) {
+                            break;
+                        }
+                        above = up as u16;
+                    }
+                    let search = i.height as usize + if i.raster_scale.is_some() { 8 } else { 0 };
+                    for down in 1..search {
+                        if row + down >= grid.screen_lines() {
+                            break;
+                        }
+                        let cells = || {
+                            (col..col + count).map(|x| &grid[Line((row + down) as i32)][Column(x)])
+                        };
+                        let reserved = cells().all(|c| {
+                            c.c == '\u{f8ff}' && Self::slot_foreground(c.fg, overlay.background)
+                        });
+                        if reserved {
+                            height = (down + 1).min(i.height as usize) as u16;
+                            if height == i.height {
+                                break;
+                            }
+                        } else if i.raster_scale.is_none() || !cells().all(|c| c.c == ' ') {
+                            break;
+                        }
+                    }
+                }
+                out.push(Placement {
+                    overlay,
+                    row: row as u16,
+                    col: col as i32 - offset as i32,
+                    height,
+                    above,
+                    clip_col: col as u16,
+                    clip_width: count as u16,
+                });
+                col += count;
+            }
+        }
+        out
+    }
     pub fn close_session(&mut self) {
         self.clear();
         // Closing both channels releases the worker and its bounded decoded cache.
@@ -342,19 +351,27 @@ impl Formulas {
         self.overlays.clear();
         self.pending = None;
     }
+    pub fn resize(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = None;
+        // Cell-anchored v3 assets derive their coordinates from the resized grid.
+        // Only old absolute coordinates need invalidating.
+        self.overlays.retain(|o| o.item.anchor.is_some());
+    }
     pub fn receive(&mut self, bytes: &[u8], cols: u16, rows: u16) {
-        self.clear();
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = None;
         let parsed = (|| -> Option<Frame> {
             if bytes.len() > 6 * 1024 * 1024 {
                 return None;
             }
             let data = STANDARD.decode(bytes).ok()?;
             let f: Frame = serde_json::from_slice(&data).ok()?;
-            if !matches!(f.v, 1 | 2)
+            if !matches!(f.v, 1..=3)
                 || f.owner != "nvim"
                 || (f.cols, f.rows) != (cols, rows)
-                || f.items.len() > 24
-                || f.images.len() > 8
+                || f.items.len() > if f.v == 3 { 256 } else { 24 }
+                || f.images.len() > if f.v == 3 { 256 } else { 8 }
                 || f.images.iter().map(String::len).sum::<usize>() > 3 * 1024 * 1024
                 || color(&f.foreground).is_none()
                 || color(&f.background).is_none()
@@ -368,24 +385,83 @@ impl Formulas {
                     || i.width == 0
                     || i.height == 0
                     || (i.inline && (i.kind != "math" || i.height > 8))
-                    || (i.kind == "image" && i.image.is_none_or(|n| n >= f.images.len()))
+                    || i.above as u32 + i.height as u32 > if i.inline { 8 } else { u16::MAX as u32 }
+                    || (i.above > 0 && i.baseline.is_none())
+                    || i.baseline.is_some_and(|b| {
+                        f.v != 3
+                            || !i.inline
+                            || i.anchor.is_none()
+                            || i.raster_scale.is_none()
+                            || !(-4096.0..=4096.).contains(&b)
+                    })
+                    || i.raster_scale
+                        .is_some_and(|s| f.v != 3 || i.kind != "math" || !(0.125..=1.).contains(&s))
+                    || ((i.kind == "image" || f.v == 3)
+                        && i.image.is_none_or(|n| n >= f.images.len()))
+                    || (i.anchor.is_some()
+                        && (f.v != 3 || !i.inline || i.kind != "math" || i.width > 128))
+                    || i.anchor.is_some_and(|a| !valid_anchor(a))
+                    || i.clips.as_ref().is_some_and(|clips| {
+                        clips.len() > 128
+                            || clips.iter().any(|c| {
+                                c.width == 0
+                                    || c.height == 0
+                                    || c.col as u32 + c.width as u32 > cols as u32
+                                    || c.row as u32 + c.height as u32 > rows as u32
+                            })
+                    })
                     || i.content_rows > 300
                     || i.clip_top > i.content_rows
                     || !(0.25..=8.).contains(&i.zoom)
                     || !(0.0..=1.).contains(&i.pan_x)
                     || !(0.0..=1.).contains(&i.pan_y)
-                    || i.col as u32 + i.width as u32 > cols as u32
-                    || i.row as u32 + i.height as u32 > rows as u32
+                    || (i.anchor.is_none()
+                        && (i.col as u32 + i.width as u32 > cols as u32
+                            || i.row as u32 + i.height as u32 > rows as u32))
             }) {
                 return None;
             }
             Some(f)
         })();
         let Some(frame) = parsed else {
+            self.overlays.clear();
             self.errors += 1;
             return;
         };
         if frame.items.is_empty() {
+            self.overlays.clear();
+            return;
+        }
+        // Reposition already decoded visuals immediately. New/removed assets are
+        // handled atomically; ordinary cursor movement never clears a valid raster.
+        let [r, g, b] = color(&frame.background).unwrap();
+        let mut ready = Vec::new();
+        for item in &frame.items {
+            let source = if item.kind == "image" || frame.v == 3 {
+                &frame.images[item.image.unwrap()]
+            } else {
+                &item.source
+            };
+            let key = format!(
+                "{source}:{}:{}:{}",
+                item.id,
+                frame.foreground,
+                item.inline && item.height == 1
+            );
+            if let Some(old) = self.overlays.iter().find(|o| {
+                o.key == key
+                    && (frame.v == 3
+                        || (o.item.inline == item.inline && o.item.height == item.height))
+            }) {
+                let mut o = old.clone();
+                o.item = item.clone();
+                o.background = iced::Color::from_rgb8(r, g, b);
+                ready.push(o);
+            }
+        }
+        let complete = ready.len() == frame.items.len();
+        self.overlays = ready;
+        if complete {
             return;
         }
         if self.worker.is_none() {
@@ -403,13 +479,13 @@ impl Formulas {
                         let mut image_bytes = 0usize;
                         let [r, g, b] = color(&frame.background).unwrap();
                         for item in frame.items {
-                            let is_image = item.kind == "image";
+                            let is_image = item.kind == "image" || frame.v == 3;
                             let source = if is_image {
                                 &frame.images[item.image.unwrap()]
                             } else {
                                 &item.source
                             };
-                            let cache_color = if is_image { if frame.v == 2 { "media" } else { "image" } } else { &frame.foreground };
+                            let cache_color = if is_image { if frame.v >= 2 { "media" } else { "image" } } else { &frame.foreground };
                             // Expanded inline slots use display-style fractions and integrals.
                             let compact = item.inline && item.height == 1;
                             let raster = cache
@@ -420,7 +496,7 @@ impl Formulas {
                                 .map(|(_, _, _, r)| r.clone());
                             let result: Result<Arc<Visual>, String> = raster.map(Ok).unwrap_or_else(|| {
                                 if is_image {
-                                    if frame.v == 2 {
+                                    if frame.v >= 2 {
                                         (|| {
                                             let dir = media_dir.as_ref().ok_or("No private media cache")?;
                                             let media = lumen_iced::media::read_cache(dir.path(), source)?;
@@ -449,7 +525,7 @@ impl Formulas {
                                         s != source || c != cache_color || *inline != compact
                                     });
                                     while !cache.is_empty()
-                                        && (cache.len() >= 16
+                                        && (cache.len() >= 384
                                             || cache
                                                 .iter()
                                                 .map(|(s, _, _, r)| {
@@ -468,7 +544,7 @@ impl Formulas {
                                         compact,
                                         visual.clone(),
                                     ));
-                                    let key = format!("{source}:{}", item.id);
+                                    let key = format!("{source}:{}:{}:{}", item.id, frame.foreground, compact);
                                     overlays.push(Overlay {
                                         item,
                                         raster,
@@ -537,6 +613,194 @@ impl Formulas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn measured_baselines_and_reservations_validate_as_v3() {
+        let data = serde_json::json!({"v":3,"owner":"nvim","cols":159,"rows":43,"foreground":"#c8d3f5","background":"#222436",
+            "images":["asset-test.lmp"],"items":[{"kind":"math","inline":true,"height":2,"above":0,
+            "row":0,"col":0,"width":3,"anchor":983168,"baseline":12.441,"raster_scale":2./3.,"image":0,
+            "clips":[{"row":1,"col":7,"width":152,"height":41}]}]});
+        let mut f = Formulas::default();
+        f.receive(STANDARD.encode(data.to_string()).as_bytes(), 159, 43);
+        assert_eq!(f.errors, 0);
+        assert!(f.worker.is_some());
+        for (key, value) in [
+            ("baseline", serde_json::json!(5000.)),
+            ("above", serde_json::json!(65535)),
+            ("anchor", serde_json::Value::Null),
+        ] {
+            let mut invalid = data.clone();
+            invalid["items"][0][key] = value;
+            f.receive(STANDARD.encode(invalid.to_string()).as_bytes(), 159, 43);
+        }
+        assert_eq!(f.errors, 3);
+    }
+    #[test]
+    fn producer_scale_is_bounded_and_only_available_for_v3_math() {
+        let mut core = crate::core::Core::new(40, 12);
+        for (version, kind, scale) in [
+            (3, "math", 0.0),
+            (3, "math", -1.0),
+            (3, "math", 1.01),
+            (3, "math", 0.124),
+            (2, "math", 0.5),
+            (3, "image", 0.5),
+        ] {
+            let errors = core.formulas.errors;
+            let frame = serde_json::json!({"v":version,"owner":"nvim","cols":40,"rows":12,
+                "foreground":"#ffffff","background":"#14181b","images":["asset-test.lmp"],
+                "items":[{"kind":kind,"image":0,"row":0,"col":0,"width":10,"height":3,"raster_scale":scale}]});
+            core.formulas.receive(
+                STANDARD
+                    .encode(serde_json::to_vec(&frame).unwrap())
+                    .as_bytes(),
+                40,
+                12,
+            );
+            assert_eq!(core.formulas.errors, errors + 1);
+            assert!(core.formulas.overlays.is_empty());
+        }
+    }
+
+    #[test]
+    fn dense_slots_share_rasters_and_follow_supplementary_private_cells() {
+        let mut core = crate::core::Core::new(64, 24);
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        let media = lumen_iced::media::single(image::RgbaImage::new(9, 18), (9, 18), 1, 1);
+        let id = lumen_iced::media::save_cache(dir.path(), &media).unwrap();
+        core.formulas.media_dir = Some(dir);
+        core.feed(b"\x1b[?1049h\x1b[38;2;20;24;27m");
+        let items: Vec<_> = (0..256u32).map(|n| {
+            let anchor=0xf0000+n*128;
+            core.feed(format!("\x1b[{};{}H{}",n/16+1,n%16*3+1,char::from_u32(anchor).unwrap()).as_bytes());
+            serde_json::json!({"id":format!("slot:{n}"),"kind":"math","image":0,"anchor":anchor,"inline":true,"width":1,"height":1,"row":0,"col":0})
+        }).collect();
+        let frame = serde_json::json!({"v":3,"owner":"nvim","cols":64,"rows":24,"foreground":"#ffffff","background":"#14181b","images":[id],"items":items});
+        core.formulas.receive(
+            STANDARD
+                .encode(serde_json::to_vec(&frame).unwrap())
+                .as_bytes(),
+            64,
+            24,
+        );
+        for _ in 0..200 {
+            core.formulas.poll();
+            if core.formulas.overlays.len() == 256 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(core.formulas.overlays.len(), 256);
+        assert_eq!(core.formulas.placements(&core.term).len(), 256);
+        assert_eq!(core.formulas.errors, 0);
+        let handles: std::collections::HashSet<_> = core
+            .formulas
+            .overlays
+            .iter()
+            .map(|o| o.raster.handle.id())
+            .collect();
+        assert_eq!(handles.len(), 1);
+        core.resize(80, 24);
+        assert_eq!(core.formulas.placements(&core.term).len(), 256);
+        core.feed(b"\x1b[?1049l");
+        assert!(core.formulas.overlays.is_empty());
+    }
+    #[test]
+    fn private_slot_ranges_are_bounded_and_not_nerd_font_aliases() {
+        for a in [0xe000, 0xf780, 0xf0000, 0xfef80] {
+            assert!(valid_anchor(a));
+        }
+        for a in [0xe001, 0xf800, 0xf0001, 0xff000, 0x10ffff] {
+            assert!(!valid_anchor(a));
+        }
+    }
+    #[test]
+    fn prerendered_slots_follow_real_cells_without_recompiling_or_covering_prose() {
+        let mut core = crate::core::Core::new(40, 12);
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        let media = lumen_iced::media::single(image::RgbaImage::new(35, 35), (35, 35), 1, 1);
+        let id = lumen_iced::media::save_cache(dir.path(), &media).unwrap();
+        core.formulas.media_dir = Some(dir);
+        core.feed(b"\x1b[?1049h");
+        let frame = serde_json::json!({"v":3,"owner":"nvim","cols":40,"rows":12,"foreground":"#ffffff","background":"#14181b","images":[id],"items":[{"id":"slot","kind":"math","image":0,"source":"not LaTeX; must never compile","anchor":57344,"row":0,"col":0,"width":4,"height":3,"inline":true}]});
+        let encoded = STANDARD.encode(serde_json::to_vec(&frame).unwrap());
+        core.formulas.receive(encoded.as_bytes(), 40, 12);
+        for _ in 0..100 {
+            core.formulas.poll();
+            if !core.formulas.overlays.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let handle = core.formulas.overlays[0].raster.handle.id();
+        let fg = alacritty_terminal::vte::ansi::Color::Spec(alacritty_terminal::vte::ansi::Rgb {
+            r: 20,
+            g: 24,
+            b: 27,
+        });
+        assert!(!core.formulas.hides_cell('\u{e080}', fg));
+        // CursorLine may replace the background but never the slot foreground.
+        core.feed(b"\x1b[38;2;20;24;27m\x1b[48;2;50;60;70m");
+        let cells: String = (0xe000..0xe004)
+            .map(|n| char::from_u32(n).unwrap())
+            .collect();
+        core.feed(
+            format!(
+                "\x1b[3;6H{cells} pair\x1b[4;6H{}\x1b[5;6H{}",
+                "\u{f8ff}".repeat(4),
+                "\u{f8ff}".repeat(4)
+            )
+            .as_bytes(),
+        );
+        let p = core.formulas.placements(&core.term);
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].row, p[0].col, p[0].height), (2, 5, 3));
+        core.formulas.overlays[0].item.above = 1;
+        core.feed(format!("\x1b[2;6H{}", "\u{f8ff}".repeat(4)).as_bytes());
+        assert_eq!(core.formulas.placements(&core.term)[0].above, 1);
+        for obstacle in ["text", "    ", "\u{2502}"] {
+            core.feed(format!("\x1b[2;6H{obstacle}").as_bytes());
+            assert_eq!(core.formulas.placements(&core.term)[0].above, 0);
+        }
+        core.formulas.overlays[0].item.above = 0;
+        for _ in 0..100 {
+            core.formulas.receive(encoded.as_bytes(), 40, 12);
+            assert_eq!(core.formulas.overlays.len(), 1);
+            assert_eq!(core.formulas.overlays[0].raster.handle.id(), handle);
+        }
+        // Prose/popup overwriting a reserved row immediately limits painting.
+        core.feed(b"\x1b[4;6Htext");
+        assert_eq!(core.formulas.placements(&core.term)[0].height, 1);
+        core.feed(b"\x1b[4;1HEND\x1b[4;6H    ");
+        assert_eq!(core.formulas.placements(&core.term)[0].height, 1); // legacy
+        core.formulas.overlays[0].item.raster_scale = Some(2. / 3.);
+        assert_eq!(core.formulas.placements(&core.term)[0].height, 3); // blank gap, reserved row below
+        core.feed(b"\x1b[5;6H    ");
+        assert_eq!(core.formulas.placements(&core.term)[0].height, 1); // ordinary blank rows are not a reservation
+        core.feed(format!("\x1b[6;6H{}", "\u{f8ff}".repeat(4)).as_bytes());
+        assert_eq!(core.formulas.placements(&core.term)[0].height, 3); // two safe blank rows
+        for obstacle in ["text", "\u{2502}", "\u{e080}"] {
+            core.feed(format!("\x1b[4;6H{obstacle}").as_bytes());
+            assert_eq!(core.formulas.placements(&core.term)[0].height, 1);
+            core.feed(b"\x1b[4;6H    ");
+        }
+        // A horizontally clipped run retains its original image slice.
+        core.feed(format!("\x1b[2J\x1b[1;1H{}", &cells[6..]).as_bytes());
+        let p = core.formulas.placements(&core.term);
+        assert_eq!((p[0].col, p[0].clip_width), (-2, 2));
+        core.feed(b"\x1b[2J");
+        assert!(core.formulas.placements(&core.term).is_empty());
+        core.feed(format!("\x1b[1;39H{cells}").as_bytes());
+        let p = core.formulas.placements(&core.term);
+        assert_eq!(p.len(), 2);
+        assert_eq!(
+            (p[0].col, p[0].clip_width, p[1].col, p[1].clip_width),
+            (38, 2, -2, 2)
+        );
+        core.resize(35, 12);
+        assert_eq!(core.formulas.overlays[0].raster.handle.id(), handle);
+        core.feed(b"\x1b[?1049l");
+        assert!(core.formulas.overlays.is_empty());
+    }
     #[test]
     fn private_cache_v2_only_reads_valid_ids_and_checks_geometry() {
         let dir = Arc::new(tempfile::tempdir().unwrap());

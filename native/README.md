@@ -1,11 +1,11 @@
-# Lumen Iced 0.5.0 — Windows 原生预览版
+# Lumen Iced 0.7.4 — Windows 原生预览版
 
 独立迁移分支 `iced-native`；不是稳定版的替换安装，也不是完成 Kitty 全兼容的声明。
 稳定版仍是 `main` / `v0.10.0` 的 Tauri 程序，两者可以并存。
 
 ## 运行
 
-完整解压 `Lumen-Iced-0.5.0-windows-x64.zip`，双击 `Lumen-Iced.exe`。
+完整解压 `Lumen-Iced-0.7.4-windows-x64.zip`，双击 `Lumen-Iced.exe`。
 不要只复制 EXE。需要 Windows x64、可用的 wgpu 图形后端；目前仅在开发机验收。
 在 PowerShell 中直接输入 `nvim 文件名` 或 `yazi 文件夹`。
 Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端协商使用 SIXEL 预览。
@@ -13,6 +13,12 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 普通 PowerShell 仍正常加载用户的 Shell profile；验收模式才使用 `-NoProfile`。
 
 ## 键盘和窗口
+
+0.6.1 修正了所有光标都显示成细竖线的问题：Neovim 普通模式显示高对比度实心方块，
+插入模式显示 3 像素竖线，替换模式显示 3 像素下划线（遵循应用请求的形状）。
+深色背景采用亮金色，浅色背景自动改用深色；方块内文字反色保持可读，中文覆盖完整双宽字符。
+光标保持常亮，只在当前窗格绘制；仍遵循应用的隐藏请求，查看终端历史时不显示输入光标。
+此补丁不改变公式/图片布局，也不迁移或覆盖现有 `nvim-0.6` 隔离配置。
 
 模式快捷键是“先按组合键，再按字母”，不是所有键一起按。`Esc` / `Enter` 返回普通模式。
 
@@ -34,6 +40,11 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 浮窗顶部可拖动，底部可调整大小。分屏、浮动、标签切换都保留同一 PTY/进程。
 最多 8 个终端、8 个工作区。与 Zellij 的默认键位尽量相近，但不是完整复刻。
 窗口关闭、窗格关闭都会确认；关闭会终止该窗格的进程树，请先保存编辑内容。
+0.6.4 在 Shell 正常退出时立即通知界面移除窗格，不再等 ConPTY 输出管道的 2 秒超时。
+进程树、图片缓存和 PTY 的释放在后台进行；界面按当前 20 毫秒事件节拍接收退出通知。
+这不是识别输入中的 `exit` 字符串来提前关闭：仍等待 Shell 真正退出，不影响编辑器中输入该单词。
+非零退出或等待进程失败时仍保留窗格和末尾诊断（这条错误路径仍最多等待 2 秒输出排空），可用关闭快捷键移除。
+验收同时检查真实 PowerShell 的分屏、浮动、最后窗格退出延迟，以及失败退出诊断、后台缓存和子进程清理。
 
 布局只在主动保存时写入 `%LOCALAPPDATA%\LumenIced\layout.json`。
 启动时恢复窗口结构并创建新 Shell，**不会恢复内存中的进程、命令或未保存的编辑内容**。
@@ -44,22 +55,74 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 直接输入 `nvim 文件.md` 或 `nvim 文件.tex`。随包隔离插件自动启用。
 内置演示：`nvim "$env:LUMEN_HOME\examples\math.md"`。
 行内演示：`nvim "$env:LUMEN_HOME\examples\inline.md"`。
+紧凑排版演示：`nvim "$env:LUMEN_HOME\examples\compact.md"`。
 正文中写 `能量 $E=mc^2$ 保持行内` 或 `公式 \(\alpha+\beta\) 后接文字`。
-普通公式保持一行；分式、积分、求和等默认预留 4 行，以展示式排版保留可读字号。
-同一行的多个公式共享预留行，不遮挡下一行文字；仍占用源码的字符宽度，不移动左右相邻文字。
-`:LumenInlineRows 5` 调整复杂公式行高（1–8）；`:LumenInlineRows 1` 恢复旧的紧凑模式。
+0.7.3 统一公式基础字号为 18 逻辑像素，不再按“一行/四行”分别缩放整张公式。
+按实际图片尺寸自动预留行高；根号、上下标、分式、求和、积分需要多少空间就预留多少。
+分式保留展示式的完整分子/分母，求和与积分符号仍遵循数学排版的自然尺寸。
+同一行的多个公式共享预留行，不遮挡下一行文字。插件隐藏源码并按渲染图片的实际宽度
+插入行内占位，左右正文由 Neovim 重新排版，不再留下原 LaTeX 长度的大块空白。
+`:LumenInlineRows 0` 使用自动行高（默认）；1–8 设置最少预留行数，不改变公式字号，
+也不再将高公式压缩到指定行数。极高公式超出 8 行时保留源码并提示。
 演示：`nvim "$env:LUMEN_HOME\examples\readable.md"`。预留空间只影响显示，不写入文件。
-光标移入行内公式会露出源码，移开后恢复预览。跨视觉行换行、被遮挡或部分截断的公式暂留源码。
+光标移入行内公式会露出源码，移开后恢复预览。占位随 Neovim 的折行、横向滚动和分屏移动。
+0.7.4 使用排版引擎的真实数学基线对齐正文，不再在预留区域内垂直居中。
+按实际字形分别预留上下空间；增加空行不会让公式下沉，括号和下标也不改变基线。
+换行导致占位断裂或高公式与正文冲突时，原位置显示 `[math]`，
+完整图片自动放到紧邻该段的独立预览行。扩宽窗口后重试行内排版，
+不更改正文、自动折行选项或公式基础字号。超出窗口宽度的行内公式保留源码并提示，
+而不是显示半张图片。过宽的展示公式仍会按窗口宽度等比例缩小。
+对齐与折行演示：`nvim "$env:LUMEN_HOME\examples\baseline-wrap.tex"`。
+字号对比演示：`nvim "$env:LUMEN_HOME\examples\consistent-size.tex"`。
+保留原有自动折行设置。折行尾文与预留行之间若只有空白，图片可使用这段空白；
+正文、边框和其他图片仍不能覆盖；视口边缘滚动出屏的内容正常裁剪。
+宽度超过 128 格、渲染失败或超出当前视口资源上限的公式保留源码。
 在独立一行写 `$$\\frac{a+b}{c}$$`，或用单独的 `$$` / `\\[`、`\\]` 包住多行公式。
-退出插入模式后自动排版；插入、命令行、可视模式显示源码，方便编辑。
+只有光标进入对应公式/图表的源码范围时，该环境才露出源码；移开即恢复预览。
+插入、命令行、可视模式不再使其他环境全部退出预览。
+侧栏、Snacks 禅模式和弹出窗口按各自位置、层级裁剪，不再关闭整页预览。
+0.7.2 关闭 Neovim 内置 TeX 语法的 Unicode 公式替换，避免图片后面又出现一份
+希腊字母、箭头和上下标字符。普通窗口和禅模式只保留图片预览；进入公式编辑、
+关闭预览或渲染失败时保留原始 LaTeX，不回退到 Unicode 公式。语法配色和原文中的
+Unicode 文字不受影响。此设置在随包运行时生效，不覆盖已保存的个人配置或论文文件。
 `:LumenToggle` 开关预览，`:LumenRefresh` 强制刷新。
 
-支持常用分式、根号、积分、求和、上下标与矩阵，使用 MiTeX → Typst → RGBA → wgpu，
-整个链路为 Rust，不依赖 WebView、浏览器、TeX 安装或网络。数学字体已内嵌。
+支持常用分式、根号、积分、求和、上下标与矩阵。Neovim Lua 插件调用随包的 Rust 渲染助手
+（MiTeX → Typst → RGBA），取得图片与尺寸后负责布局；Lumen v3 接收私有资源 ID 和占位信息，
+以 wgpu 绘制，不再解释公式源码。不依赖 WebView、浏览器、TeX 安装或网络，数学字体已内嵌。
 支持行内和独立展示公式；不是完整 LaTeX 宏包兼容层。
 代码围栏、行内反引号代码中的公式不渲染。未知语法、超长公式或渲染失败时保持源码可见。
 每个公式最多 4096 字节，不执行宏定义，不读取公式中引用的外部文件。
-按键与窗口尺寸变化会立即隐藏旧覆盖层，后台排版结果只在对应的新视口上显示。
+普通光标移动复用同一图片，不清空再重绘；进入某个环境仅撤销该环境，关闭预览和退出 Neovim 才全部撤销。
+新协议是 Lumen 插件接口，并不意味着任意第三方 Neovim 渲染插件都能免适配运行。
+0.6.2 支持显式公式编号 `\tag{1}`、`\tag{A.1}`、`\tag{\text{B.2}}`，以及不加括号的 `\tag*{1}`。
+编号排在公式右侧，不提供全文自动编号或 `\ref` 交叉引用。原文不会被删除编号或改写。
+0.6.3 默认将独立展示公式（包括编号）作为一个整体，在当前 Neovim 窗口的正文区域水平居中，
+不计行号栏；分屏、浮动和窗口尺寸变化后自动重新居中。过宽公式仍等比缩小到窗口内。
+行内公式保持在相邻文字之间，图片的缩放、平移和对齐方式不变；此调整不修改论文原文或编辑器配置。
+同屏最多 256 个资源描述，插件最多缓存 384 项；公式助手仍每批最多 24 项，自动逐批处理，
+已渲染内容保留，失败项不会挤占成功公式的额度。助手仍有 20 秒超时、768 MiB 内存限制。
+失败时保留源码，并在 Neovim 行尾标记“公式预览失败”。输入 `:LumenErrors` 查看行号和详细原因，
+修正后提示自动清除；`:LumenRefresh` 可手动重试。超出 256 项或行内宽度限制时也会提示。
+演示 `nvim "$env:LUMEN_HOME\examples\dense.md"` 包含 96 个不同的行内公式、编号和一个故意写错的公式。
+Neovim 原文件和撤销历史不变；关闭预览恢复窗口原先的 conceal 选项。
+
+## TeX 原文件预览（0.7.0）
+
+`nvim 文件.tex` 自动识别 `$...$`、`\(...\)`、`$$...$$`、`\[...\]`，
+以及 `equation`、`align`、`gather`、`multline`、`displaymath`、`eqnarray` 和相应星号环境。
+`\label` 仅在渲染副本中略过，源文件不变；显式 `\tag` 仍显示，不进行全文自动编号或引用解析。
+光标进入环境起止行之间会显示整个环境源码，其他环境保持预览。
+
+`\includegraphics{images/photo}` 支持省略扩展名、`\graphicspath` 及 PDF 的 `page=N`。
+显示本地 PNG/JPEG/WebP/GIF/PDF；路径须留在文档目录内。图像在预览区域等比显示，
+不模拟 LaTeX 的浮动体布局及所有长度/裁切参数。进入 `figure` 环境可编辑图像源码。
+基础 `tabular` 的 `l/c/r` 列、文字和 `$...$` 单元格公式可渲染为简化表格；
+最多 12 列、40 行，不复刻 booktabs 的精确样式。
+
+这是原生局部预览，不是完整 TeX 编译器。自定义宏、TikZ、EPS、合并单元格及复杂宏包排版
+尚不支持；不执行外部命令或安装宏包。识别到的失败项保留源码并显示诊断，`:LumenErrors` 查看原因。
+注释与 verbatim/lstlisting/minted 内的内容不渲染。不会修改论文原文、撤销记录或系统 Neovim 配置。
 
 ## Neovim 中看图片
 
@@ -68,8 +131,16 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 支持 PNG、JPEG、WebP 静态图、GIF 动画及多页 PDF（Windows 自带 PDF 渲染组件）。
 `nvim 'C:\文件\动画.gif'` 或 `nvim 'C:\文件\文档.pdf'` 即可直接打开，不需要浏览器或外部转换器。
 
-查看器键位：`+` / `-` 放大缩小，`0` 适应窗口；`h/j/k/l`、方向键平移，鼠标滚轮上下平移；
-空格暂停/恢复 GIF，`[` / `]` 切换 PDF 页，`q` 关闭查看窗口。
+查看器键位：`+` / `-` 放大缩小，`0` 适应窗口；图片用 `h/j/k/l`、方向键和滚轮平移；
+空格暂停/恢复 GIF，`q` 关闭查看窗口。
+
+PDF：`n` / `PageDown` 下一页，`p` / `PageUp` / `b` 上一页，
+`gg` 首页、`G` 末页、`数字G` 指定页，`gp` 输入页码；也保留 `[` / `]` 和 `Ctrl B/F`。
+适应窗口时 `j/k`、上下方向键和滚轮翻页；放大后先平移，到页边界再翻页。
+翻页键无需等待组合键超时。快速连续翻页取消过期请求，以最后一次请求为准；
+解码期间保留上一页并标明正在加载及当前显示页码。视口内有页码、缩放和按键提示。
+0.7.1 取消 PDF 缓冲区的空格映射，保留空格作为 Neovim 的 leader 键；
+例如 `<Space>|` 分屏照常使用。GIF 的空格暂停/恢复保持不变。
 命令：`:LumenZoom 200`（25–800%）、`:LumenPan 0 20`（相对平移百分比）、
 `:LumenPage 2` / `:LumenPage next`、`:LumenPause`。先放大再平移；不会修改原文件。
 PDF 预览是页面图像，不包含文本选取、搜索、链接点击、表单编辑或密码输入界面。
@@ -82,23 +153,23 @@ Markdown 中单独一行写 `![说明](images/photo.png)` 即可自动显示本�
 源图片最多 32 MiB、边长 16384、64M 像素；PDF 最多 64 MiB。
 静态图/PDF 下采样到最长边 2048，GIF 到 1024；放大不重新解码原始分辨率，极高倍率会变模糊。
 GIF 最多 120 帧、总 RGBA 64 MiB，保留帧延时及有限/无限循环；超限会拒绝，不静默截短。
-每个 Neovim 同时一个后台解码进程，20 秒超时、768 MiB 进程内存上限；它不是安全沙箱。
+每个 Neovim 的图片和公式各最多一个后台进程，20 秒超时、每进程 768 MiB 内存上限；它不是安全沙箱。
 每个终端私有磁盘缓存最多 256 MiB，Neovim 最多缓存 8 个资源页，单视口最多 8 个资源，
 渲染工作线程缓存 128 MiB。终端传输的是私有资源 ID，不把大文件反复塞进控制序列。
 超限/损坏文件显示错误或保留链接源码。PDF 和大文件解码不会阻塞终端 UI。
 
 图片随 Neovim 分屏、滚动、终端缩放与浮动重新定位，按窗口边界裁剪。
-链接进入编辑模式时露出源码，退出 Neovim 后移除覆盖层并释放会话渲染缓存。
+光标进入链接时露出源码，退出 Neovim 后移除覆盖层并释放会话渲染缓存。
 外部修改文件后用 `:LumenRefresh` 重新读取；部分滚出视口的 Markdown 图片按虚拟行裁剪。
-新版本使用独立的 `nvim-0.5` 配置目录，不覆盖旧版中你修改过的配置。
+新版本使用独立的 `nvim-0.6` 配置目录，不覆盖旧版中你修改过的配置。
 
 ## 你的 LazyVim 配置
 
 本版导入了你提供的 `Desktop\nvim` 中的 Lua 配置和锁文件；没有复制聊天记录、
 `.omo`、`.codegraph`、备份目录或其他历史。原文件夹和稳定版均不修改。
 34 个插件源码按你的锁文件固定版本随包提供，第一次启动不需要下载插件。
-首次运行会将配置复制到 `%LOCALAPPDATA%\LumenIced\nvim-0.5\config\lumen-iced`；
-可以编辑这个副本，后续启动不会覆盖已有文件。数据、缓存也位于同一 `nvim-0.5` 目录。
+首次运行会将配置复制到 `%LOCALAPPDATA%\LumenIced\nvim-0.6\config\lumen-iced`；
+可以编辑这个副本，后续启动不会覆盖已有文件。数据、缓存也位于同一 `nvim-0.6` 目录。
 保留 `kj` 退出插入、`gh/gl` 行首尾、`<Space>ft` Neovim 内部浮动终端等个人键位。
 
 Windows 适配：使用随包 win32yank 剪贴板；不强制启动 Linux 的 `clangd-18`；
@@ -144,7 +215,7 @@ cargo build --release --locked --manifest-path native/Cargo.toml
 先打包生成独立原生运行目录（其中含原生 Neovim 插件），开发运行使用该目录：
 
 ```powershell
-native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.5.0-windows-x64
+native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.7.4-windows-x64
 ```
 
 可选参数：`--cwd DIR`、`--state-file FILE`。验收参数 `--self-test NEW_DIR` 只接受一个
@@ -154,16 +225,16 @@ native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.5.0-windows-x
 建议用等待 GUI 进程结束并校验报告的入口，例如：
 
 ```powershell
-node native/scripts/smoke.mjs native/target/release/lumen-iced.exe ../Lumen-Iced-0.5.0-windows-x64 ../../work/iced-acceptance-new
+node native/scripts/smoke.mjs ../Lumen-Iced-0.7.4-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.4-windows-x64 ../../work/iced-acceptance-new
 ```
 
 打包是独立操作，拒绝覆盖已有发布目录：
 
 ```powershell
-node native/scripts/package.mjs ../Lumen-0.10.0-windows-x64 ../Lumen-Iced-0.5.0-windows-x64
-node native/scripts/smoke.mjs ../Lumen-Iced-0.5.0-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.5.0-windows-x64 ../../work/iced-acceptance-final
-node native/scripts/verify.mjs ../Lumen-Iced-0.5.0-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.5.0-windows-x64 ../../work/iced-acceptance-final
-node native/scripts/seal.mjs ../Lumen-Iced-0.5.0-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/package.mjs ../Lumen-0.10.0-windows-x64 ../Lumen-Iced-0.7.4-windows-x64
+node native/scripts/smoke.mjs ../Lumen-Iced-0.7.4-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.4-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/verify.mjs ../Lumen-Iced-0.7.4-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.4-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/seal.mjs ../Lumen-Iced-0.7.4-windows-x64 ../../work/iced-acceptance-final
 ```
 
 输出的 SHA-256 清单覆盖便携包文件；`Cargo.lock` 固定原生依赖；原生测试不能替代稳定版测试。

@@ -28,6 +28,86 @@ pub struct Pane {
 mod tests {
     use super::*;
     #[test]
+    #[cfg(windows)]
+    #[ignore = "requires an explicit bundled runtime; records real ConPTY exit latency"]
+    fn real_shell_exit_latency() {
+        use std::time::Instant;
+        let root =
+            PathBuf::from(std::env::var_os("LUMEN_EXIT_TEST_RUNTIME").expect("runtime directory"));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("temp")).unwrap();
+        let mut app = App::new(
+            root,
+            dir.path().to_path_buf(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        let wait = |app: &mut App, condition: &dyn Fn(&App) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while !condition(app) {
+                assert!(Instant::now() < deadline, "Shell fixture timed out");
+                let _ = app.update(Message::Tick);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait(&mut app, &|a| a.panes[&1].core.plain_text().contains("PS "));
+        let mut timings = Vec::new();
+        for mode in ["split", "float", "last"] {
+            let id = if mode == "last" {
+                1
+            } else {
+                let _ = app.update(Message::NewPane(Axis::Vertical));
+                app.next
+            };
+            wait(&mut app, &|a| {
+                a.panes[&id].core.plain_text().contains("PS ")
+            });
+            if mode == "float" {
+                let _ = app.update(Message::Float);
+            }
+            let cache = app.panes[&id]
+                .session
+                .as_ref()
+                .unwrap()
+                .media_dir
+                .path()
+                .to_path_buf();
+            let started = Instant::now();
+            let _ = app.update(Message::Write(id, b"exit\r".to_vec()));
+            wait(&mut app, &|a| !a.panes.contains_key(&id));
+            let ms = started.elapsed().as_secs_f64() * 1000.;
+            println!("EXIT_LATENCY {mode}: {ms:.2} ms");
+            timings.push(serde_json::json!({"kind":mode,"milliseconds":ms}));
+            assert!(ms < 750., "{mode} exit took {ms:.2} ms (budget: 750 ms)");
+            wait(&mut app, &|_| !cache.exists());
+            if mode != "last" {
+                assert!(app.panes[&1].session.is_some());
+            }
+            assert!(!app.workspaces[0].ids().contains(&id));
+        }
+        // Abnormal exits still keep both the final output and exit code visible.
+        let _ = app.update(Message::NewPane(Axis::Vertical));
+        let id = app.next;
+        wait(&mut app, &|a| {
+            a.panes[&id].core.plain_text().contains("PS ")
+        });
+        let _ = app.update(Message::Write(
+            id,
+            b"[Console]::WriteLine('LUMEN_FAILURE_TAIL'); exit 7\r".to_vec(),
+        ));
+        wait(&mut app, &|a| a.panes[&id].session.is_none());
+        assert!(app.panes[&id]
+            .core
+            .plain_text()
+            .contains("LUMEN_FAILURE_TAIL"));
+        assert!(app.panes[&id].error.as_ref().unwrap().contains("Some(7)"));
+        app.remove(id);
+        if let Some(path) = std::env::var_os("LUMEN_EXIT_TEST_REPORT") {
+            std::fs::write(path, serde_json::to_vec_pretty(&timings).unwrap()).unwrap();
+        }
+    }
+
+    #[test]
     fn close_dialog_does_not_retarget_after_process_exit() {
         let mut w = Workspace::new("test".into(), 1);
         w.tree.as_mut().unwrap().split(1, 2, Axis::Vertical);
@@ -176,7 +256,11 @@ impl App {
         self.workspace().focus
     }
     fn remove(&mut self, id: Id) {
-        self.panes.remove(&id);
+        if let Some(pane) = self.panes.remove(&id) {
+            // Remove from the layout now; release the job, media cache and PTY
+            // off the event loop so large previews cannot hold up sibling panes.
+            std::thread::spawn(move || drop(pane));
+        }
         for w in &mut self.workspaces {
             w.remove(id);
         }
@@ -186,7 +270,7 @@ impl App {
     }
     fn write(&mut self, id: Id, bytes: Vec<u8>) {
         if let Some(p) = self.panes.get_mut(&id) {
-            p.core.formulas.clear();
+            // Neovim owns invalidation. Clearing on every key caused visible flashes.
             p.core.term.scroll_display(Scroll::Bottom);
             if let Some(s) = &p.session {
                 if let Err(e) = s.write(bytes) {
@@ -208,6 +292,14 @@ impl App {
             Message::Tick => {
                 let mut closed = vec![];
                 for (&id, pane) in &mut self.panes {
+                    if pane
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.closed.try_recv().is_ok())
+                    {
+                        closed.push(id);
+                        continue;
+                    }
                     pane.core.formulas.poll();
                     pane.core.graphics.tick(std::time::Instant::now());
                     let mut end = None;
@@ -676,7 +768,7 @@ impl App {
         tabs = tabs
             .push(button("+").padding([2, 8]).on_press(Message::NewTab))
             .push(Space::new().width(Length::Fill))
-            .push(text("LUMEN / ICED 0.5 PREVIEW").size(11));
+            .push(text("LUMEN / ICED 0.7.4 PREVIEW").size(11));
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
                 .width(Length::Fill)

@@ -1,4 +1,9 @@
-# Lumen Terminal 0.10.0
+> **Iced 开发分支**：当前原生版为 **0.7.4**，使用 Iced/wgpu，不依赖 WebView。
+> 使用与构建说明见 [native/README.md](native/README.md)，
+> 版本说明见 [docs/ICED_0.7.4_RELEASE.md](docs/ICED_0.7.4_RELEASE.md)。
+> `main` / `v0.10.0` 保留下面的 Tauri 稳定基线；两种版本独立发布，不互相覆盖。
+
+# Lumen Terminal 0.10.0（保留的稳定基线）
 
 真实终端，加上与内容位置对齐的 Web 富媒体层。技术栈：**Tauri 2 + Rust + React / TypeScript + xterm.js**。独立实现，未复制 Wave Terminal 代码。
 

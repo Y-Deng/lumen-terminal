@@ -2,6 +2,8 @@
 local M = { generation = 0 }
 local viewers, cache, order, worker, refresh, closing = {}, {}, {}, nil, nil, false
 local epoch = 0
+local worker_key, worker_path
+local viewer_windows={}
 local uv = vim.uv
 local function changed() M.generation = M.generation + 1; if refresh then refresh() end end
 function M.supported(path) return path:lower():match("%.(.-)$") and vim.tbl_contains({"png","jpg","jpeg","webp","gif","pdf"}, path:lower():match("%.([^.]*)$")) end
@@ -32,17 +34,25 @@ local function unlink(entry)
     if id and id:match("^asset%-%w+%.lmp$") then uv.fs_unlink(vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR,id)) end
   end
 end
+local function label(v, message)
+  local pages=v.pages or "?"
+  local keys=v.pdf and "n/p PgDn/PgUp:page  gp:jump  +/-:zoom  0:fit" or "+/-:zoom  hjkl:pan  0:fit  Space:pause"
+  return "Page "..v.page.."/"..pages.." | "..math.floor(v.zoom*100).."% | "..(message or keys)
+end
+local function set_status(buf,v,message)
+  local text=label(v,message)
+  if v.status~=text then
+    v.status=text;local readonly=vim.bo[buf].readonly;vim.bo[buf].readonly=false;vim.bo[buf].modifiable=true
+    vim.api.nvim_buf_set_lines(buf,1,2,false,{text})
+    vim.bo[buf].modified=false;vim.bo[buf].modifiable=false;vim.bo[buf].readonly=readonly
+  end
+end
 local function status(real, page, entry)
   for buf,v in pairs(viewers) do
     if vim.api.nvim_buf_is_valid(buf) and v.path == real and v.page == page then
       local info=entry.result and entry.result.info
-      local label=entry.error or (info and ("Page " .. info.page .. "/" .. info.pages .. " | " .. info.source_width .. "x" .. info.source_height .. " | +/- zoom, hjkl pan, 0 fit, Space pause, [/] page"))
-      v.info=info
-      if label and v.status ~= label then
-        v.status=label;vim.bo[buf].modifiable=true
-        vim.api.nvim_buf_set_lines(buf,1,2,false,{label})
-        vim.bo[buf].modified=false;vim.bo[buf].modifiable=false
-      end
+      if info then v.info=info;v.pages=info.pages;v.display=entry.result;v.display_page=page end
+      set_status(buf,v,entry.error or (not info and ("Loading..."..(v.display_page and " showing page "..v.display_page or "")) or nil))
     end
   end
 end
@@ -51,22 +61,39 @@ function M.load(path, directory, page)
   if not real then return nil, err end
   local key = real .. "\0" .. (page or 1)
   if cache[key] then status(real,page or 1,cache[key]); return cache[key].result, cache[key].error end
-  if worker then return nil, "Loading preview..." end
+  if worker then status(real,page or 1,{});return nil, "Loading preview..." end
   if not vim.env.LUMEN_MEDIA_DIR then status(real,page or 1,{error="Run Neovim inside Lumen Iced"}); return nil, "Run Neovim inside Lumen Iced" end
   local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media.exe")
   if vim.fn.executable(helper) == 0 then status(real,page or 1,{error="Missing lumen-media.exe; extract the full package"}); return nil, "Missing lumen-media.exe; extract the full package" end
   local entry = {}; cache[key] = entry
+  status(real,page or 1,entry)
+  worker_key=key;worker_path=real
   local request_epoch = epoch
   worker = vim.system({helper, real, tostring(page or 1)}, {text=true, timeout=21000}, function(result)
     vim.schedule(function()
-      if request_epoch == epoch then worker = nil end
+      if request_epoch == epoch then worker = nil;worker_key=nil;worker_path=nil end
       local ok, decoded = pcall(vim.json.decode, result.stdout or "")
       if ok and decoded and decoded.id and decoded.id:match("^asset%-%w+%.lmp$") and decoded.info and result.code == 0 then
         entry.result = decoded
       else entry.error = ok and decoded and decoded.error or "Preview decoder failed or timed out" end
       if closing or request_epoch ~= epoch then unlink(entry); return end
       order[#order+1] = key
-      while #order > 8 do local old=table.remove(order,1); unlink(cache[old]); cache[old]=nil end
+      while #order > 8 do
+        local victim
+        for n,old in ipairs(order) do
+          local pinned=false
+          for _,v in pairs(viewers) do if cache[old] and cache[old].result==v.display then pinned=true end end
+          if not pinned and old~=key then victim=n;break end
+        end
+        -- Hidden viewer buffers must not pin an unbounded number of pages.
+        if not victim then for n,old in ipairs(order) do if old~=key then victim=n;break end end end
+        if not victim then break end
+        local old=table.remove(order,victim)
+        for _,v in pairs(viewers) do
+          if cache[old] and cache[old].result==v.display then v.display=nil;v.display_page=nil end
+        end
+        unlink(cache[old]);cache[old]=nil
+      end
       status(real,page or 1,entry)
       changed()
     end)
@@ -74,22 +101,43 @@ function M.load(path, directory, page)
   return nil, "Loading preview..."
 end
 function M.viewer(buf) return viewers[buf] end
+function M.display(buf) local v=viewers[buf];return v and v.display end
 function M.block(buf)
   local v = viewers[buf]
   if v then return {kind="image",first=3,last=3,path=v.path,direct=true,page=v.page} end
 end
 local function adjust(what, value)
-  local v = viewers[vim.api.nvim_get_current_buf()]
+  local buf=vim.api.nvim_get_current_buf()
+  local v = viewers[buf]
   if what == "zoom" then
     if v then v.zoom=math.max(0.25,math.min(8,value)); v.x=0;v.y=0
     else vim.b.lumen_image_zoom=math.max(0.25,math.min(4,value)) end
   elseif v and what == "pan" then v.x=math.max(0,math.min(1,v.x+value[1]));v.y=math.max(0,math.min(1,v.y+value[2]))
   elseif v and what == "pause" then v.paused=not v.paused
   elseif v and what == "page" then
-    local target=value == "next" and v.page+1 or (value == "prev" and v.page-1 or tonumber(value))
-    if target and target%1==0 and target>=1 and target<=1000000 and (not v.info or target<=v.info.pages) then v.page=target else vim.notify("Lumen: PDF page is out of range",vim.log.levels.WARN) end
+    local target=value == "next" and v.page+vim.v.count1 or (value == "prev" and v.page-vim.v.count1 or tonumber(value))
+    if target and target%1==0 and target>=1 and target<=1000000 and (not v.pages or target<=v.pages) then
+      if target~=v.page then
+        v.page=target;v.x=0;v.y=0
+        -- Rapid paging keeps only the latest request; stale completion cannot replace it.
+        if worker and worker_path==v.path then
+          epoch=epoch+1;worker:kill(9);worker=nil
+          if worker_key and cache[worker_key] and not cache[worker_key].result then cache[worker_key]=nil end
+          worker_key=nil;worker_path=nil
+        end
+        set_status(buf,v,"Loading..."..(v.display_page and " showing page "..v.display_page or ""))
+      end
+    else vim.notify("Lumen: PDF page is out of range",vim.log.levels.WARN) end
   end
+  if v and what~="page" then set_status(buf,v) end
   changed()
+end
+local function navigate(delta)
+  local v=viewers[vim.api.nvim_get_current_buf()]
+  if v and v.pdf and (v.zoom<=1 or (delta>0 and v.y>=1) or (delta<0 and v.y<=0)) then
+    local target=v.page+(delta>0 and vim.v.count1 or -vim.v.count1)
+    if target>=1 and (not v.pages or target<=v.pages) then adjust("page",target) end
+  else adjust("pan",{0,delta*vim.v.count1}) end
 end
 function M.install(callback)
   refresh=callback
@@ -97,20 +145,48 @@ function M.install(callback)
   vim.api.nvim_create_autocmd("BufReadCmd",{group=group,pattern={"*.[pP][nN][gG]","*.[jJ][pP][gG]","*.[jJ][pP][eE][gG]","*.[wW][eE][bB][pP]","*.[gG][iI][fF]","*.[pP][dD][fF]"},callback=function(args)
     local path=vim.api.nvim_buf_get_name(args.buf)
     local real,err=M.resolve(path)
-    viewers[args.buf]={path=real or path,page=1,zoom=1,x=0,y=0,paused=false}
+    viewers[args.buf]={path=real or path,page=1,zoom=1,x=0,y=0,paused=false,pdf=path:lower():match("%.pdf$")~=nil}
     vim.bo[args.buf].modifiable=true
     vim.api.nvim_buf_set_lines(args.buf,0,-1,false,{"Lumen preview: " .. vim.fn.fnamemodify(path,":t"),err or "Loading preview...","[native preview]"})
     vim.bo[args.buf].buftype="nofile";vim.bo[args.buf].bufhidden="hide";vim.bo[args.buf].swapfile=false
     vim.bo[args.buf].filetype="lumenimage";vim.bo[args.buf].modified=false;vim.bo[args.buf].modifiable=false;vim.bo[args.buf].readonly=true
-    local map=function(key,fn) vim.keymap.set("n",key,fn,{buffer=args.buf,silent=true}) end
+    local map=function(key,fn) vim.keymap.set("n",key,fn,{buffer=args.buf,silent=true,nowait=true}) end
     map("+",function() adjust("zoom",viewers[args.buf].zoom*1.25) end)
     map("-",function() adjust("zoom",viewers[args.buf].zoom/1.25) end)
     map("0",function() adjust("zoom",1) end)
-    for key,delta in pairs({h={-0.1,0},j={0,0.1},k={0,-0.1},l={0.1,0},["<Down>"]={0,0.1},["<Up>"]={0,-0.1},["<Left>"]={-0.1,0},["<Right>"]={0.1,0},["<ScrollWheelDown>"]={0,0.1},["<ScrollWheelUp>"]={0,-0.1}}) do map(key,function() adjust("pan",delta) end) end
-    map("<Space>",function() adjust("pause") end)
+    for key,delta in pairs({h={-0.1,0},l={0.1,0},["<Left>"]={-0.1,0},["<Right>"]={0.1,0}}) do map(key,function() adjust("pan",delta) end) end
+    for key,delta in pairs({j=0.1,k=-0.1,["<Down>"]=0.1,["<Up>"]=-0.1,["<ScrollWheelDown>"]=0.1,["<ScrollWheelUp>"]=-0.1}) do map(key,function() navigate(delta) end) end
+    -- Leave Space entirely to the user's leader mappings in PDF buffers.
+    if not viewers[args.buf].pdf then map("<Space>",function() adjust("pause") end) end
     map("]",function() adjust("page","next") end);map("[",function() adjust("page","prev") end)
+    if viewers[args.buf].pdf then
+      for _,key in ipairs({"n","<PageDown>","<C-f>"}) do map(key,function() adjust("page","next") end) end
+      for _,key in ipairs({"p","b","<PageUp>","<C-b>"}) do map(key,function() adjust("page","prev") end) end
+      map("gg",function() adjust("page",1) end)
+      map("G",function() adjust("page",vim.v.count>0 and vim.v.count or viewers[args.buf].pages) end)
+      map("gp",function()
+        local buf=args.buf
+        vim.ui.input({prompt="PDF page: "},function(value)
+          if value and vim.api.nvim_get_current_buf()==buf then adjust("page",value) end
+        end)
+      end)
+    end
     map("q",function() vim.cmd("quit") end)
     changed()
+  end})
+  vim.api.nvim_create_autocmd("BufWinEnter",{group=group,callback=function(a)
+    local win=vim.api.nvim_get_current_win()
+    if viewers[a.buf] then
+      if not viewer_windows[win] then
+        viewer_windows[win]={}
+        for _,key in ipairs({'wrap','number','relativenumber','signcolumn','scrolloff'}) do viewer_windows[win][key]=vim.wo[win][key] end
+      end
+      vim.wo.wrap=false;vim.wo.number=false;vim.wo.relativenumber=false;vim.wo.signcolumn="no";vim.wo.scrolloff=0
+    end
+  end})
+  vim.api.nvim_create_autocmd("BufWinLeave",{group=group,callback=function(a)
+    local win=vim.api.nvim_get_current_win();local saved=viewer_windows[win]
+    if viewers[a.buf] and saved then for key,value in pairs(saved) do vim.wo[win][key]=value end;viewer_windows[win]=nil end
   end})
   vim.api.nvim_create_autocmd("BufWipeout",{group=group,callback=function(a) viewers[a.buf]=nil end})
   vim.api.nvim_create_autocmd("VimLeavePre",{group=group,callback=function()
@@ -121,6 +197,8 @@ end
 function M.reset()
   epoch=epoch+1
   if worker then worker:kill(9); worker=nil end
+  worker_key=nil;worker_path=nil
+  for _,v in pairs(viewers) do v.display=nil;v.display_page=nil end
   for _,entry in pairs(cache) do unlink(entry) end
   cache={};order={};changed()
 end

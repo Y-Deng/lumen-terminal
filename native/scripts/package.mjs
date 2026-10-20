@@ -6,7 +6,7 @@ import {resolve,join,dirname,relative} from 'node:path';
 import {sourceFingerprint} from './integrity.mjs';
 const root=resolve(import.meta.dirname,'../..');
 const source=resolve(process.argv[2]??join(root,'../Lumen-0.10.0-windows-x64'));
-const destination=resolve(process.argv[3]??join(root,'../Lumen-Iced-0.5.0-windows-x64'));
+const destination=resolve(process.argv[3]??join(root,'../Lumen-Iced-0.7.4-windows-x64'));
 const exe=resolve(process.argv[4]??join(root,'native/target/release/lumen-iced.exe'));
 const plugins=resolve(process.argv[5]??join(root,'../../work/iced03-plugins'));
 const launcher=join(root,'native/target/release/lumen-nvim.exe');
@@ -48,5 +48,5 @@ await writeFile(join(destination,'third-party/native-inventory.json'),JSON.strin
 const hashes={};
 async function visit(dir){for(const e of await readdir(dir,{withFileTypes:true})){const file=join(dir,e.name);if(e.isDirectory())await visit(file);else if(e.isFile())hashes[relative(destination,file).replaceAll('\\','/')]=createHash('sha256').update(await readFile(file)).digest('hex');}}
 await visit(destination);
-await writeFile(join(destination,'manifest.json'),JSON.stringify({version:'0.5.0',channel:'iced-native-preview',platform:'windows-x64',backend:'Iced/wgpu + MiTeX/Typst; no WebView',stableRuntimeVersion:'0.10.0',sourceSha256:await sourceFingerprint(),files:hashes},null,2));
+await writeFile(join(destination,'manifest.json'),JSON.stringify({version:'0.7.4',channel:'iced-native-preview',platform:'windows-x64',backend:'Iced/wgpu + MiTeX/Typst; no WebView',stableRuntimeVersion:'0.10.0',sourceSha256:await sourceFingerprint(),files:hashes},null,2));
 console.log(JSON.stringify({destination,fileCount:Object.keys(hashes).length,exeSha256:hashes['Lumen-Iced.exe']}));

@@ -1,5 +1,8 @@
 use crate::{app::Message, core::Core, layout::Id};
-use alacritty_terminal::{term::cell::Flags, vte::ansi::CursorShape};
+use alacritty_terminal::{
+    term::cell::{Cell, Flags},
+    vte::ansi::CursorShape,
+};
 use iced::advanced::Renderer as _;
 use iced::{
     advanced::{
@@ -256,53 +259,21 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     );
                 }
                 if cell.c == ' '
+                    || self.core.formulas.hides_cell(cell.c, cell.fg)
                     || cell
                         .flags
                         .intersects(Flags::WIDE_CHAR_SPACER | Flags::HIDDEN)
                 {
                     continue;
                 }
-                let mut value = cell.c.to_string();
-                if let Some(extra) = cell.zerowidth() {
-                    value.extend(extra);
-                }
-                let font = Font {
-                    family: iced::font::Family::Name("Cascadia Mono"),
-                    weight: if cell.flags.contains(Flags::BOLD) {
-                        iced::font::Weight::Bold
-                    } else {
-                        iced::font::Weight::Normal
-                    },
-                    ..Font::MONOSPACE
-                };
-                let width = if cell.flags.contains(Flags::WIDE_CHAR) {
-                    CELL_W * 2.
-                } else {
-                    CELL_W
-                };
-                renderer.fill_text(
-                    text::Text {
-                        content: value,
-                        bounds: Size::new(width + 1., CELL_H),
-                        size: 14.into(),
-                        line_height: text::LineHeight::Absolute(CELL_H.into()),
-                        font,
-                        align_x: text::Alignment::Left,
-                        align_y: alignment::Vertical::Top,
-                        shaping: text::Shaping::Advanced,
-                        wrapping: text::Wrapping::None,
-                    },
-                    Point::new(x, y),
-                    fg,
-                    clip,
-                );
+                draw_glyph(renderer, cell, Point::new(x, y), fg, clip);
                 if cell.flags.contains(Flags::UNDERLINE) {
                     renderer.fill_quad(
                         renderer::Quad {
                             bounds: Rectangle {
                                 x,
                                 y: y + CELL_H - 2.,
-                                width,
+                                width: cell_width(cell),
                                 height: 1.,
                             },
                             ..Default::default()
@@ -314,79 +285,95 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         });
         draw_images(renderer, false);
         if content.display_offset == 0 {
-            for overlay in &self.core.formulas.overlays {
+            for placement in self.core.formulas.placements(&self.core.term) {
+                let overlay = placement.overlay;
                 let i = &overlay.item;
                 let area = Rectangle {
-                    x: origin.x + i.col as f32 * CELL_W,
-                    y: origin.y + i.row as f32 * CELL_H,
+                    x: origin.x + placement.col as f32 * CELL_W,
+                    y: origin.y + placement.row as f32 * CELL_H,
                     width: i.width as f32 * CELL_W,
-                    height: i.height as f32 * CELL_H,
+                    height: placement.height as f32 * CELL_H,
                 };
-                let Some(math_clip) = area.intersection(&grid_clip) else {
+                let slice = Rectangle {
+                    x: origin.x + placement.clip_col as f32 * CELL_W,
+                    y: area.y - placement.above as f32 * CELL_H,
+                    width: placement.clip_width as f32 * CELL_W,
+                    height: area.height + placement.above as f32 * CELL_H,
+                };
+                let Some(math_clip) = slice.intersection(&grid_clip) else {
                     continue;
                 };
-                let raster = &overlay.raster;
-                if i.kind == "image" && i.content_rows > 0 {
-                    let full_height = i.content_rows as f32 * CELL_H;
-                    let fit = ((area.width - 12.) / raster.width as f32)
-                        .min((full_height - 6.) / raster.height as f32);
-                    let scale = if i.viewer { fit * i.zoom } else { fit.min(1.) };
-                    if scale <= 0. {
+                for math_clip in preview_clips(math_clip, origin, i.clips.as_deref()) {
+                    let raster = &overlay.raster;
+                    if i.kind == "image" && i.content_rows > 0 {
+                        let full_height = i.content_rows as f32 * CELL_H;
+                        let fit = ((area.width - 12.) / raster.width as f32)
+                            .min((full_height - 6.) / raster.height as f32);
+                        let scale = if i.viewer { fit * i.zoom } else { fit.min(1.) };
+                        if scale <= 0. {
+                            continue;
+                        }
+                        let w = raster.width as f32 * scale;
+                        let h = raster.height as f32 * scale;
+                        let x = area.x + 6. + (area.width - 12. - w).min(0.) * i.pan_x;
+                        let y = area.y - i.clip_top as f32 * CELL_H
+                            + 3.
+                            + (full_height - 6. - h).min(0.) * i.pan_y;
+                        renderer.with_layer(math_clip, |renderer| {
+                            renderer.fill_quad(
+                                renderer::Quad {
+                                    bounds: area,
+                                    ..Default::default()
+                                },
+                                overlay.background,
+                            );
+                            renderer.draw_image(
+                                image::Image::new(raster.handle.clone()),
+                                Rectangle {
+                                    x,
+                                    y,
+                                    width: w,
+                                    height: h,
+                                },
+                                math_clip,
+                            );
+                        });
                         continue;
                     }
-                    let w = raster.width as f32 * scale;
-                    let h = raster.height as f32 * scale;
-                    let x = area.x + 6. + (area.width - 12. - w).min(0.) * i.pan_x;
-                    let y = area.y - i.clip_top as f32 * CELL_H
-                        + 3.
-                        + (full_height - 6. - h).min(0.) * i.pan_y;
+                    let Some(raster_bounds) = measured_preview_bounds(
+                        Rectangle {
+                            // A partial row reservation clips the image; it must not
+                            // change the font size or vertically re-center the fragment.
+                            height: if i.raster_scale.is_some() {
+                                i.height as f32 * CELL_H
+                            } else {
+                                area.height
+                            },
+                            ..area
+                        },
+                        Size::new(raster.width as f32, raster.height as f32),
+                        &i.kind,
+                        i.inline,
+                        i.raster_scale,
+                        i.baseline,
+                    ) else {
+                        continue;
+                    };
                     renderer.with_layer(math_clip, |renderer| {
                         renderer.fill_quad(
                             renderer::Quad {
-                                bounds: area,
+                                bounds: slice,
                                 ..Default::default()
                             },
                             overlay.background,
                         );
                         renderer.draw_image(
                             image::Image::new(raster.handle.clone()),
-                            Rectangle {
-                                x,
-                                y,
-                                width: w,
-                                height: h,
-                            },
+                            raster_bounds,
                             math_clip,
                         );
                     });
-                    continue;
                 }
-                let pad = if i.inline { 1. } else { 6. };
-                let scale = ((area.width - pad * 2.) / raster.width as f32)
-                    .min((area.height - if i.inline { 2. } else { 6. }) / raster.height as f32)
-                    .min(1.);
-                if scale <= 0. {
-                    continue;
-                }
-                renderer.with_layer(math_clip, |renderer| {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds: area,
-                            ..Default::default()
-                        },
-                        overlay.background,
-                    );
-                    renderer.draw_image(
-                        image::Image::new(raster.handle.clone()),
-                        Rectangle {
-                            x: area.x + pad,
-                            y: area.y + (area.height - raster.height as f32 * scale) / 2.,
-                            width: raster.width as f32 * scale,
-                            height: raster.height as f32 * scale,
-                        },
-                        math_clip,
-                    );
-                });
             }
         }
         if self.focused
@@ -394,18 +381,50 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
             && content.cursor.shape != CursorShape::Hidden
         {
             let p = content.cursor.point;
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle {
-                        x: origin.x + p.column.0 as f32 * CELL_W,
-                        y: origin.y + p.line.0 as f32 * CELL_H,
-                        width: 2.,
-                        height: CELL_H,
-                    },
-                    ..Default::default()
-                },
-                Color::from_rgb8(168, 215, 181),
+            let cell = &self.core.term.grid()[p];
+            let position = Point::new(
+                origin.x + p.column.0 as f32 * CELL_W,
+                origin.y + p.line.0 as f32 * CELL_H,
             );
+            let area = Rectangle::new(position, Size::new(cell_width(cell), CELL_H));
+            if let Some(bounds) = cursor_bounds(content.cursor.shape, area) {
+                let bg = if content.selection.as_ref().is_some_and(|s| s.contains(p)) {
+                    Color::from_rgb8(58, 83, 74)
+                } else if cell.flags.contains(Flags::INVERSE) {
+                    self.core.color(cell.fg)
+                } else {
+                    self.core.color(cell.bg)
+                };
+                let (fill, ink) = cursor_colors(bg);
+                // Keep the cursor steady and above media, but strictly within its pane.
+                // Application hide/show and shape requests still take precedence.
+                renderer.with_layer(grid_clip, |renderer| {
+                    let hollow = content.cursor.shape == CursorShape::HollowBlock;
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: iced::Border {
+                                width: if hollow { 2. } else { 0. },
+                                color: fill,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        },
+                        if hollow { Color::TRANSPARENT } else { fill },
+                    );
+                    // An opaque block must redraw its glyph, not erase the character.
+                    // Reuse the normal shaping path for CJK and combining characters.
+                    if content.cursor.shape == CursorShape::Block
+                        && cell.c != ' '
+                        && !self.core.formulas.hides_cell(cell.c, cell.fg)
+                        && !cell
+                            .flags
+                            .intersects(Flags::WIDE_CHAR_SPACER | Flags::HIDDEN)
+                    {
+                        draw_glyph(renderer, cell, position, ink, grid_clip);
+                    }
+                });
+            }
         }
     }
     fn mouse_interaction(
@@ -426,5 +445,379 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
 impl<'a> From<TerminalView<'a>> for Element<'a, Message> {
     fn from(value: TerminalView<'a>) -> Self {
         Element::new(value)
+    }
+}
+
+/// Position against Neovim's full text area, not the visible clip: clipping or
+/// scrolling must not recenter a raster. Inline slots and legacy images retain
+/// their original left alignment; a display equation includes its rendered tag.
+pub(crate) fn rich_preview_bounds(
+    area: Rectangle,
+    raster: Size,
+    kind: &str,
+    inline: bool,
+    raster_scale: Option<f32>,
+) -> Option<Rectangle> {
+    if raster.width <= 0. || raster.height <= 0. {
+        return None;
+    }
+    let pad = if inline { 1. } else { 6. };
+    let scale =
+        ((area.width - pad * 2.) / raster.width).min(raster_scale.unwrap_or_else(|| {
+            ((area.height - if inline { 2. } else { 6. }) / raster.height).min(1.)
+        }));
+    if scale <= 0. {
+        return None;
+    }
+    let width = raster.width * scale;
+    let height = raster.height * scale;
+    Some(Rectangle {
+        x: area.x
+            + if kind == "math" && !inline {
+                (area.width - width) / 2.
+            } else {
+                pad
+            },
+        y: area.y + (area.height - height) / 2.,
+        width,
+        height,
+    })
+}
+
+/// Match the prose baseline, not the center of the allocated padding. Extending
+/// or clipping a reservation must never move or resize the glyphs.
+pub(crate) fn measured_preview_bounds(
+    area: Rectangle,
+    raster: Size,
+    kind: &str,
+    inline: bool,
+    raster_scale: Option<f32>,
+    baseline: Option<f32>,
+) -> Option<Rectangle> {
+    let mut bounds = rich_preview_bounds(area, raster, kind, inline, raster_scale)?;
+    if inline && kind == "math" {
+        if let Some(baseline) = baseline {
+            bounds.y = area.y + TEXT_BASELINE - baseline * bounds.height / raster.height;
+        }
+    }
+    Some(bounds)
+}
+
+pub(crate) const TEXT_BASELINE: f32 = 15.;
+
+fn preview_clips(
+    clip: Rectangle,
+    origin: Point,
+    regions: Option<&[crate::formula::ClipRect]>,
+) -> Vec<Rectangle> {
+    let Some(regions) = regions else {
+        return vec![clip];
+    };
+    regions
+        .iter()
+        .filter_map(|r| {
+            clip.intersection(&Rectangle {
+                x: origin.x + r.col as f32 * CELL_W,
+                y: origin.y + r.row as f32 * CELL_H,
+                width: r.width as f32 * CELL_W,
+                height: r.height as f32 * CELL_H,
+            })
+        })
+        .collect()
+}
+
+fn cell_width(cell: &Cell) -> f32 {
+    CELL_W
+        * if cell.flags.contains(Flags::WIDE_CHAR) {
+            2.
+        } else {
+            1.
+        }
+}
+
+fn draw_glyph(
+    renderer: &mut Renderer,
+    cell: &Cell,
+    position: Point,
+    color: Color,
+    clip: Rectangle,
+) {
+    let mut value = cell.c.to_string();
+    if let Some(extra) = cell.zerowidth() {
+        value.extend(extra);
+    }
+    renderer.fill_text(
+        text::Text {
+            content: value,
+            bounds: Size::new(cell_width(cell) + 1., CELL_H),
+            size: 14.into(),
+            line_height: text::LineHeight::Absolute(CELL_H.into()),
+            font: Font {
+                family: iced::font::Family::Name("Cascadia Mono"),
+                weight: if cell.flags.contains(Flags::BOLD) {
+                    iced::font::Weight::Bold
+                } else {
+                    iced::font::Weight::Normal
+                },
+                ..Font::MONOSPACE
+            },
+            align_x: text::Alignment::Left,
+            align_y: alignment::Vertical::Top,
+            shaping: text::Shaping::Advanced,
+            wrapping: text::Wrapping::None,
+        },
+        position,
+        color,
+        clip,
+    );
+}
+
+fn cursor_bounds(shape: CursorShape, cell: Rectangle) -> Option<Rectangle> {
+    Some(match shape {
+        CursorShape::Hidden => return None,
+        CursorShape::Block | CursorShape::HollowBlock => cell,
+        CursorShape::Beam => Rectangle { width: 3., ..cell },
+        CursorShape::Underline => Rectangle {
+            y: cell.y + cell.height - 3.,
+            height: 3.,
+            ..cell
+        },
+    })
+}
+
+fn luminance(color: Color) -> f32 {
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn cursor_colors(background: Color) -> (Color, Color) {
+    let amber = Color::from_rgb8(255, 216, 102);
+    let dark = Color::from_rgb8(20, 24, 27);
+    if contrast(amber, background) >= contrast(dark, background) {
+        (amber, dark)
+    } else {
+        (dark, amber)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_baseline_is_stable_across_padding_clipping_and_panes() {
+        for (height, baseline) in [
+            (23., 20.8197),
+            (28., 20.8197),
+            (57., 37.517),
+            (73., 43.0466),
+        ] {
+            for (x, y, width) in [(0., 40., 600.), (580., 60., 360.), (240., -20., 500.)] {
+                for rows in [3., 7.] {
+                    let area = Rectangle::new(Point::new(x, y), Size::new(width, rows * CELL_H));
+                    let b = measured_preview_bounds(
+                        area,
+                        Size::new(200., height),
+                        "math",
+                        true,
+                        Some(2. / 3.),
+                        Some(baseline),
+                    )
+                    .unwrap();
+                    assert!((b.y + baseline * 2. / 3. - (y + TEXT_BASELINE)).abs() < 0.0001);
+                    assert!((b.height - height * 2. / 3.).abs() < 0.0001);
+                    assert!(b.y >= y - CELL_H && b.y + b.height <= y + rows * CELL_H);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn popup_clips_keep_previews_outside_occluded_cells() {
+        use crate::formula::ClipRect;
+        let clip = Rectangle::new(Point::new(4., 4.), Size::new(900., 400.));
+        let regions = [
+            ClipRect {
+                row: 0,
+                col: 0,
+                width: 30,
+                height: 20,
+            },
+            ClipRect {
+                row: 0,
+                col: 70,
+                width: 30,
+                height: 20,
+            },
+        ];
+        let visible = preview_clips(clip, Point::new(4., 4.), Some(&regions));
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0].width, 270.);
+        assert_eq!(visible[1].x, 634.);
+        assert!(preview_clips(clip, Point::ORIGIN, Some(&[])).is_empty());
+        assert_eq!(preview_clips(clip, Point::ORIGIN, None), vec![clip]);
+    }
+
+    #[test]
+    fn math_em_is_independent_of_formula_height_and_reserved_rows() {
+        // Short symbol, radical and tall sum share exactly the same pixel scale.
+        for (width, height) in [(30.0_f32, 24.0_f32), (320., 46.), (610., 90.)] {
+            let scale = 2. / 3.;
+            let rows = ((height * scale + 2.) / CELL_H).ceil();
+            for extra in [0., 3.] {
+                let area = Rectangle::new(
+                    Point::ORIGIN,
+                    Size::new(
+                        ((width * scale + 2.) / CELL_W).ceil() * CELL_W,
+                        (rows + extra) * CELL_H,
+                    ),
+                );
+                let bounds =
+                    rich_preview_bounds(area, Size::new(width, height), "math", true, Some(scale))
+                        .unwrap();
+                assert!((bounds.width / width - scale).abs() < 0.0001);
+                assert!((bounds.height / height - scale).abs() < 0.0001);
+                assert!(bounds.y >= area.y && bounds.y + bounds.height <= area.height);
+            }
+        }
+    }
+
+    #[test]
+    fn clipped_measured_math_keeps_its_font_size() {
+        let area = Rectangle::new(Point::new(10., -20.), Size::new(500., 80.));
+        let bounds =
+            rich_preview_bounds(area, Size::new(500., 90.), "math", true, Some(2. / 3.)).unwrap();
+        let clip = Rectangle::new(Point::new(10., 0.), Size::new(500., 20.));
+        assert_eq!(bounds.height, 60.);
+        assert!(bounds.intersection(&clip).is_some());
+        assert_eq!(bounds.y, -10.);
+    }
+
+    #[test]
+    fn display_math_centers_within_each_text_window_after_resize() {
+        // Full window, two Neovim splits, and a narrower floating terminal.
+        for (x, width) in [(67., 1368.), (67., 648.), (787., 648.), (220., 450.)] {
+            let area = Rectangle {
+                x,
+                y: 40.,
+                width,
+                height: 100.,
+            };
+            let bounds =
+                rich_preview_bounds(area, Size::new(240., 64.), "math", false, None).unwrap();
+            assert_eq!(bounds.center_x(), area.center_x());
+            assert_eq!(bounds.center_y(), area.center_y());
+            assert_eq!(bounds.size(), Size::new(240., 64.));
+        }
+    }
+
+    #[test]
+    fn inline_math_and_legacy_images_keep_their_left_alignment() {
+        let area = Rectangle::new(Point::new(60., 40.), Size::new(500., 100.));
+        for (kind, inline, padding) in [("math", true, 1.), ("image", false, 6.)] {
+            let bounds =
+                rich_preview_bounds(area, Size::new(120., 40.), kind, inline, None).unwrap();
+            assert_eq!(bounds.x, area.x + padding);
+            assert_eq!(bounds.center_y(), area.center_y());
+            assert_eq!(bounds.size(), Size::new(120., 40.));
+        }
+    }
+
+    #[test]
+    fn wide_display_math_scales_inside_its_own_pane() {
+        let area = Rectangle::new(Point::new(787., 40.), Size::new(648., 100.));
+        let bounds =
+            rich_preview_bounds(area, Size::new(1272., 100.), "math", false, None).unwrap();
+        assert_eq!(bounds.center_x(), area.center_x());
+        assert_eq!(bounds.x, area.x + 6.);
+        assert_eq!(bounds.width, area.width - 12.);
+        assert_eq!(bounds.height, 50.);
+        assert_eq!(bounds.center_y(), area.center_y());
+        assert!(rich_preview_bounds(
+            Rectangle::default(),
+            Size::new(100., 40.),
+            "math",
+            false,
+            None
+        )
+        .is_none());
+        assert!(rich_preview_bounds(area, Size::ZERO, "math", false, None).is_none());
+    }
+
+    #[test]
+    fn clipped_display_math_does_not_shift_to_the_clip_center() {
+        let area = Rectangle::new(Point::new(67., -20.), Size::new(648., 100.));
+        let bounds = rich_preview_bounds(area, Size::new(240., 80.), "math", false, None).unwrap();
+        let clip = Rectangle::new(Point::new(67., 0.), Size::new(400., 60.));
+        let visible = bounds.intersection(&clip).unwrap();
+        assert_eq!(bounds.center_x(), area.center_x());
+        assert_eq!(bounds.y, -10.);
+        assert_eq!(visible.x, bounds.x);
+        assert_eq!(visible.y, 0.);
+        assert!(visible.width < bounds.width);
+    }
+
+    #[test]
+    fn cursor_shapes_have_distinct_visible_geometry() {
+        let cell = Rectangle::new(Point::new(13., 24.), Size::new(CELL_W, CELL_H));
+        assert_eq!(cursor_bounds(CursorShape::Block, cell), Some(cell));
+        assert_eq!(cursor_bounds(CursorShape::HollowBlock, cell), Some(cell));
+        assert_eq!(
+            cursor_bounds(CursorShape::Beam, cell),
+            Some(Rectangle { width: 3., ..cell })
+        );
+        assert_eq!(
+            cursor_bounds(CursorShape::Underline, cell),
+            Some(Rectangle {
+                y: 41.,
+                height: 3.,
+                ..cell
+            })
+        );
+    }
+
+    #[test]
+    fn wide_character_block_and_underline_cover_both_cells() {
+        let mut cell = Cell::default();
+        cell.flags.insert(Flags::WIDE_CHAR);
+        let area = Rectangle::new(Point::ORIGIN, Size::new(cell_width(&cell), CELL_H));
+        for shape in [CursorShape::Block, CursorShape::Underline] {
+            assert_eq!(cursor_bounds(shape, area).unwrap().width, CELL_W * 2.);
+        }
+        assert_eq!(cursor_bounds(CursorShape::Beam, area).unwrap().width, 3.);
+    }
+
+    #[test]
+    fn application_hidden_cursor_has_no_geometry() {
+        assert_eq!(
+            cursor_bounds(CursorShape::Hidden, Rectangle::default()),
+            None
+        );
+    }
+
+    #[test]
+    fn cursor_and_its_glyph_contrast_on_dark_light_and_colored_backgrounds() {
+        for bg in [
+            Color::BLACK,
+            Color::WHITE,
+            Color::from_rgb8(255, 216, 102),
+            Color::from_rgb8(120, 120, 120),
+            Color::from_rgb8(58, 83, 74),
+        ] {
+            let (fill, ink) = cursor_colors(bg);
+            assert!(contrast(fill, bg) > 3.);
+            assert!(contrast(fill, ink) > 10.);
+        }
     }
 }
