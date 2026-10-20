@@ -15,10 +15,13 @@
   归档记录另作后续提交；交付标识 `iced-linux-wip-20261020-r1`，见 E11。
 - 中断前的 Windows cargo check 已结束并成功取回结果，不需继续轮询旧 session。
 - Linux 尚未编译、运行或打包。不要在对话里声称“Linux 已支持”。
+- 后续主线调整见 E12：`main` 已是 Iced，`deprecated-tauri` 是弃用归档；
+  Linux 同步主线文档，但未并入主线。原 WIP 标签不移动，实际 HEAD 需实时查询。
 
 ## 2. 不能破坏的内容
 
-1. 保持 `main/v0.10.0`、`iced-native/iced-v0.7.6` 和旧运行包不变；不 force-push、不移动旧标签。
+1. 保留 `deprecated-tauri`、`v0.10.0`、`iced-native/iced-v0.7.6` 和旧运行包；
+   `main` 现为 Iced 主线，Linux 验证通过前不能合入。不 force-push、不移动旧标签。
 2. 不改用户论文原文；只对项目生成的测试副本操作。
 3. Neovim 默认使用包内运行时、隔离 LazyVim/profile，不读写宿主 Neovim 配置；缺资源明确报错，不静默 fallback。
 4. 保留 Windows 已验证的公式基线、字号、菜单遮挡、源码展开重排和浮窗层逻辑。
@@ -110,6 +113,8 @@ WIP 标签不是正式 Release，也不是 Linux 验收通过；后续发行仍�
 - 富媒体协议：`native/PROTOCOL_V3.md`。
 - Linux 草稿源码与哈希：EVIDENCE E06 和 `docs/evidence/2026-10-20-handoff-checks.json`。
 - 开发快照归档：EVIDENCE E11；恢复命令与精确最终提交见独立备份目录的 `RESTORE.md` / `backup.json`。
+- 主线调整：EVIDENCE E12、`docs/ICED_MAIN_PROMOTION.md`；新增备份
+  `iced-main-promotion-20261020-*` 的完成状态以 `verification.json` 为准。
 - 备份父目录：`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\backups`；
   新目录命名为 `iced-linux-wip-20261020-r1-<最终提交前7位>`，不覆盖旧备份；
   无 `-r1` 的 `...-1b4afe2` 是首次未完整结束的备份，不能当最终备份。
@@ -124,11 +129,13 @@ C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\outputs\lumen-terminal
 
 先完整阅读 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md，再只读核验当前分支、
 HEAD 和未提交/未跟踪文件。预计分支 iced-linux、Windows 基线 c184f22，
-Linux 代码快照 e85e460；交付标识 iced-linux-wip-20261020-r1，以实际结果为准。
+Linux 原始代码快照 e85e460，原归档标签 iced-linux-wip-20261020-r1；
+此后已同步 Iced 主线文档，实际 HEAD 不等于旧标签，请以 Git 结果为准。
 Linux 草稿未完成：Windows cargo check 曾成功，但 Linux 未编译、未运行、未打包。
 本次 WIP 归档包含原 13 个修改和 3 个新增源文件；重新核验是否又有后续未提交改动。
 
-在保留 Windows main/v0.10.0 与 iced-native/iced-v0.7.6 及旧运行包的前提下，
+main 现为 Iced 主线，旧 Tauri 位于 deprecated-tauri/v0.10.0。
+在保留这些归档、iced-native/iced-v0.7.6 和旧运行包的前提下，
 继续完成 Linux 版。用户允许使用 WSL2 测试；先验证 WSL/SSH/WSLg 是否恢复。
 上次 wsl.exe 报 Wsl/E_ACCESSDENIED，wsl-codex 127.0.0.1:22022 超时。
 若仍受阻，准确报告并请求恢复环境，不把静态代码或 Windows 检查当作 Linux 验收。
@@ -139,4 +146,5 @@ Poppler PDF 解码/取消清理、字体与跨平台验收脚本。沿用 Iced/w
 不要修改论文原文或宿主 Neovim 配置。测试通过后才制作独立 Linux 包。
 根据真实执行结果持续更新四份文档；每项结论关联文件、命令、日志、哈希，
 未实现/未测试/失败/阻塞必须明确区分，不得把计划写成完成。
+Linux PR #1 以 main 为目标，未验证前保持草稿，不自动合并。
 ```

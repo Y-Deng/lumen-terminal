@@ -14,12 +14,20 @@ if(git(['status','--porcelain']))throw Error('Commit all work before backup');
 const commit=git(['rev-parse',`${ref}^{commit}`]);
 if(git(['rev-parse','HEAD'])!==commit||git(['branch','--show-current'])!=='iced-linux')throw Error('Check out the exact WIP tip first');
 const baselineRefs={
-  'refs/heads/main':'92188fb7cfb1375719366f198404fbf2f6e0dfdf',
   'refs/heads/iced-native':'c184f22461a493236f8b27b1042d9df60e5bf192',
   'refs/tags/v0.10.0':'6e1c6d997beafb6bd5dc3ee53542addc382d207c',
   'refs/tags/iced-v0.7.6':'13b7689b6954d38422022cf35f9772c35a3db900',
 };
-const expectedRefs={...baselineRefs,'refs/heads/iced-linux':commit,[`refs/tags/${ref}`]:git(['rev-parse',`refs/tags/${ref}`])};
+// main is now Iced. Preserve original releases without freezing future main work.
+git(['merge-base','--is-ancestor','iced-v0.7.6','main']);
+git(['merge-base','--is-ancestor','v0.10.0','deprecated-tauri']);
+git(['diff','--exit-code','v0.10.0','deprecated-tauri','--','.',':(exclude)**/*.md',':(exclude)*.md']);
+const expectedRefs={
+  ...baselineRefs,
+  'refs/heads/main':git(['rev-parse','refs/heads/main']),
+  'refs/heads/deprecated-tauri':git(['rev-parse','refs/heads/deprecated-tauri']),
+  'refs/heads/iced-linux':commit,[`refs/tags/${ref}`]:git(['rev-parse',`refs/tags/${ref}`]),
+};
 const remoteOutput=git(['ls-remote','origin',...Object.keys(expectedRefs),`refs/tags/${ref}^{}`]);
 const remoteRefs=Object.fromEntries(remoteOutput.split(/\r?\n/).filter(Boolean).map(s=>{const [oid,name]=s.split(/\s+/);return [name,oid];}));
 for(const [name,oid] of Object.entries(expectedRefs)){

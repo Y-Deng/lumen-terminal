@@ -193,6 +193,9 @@ Linux Kitty/SIXEL、Linux PDF/进程树清理、Linux 打包和异地备份。
 
 ## E11 — Linux WIP 归档（后续用户授权）
 
+本节记录主线迁移前的真实历史操作；后续 `main` 的 Iced 调整见 E12，
+不可将本节旧分支值当作当前分支政策。
+
 归档标识：`iced-linux-wip-20261020-r1`，目标分支 `iced-linux`。
 这是源码开发快照，不是 Linux 正式 Release，不含 Linux 可执行包；
 Linux 构建、GUI 和端到端验证仍未完成。
@@ -255,3 +258,34 @@ node scripts/backup-development.mjs iced-linux-wip-20261020-r1
 `git-verification.txt`、`RESTORE.md` 是最终实际备份/恢复证据；仅脚本存在不代表运行成功。
 GitHub 上核验的是源码分支和标签，这些 ZIP/bundle 本地备份文件没有作为 Release 资产上传。
 成功的源码恢复检查也不等于 Linux 构建或运行验证。
+
+## E12 — Iced 成为主线，Tauri 弃用归档
+
+2026-10-20，用户明确授权“将 Iced 版本作为主分支，Tauri 版本作为弃用分支”。
+
+已执行：
+
+- GitHub 仓库查询确认默认分支原本为 `main`，无需更改默认分支名。
+- 远端查询确认迁移前 `main=92188fb`、`iced-native=c184f22`、`iced-linux=39ee33a`。
+- `git merge-base --is-ancestor main iced-native` 退出 0；建立 `deprecated-tauri`，
+  仅添加两个文档的弃用说明，提交 `9a3a172`。
+- `git switch main`、`git merge --ff-only iced-native` 成功，加入四个 Markdown
+  主线说明，提交 `877eb08`，annotated tag `iced-main-20261020`。
+- `git diff --exit-code iced-v0.7.6 -- . ':(exclude)**/*.md' ':(exclude)*.md'`
+  退出 0：主线程序、插件、测试、依赖和打包脚本与原 Windows Iced 基线一致。
+- 两个原 Windows ZIP 的 SHA-256 与 E02 / E11 一致。
+- `git push --atomic origin refs/heads/deprecated-tauri:refs/heads/deprecated-tauri
+  refs/heads/main:refs/heads/main refs/tags/iced-main-20261020:refs/tags/iced-main-20261020`
+  退出 0。没有 force push，也没有移动旧标签。
+- 将主线合入 Linux 草稿时，README 和版本策略产生预期的文本冲突；
+  保留 Linux 未验证提示，采用新分支政策解决。没有用 Linux 代码覆盖主线。
+
+同步范围仅为文档和 `backup-development.mjs` 的引用保护规则：改为核对原始
+发布标签、`deprecated-tauri` 的祖先和纯文档差异、`main` 的 Iced 祖先，
+不再要求 `main` 固定指向旧 Tauri。Linux 程序源码应与 `39ee33a` 完全相同。
+
+后续核验：PR #1 调整为 `iced-linux` → `main` 且保持 draft；
+查询远端全部分支/保护标签并从新的 Git bundle 恢复。
+记录位置 `../../backups/iced-main-promotion-20261020-*/verification.json`。
+只有真实成功记录才表示此核验完成，不以本节计划替代结果。
+本次没有重新运行 GUI 或 Linux 构建/测试；Linux 尚未完成验证。

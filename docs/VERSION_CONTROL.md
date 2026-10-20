@@ -1,6 +1,19 @@
 # Version control and recovery
 
-## Stable baseline
+## Current mainline: Iced
+
+As of 2026-10-20, `main` is the native Iced mainline. It was fast-forwarded
+from the Tauri ancestor to the verified Windows Iced 0.7.6 code
+(`c184f22461a493236f8b27b1042d9df60e5bf192`), with documentation-only changes.
+The unfinished Linux port was NOT promoted. See [branch migration](ICED_MAIN_PROMOTION.md).
+
+- Windows runtime: `Lumen-Iced-0.7.6-windows-x64.zip`
+- SHA-256: `94d6c099c69da8a94ccf12dac057c0ced884f0562dc73aa4c7b07903857dc4d8`
+- Historical evidence: 114 native acceptance checks and 87 Rust tests.
+  A branch change does not rerun those tests or establish new platform support.
+- Current build/run entry point: [native/README.md](../native/README.md).
+
+## Deprecated Tauri baseline
 
 `v0.10.0` records the Windows Tauri/React/xterm.js implementation before the
 Iced migration. The existing portable release is preserved byte-for-byte.
@@ -13,13 +26,16 @@ Iced migration. The existing portable release is preserved byte-for-byte.
 
 ## Branch policy
 
-- `main`: stable Tauri baseline and independently reviewed maintenance.
-- `iced-native`: additive native frontend development. Do not replace the stable
-  executable or claim feature parity until native acceptance passes.
-- `iced-linux`: unfinished Linux port based on Windows `iced-v0.7.6`.
-  Tags named `iced-linux-wip-*` are source checkpoints, not validated releases.
-  The inherited Cargo version is not a Linux release announcement. See the root
-  TASK.md, STATUS.md, EVIDENCE.md and HANDOFF.md before continuing work.
+- `main`: default Iced development and maintenance. Do not merge unvalidated
+  Linux work or replace existing release assets merely to update branch names.
+- `iced-native`: retained Windows Iced 0.7.6 baseline; new work targets `main`.
+- `deprecated-tauri`: deprecated Tauri 0.10.0 source plus archival notices.
+  The original commit remains exactly recoverable at `v0.10.0`; do not delete it.
+- `iced-linux`: unfinished Linux port, based on Windows `iced-v0.7.6`.
+  Its draft PR targets `main`; root TASK/STATUS/EVIDENCE/HANDOFF on that branch
+  record incomplete validation and handoff. `iced-linux-wip-*` tags are
+  source checkpoints, not executable releases. The inherited Cargo version
+  is not evidence of a validated Linux release.
 - Annotated release tags are immutable. Never force-push or silently move them.
 - Commit source, lockfiles, tests and documentation. Keep downloaded binaries,
   build output, WebView profiles, credentials and test scratch directories out of Git.
@@ -28,6 +44,13 @@ Iced migration. The existing portable release is preserved byte-for-byte.
   dependencies and runtime distributions retain their existing licenses.
 
 ## Local backups
+
+The following `backup-project.mjs` command remains specifically for the Tauri
+tag. It is not the default Iced build or a Linux validation command.
+The Linux checkpoint helper must protect immutable release tags and the
+deprecated Tauri branch, not require `main` to keep pointing to old Tauri code.
+Historical verification files describe the branch mapping at their recording
+time; this policy supersedes that mapping without rewriting old evidence.
 
 Run `node scripts/backup-project.mjs v0.10.0` from the project root. It refuses a
 dirty tree and creates a new timestamped sibling backup directory. It records:

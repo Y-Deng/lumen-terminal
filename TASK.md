@@ -18,8 +18,8 @@
 
 | 路线 | 代码入口 | 定位 |
 | --- | --- | --- |
-| Windows Tauri 0.10.0 | `src/`、`src-tauri/`；React/xterm.js + Rust/ConPTY | 原始稳定基线，保留 `main` / `v0.10.0` |
-| Windows Iced 0.7.6 | `native/`；Iced/wgpu + alacritty_terminal + portable-pty；MiTeX/Typst 公式图片 | 用户认为已可用；已有本机验收，仍为原生预览发行 |
+| Windows Tauri 0.10.0 | `src/`、`src-tauri/`；React/xterm.js + Rust/ConPTY | 弃用归档 `deprecated-tauri`；原始标签 `v0.10.0` 不变 |
+| Windows Iced 0.7.6 | `native/`；Iced/wgpu + alacritty_terminal + portable-pty；MiTeX/Typst 公式图片 | 当前 `main` 主线；已有本机验收，保留 `iced-native` / `iced-v0.7.6` |
 | Linux Iced 移植 | `iced-linux` 分支中的 `native/` 改动 | 当前开发任务；没有可交付 Linux 包 |
 
 原生模块：`backend.rs` 管理 PTY，`core.rs` 管理终端状态，`graphics.rs` / `animation.rs` 处理图片，`formula.rs` / `anchors.rs` / `tracking.rs` 管理富媒体定位，`widget.rs` 绘制，`layout.rs` / `app.rs` 管理工作区。Neovim 集成位于 `native/integrations/nvim/`。
@@ -41,6 +41,8 @@
 
 本次归档交付：用户已进一步授权将四份总结和现有 Linux 草稿提交到 GitHub，
 建立 WIP 快照和可恢复备份；不继续实现功能、不发布已验证 Linux 版本。
+用户随后授权把 Iced 设为 `main`、Tauri 转为弃用分支；Linux PR 目标同步为 `main`，
+不将未验证 Linux 代码并入主线。调整记录见 EVIDENCE E12。
 
 ## 4. 验收标准
 
