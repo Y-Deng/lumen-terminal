@@ -193,7 +193,7 @@ Linux Kitty/SIXEL、Linux PDF/进程树清理、Linux 打包和异地备份。
 
 ## E11 — Linux WIP 归档（后续用户授权）
 
-归档标识：`iced-linux-wip-20261020`，目标分支 `iced-linux`。
+归档标识：`iced-linux-wip-20261020-r1`，目标分支 `iced-linux`。
 这是源码开发快照，不是 Linux 正式 Release，不含 Linux 可执行包；
 Linux 构建、GUI 和端到端验证仍未完成。
 
@@ -225,7 +225,15 @@ git ls-remote origin refs/heads/iced-linux refs/heads/main refs/heads/iced-nativ
   等于该提交；Windows 引用仍为上述原值。
 - README 首屏、提交说明和 STATUS 均明确 Linux 尚未完成验证。
 - 此处记录核验已发生的代码提交；本节及 STATUS 的核验说明作为后续文档提交归档，
-  最终交付提交通过 `iced-linux-wip-20261020^{commit}` 或备份 `backup.json` 确定，避免在提交内虚构自己的哈希。
+  最终交付提交通过 `iced-linux-wip-20261020-r1^{commit}` 或备份 `backup.json` 确定，避免在提交内虚构自己的哈希。
+
+首次归档记录提交 `1b4afe2` 与标签 `iced-linux-wip-20261020` 已推送，标签保留不移动。
+首次本地备份在 ZIP 逐项校验时报错：PowerShell 5.1 管道中的 JSON 数组未逐项读取；
+修正后发现 `.ps1` 的 `eol=crlf` 导出换行以及 JSON 默认编码导致的中文文件名比较问题。
+随后改为显式遍历、UTF-8 读取，并按仓库 `.gitattributes` 归一化 `.ps1` 换行，
+单独重跑原 ZIP 校验得到 `Verified archive blobs: 280`。
+Git bundle 在首次流程中已验证并恢复，但因为整个备份流程未完成，首次目录保留
+`INCOMPLETE.md` 标记，不作为最终交付备份。`-r1` 只修正归档工具与记录，不改 Linux 功能或验证状态。
 
 WIP 归档使用 annotated tag，不创建正式 GitHub Release，不上传未经验证的 Linux 可执行程序。
 独立备份命令：
@@ -233,7 +241,7 @@ WIP 归档使用 annotated tag，不创建正式 GitHub Release，不上传未�
 ```powershell
 $env:GIT_SSH='C:\Windows\System32\OpenSSH\ssh.exe'
 $env:GIT_SSH_VARIANT='ssh'
-node scripts/backup-development.mjs iced-linux-wip-20261020
+node scripts/backup-development.mjs iced-linux-wip-20261020-r1
 ```
 
 该脚本拒绝脏工作树和已存在的目标目录，先核对本地/远端标签与 Windows 保护引用，
@@ -241,7 +249,7 @@ node scripts/backup-development.mjs iced-linux-wip-20261020
 在新目录恢复 checkout 并执行 `git fsck --full`，逐项对比源码 ZIP 与已提交 Git blob。
 运行结果写入：
 
-`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\backups\iced-linux-wip-20261020-<最终提交前7位>`
+`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\backups\iced-linux-wip-20261020-r1-<最终提交前7位>`
 
 目录中的 `backup.json`、`SHA256SUMS`、`archive-verification.txt`、
 `git-verification.txt`、`RESTORE.md` 是最终实际备份/恢复证据；仅脚本存在不代表运行成功。

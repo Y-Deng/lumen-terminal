@@ -78,7 +78,7 @@ if(process.platform==='win32'){
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $expected=@{}
-Get-Content -LiteralPath ${quote(join(destination,'source-tree.json'))} -Raw | ConvertFrom-Json | ForEach-Object { $expected['lumen-terminal/'+$_.path]=$_.oid }
+foreach($item in (Get-Content -LiteralPath ${quote(join(destination,'source-tree.json'))} -Encoding UTF8 -Raw | ConvertFrom-Json)) { $expected['lumen-terminal/'+$item.path]=$item.oid }
 $archive=[IO.Compression.ZipFile]::OpenRead(${quote(join(destination,'source.zip'))})
 $count=0
 try { foreach($entry in $archive.Entries) {
@@ -86,6 +86,9 @@ try { foreach($entry in $archive.Entries) {
   if(!$expected.ContainsKey($entry.FullName)) { throw ('Unexpected ZIP entry: '+$entry.FullName) }
   $stream=$entry.Open(); $buffer=New-Object IO.MemoryStream
   try { $stream.CopyTo($buffer); $bytes=$buffer.ToArray() } finally { $stream.Dispose(); $buffer.Dispose() }
+  # git archive applies this repository's *.ps1 eol=crlf attribute.
+  # Compare canonical Git blob content, not the export's declared line endings.
+  if($entry.FullName.EndsWith('.ps1')) { $bytes=[Text.Encoding]::UTF8.GetBytes([Text.Encoding]::UTF8.GetString($bytes).Replace(([char]13).ToString()+[char]10,([char]10).ToString())) }
   $header=[Text.Encoding]::UTF8.GetBytes('blob '+$bytes.Length+[char]0)
   $sha=[Security.Cryptography.SHA1]::Create()
   try { $actual=[BitConverter]::ToString($sha.ComputeHash([byte[]]($header+$bytes))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }

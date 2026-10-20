@@ -12,7 +12,7 @@
 - 原 13 个 tracked 修改及 3 个新增源文件作为本次 WIP 快照输入一同归档；
   接手时重新执行 `git status`，不要假定后续工作树仍然干净。
 - 代码快照 `e85e46034bc0554e1dac8cfcc61f0246db002de2` 已推送并核对，
-  归档记录另作后续提交；交付标识 `iced-linux-wip-20261020`，见 E11。
+  归档记录另作后续提交；交付标识 `iced-linux-wip-20261020-r1`，见 E11。
 - 中断前的 Windows cargo check 已结束并成功取回结果，不需继续轮询旧 session。
 - Linux 尚未编译、运行或打包。不要在对话里声称“Linux 已支持”。
 
@@ -111,7 +111,8 @@ WIP 标签不是正式 Release，也不是 Linux 验收通过；后续发行仍�
 - Linux 草稿源码与哈希：EVIDENCE E06 和 `docs/evidence/2026-10-20-handoff-checks.json`。
 - 开发快照归档：EVIDENCE E11；恢复命令与精确最终提交见独立备份目录的 `RESTORE.md` / `backup.json`。
 - 备份父目录：`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\backups`；
-  新目录命名为 `iced-linux-wip-20261020-<最终提交前7位>`，不覆盖旧备份。
+  新目录命名为 `iced-linux-wip-20261020-r1-<最终提交前7位>`，不覆盖旧备份；
+  无 `-r1` 的 `...-1b4afe2` 是首次未完整结束的备份，不能当最终备份。
 
 ## 5. 下一位 Agent 可直接使用的启动提示词
 
@@ -123,7 +124,7 @@ C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\outputs\lumen-terminal
 
 先完整阅读 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md，再只读核验当前分支、
 HEAD 和未提交/未跟踪文件。预计分支 iced-linux、Windows 基线 c184f22，
-Linux 代码快照 e85e460；交付标识 iced-linux-wip-20261020，以实际结果为准。
+Linux 代码快照 e85e460；交付标识 iced-linux-wip-20261020-r1，以实际结果为准。
 Linux 草稿未完成：Windows cargo check 曾成功，但 Linux 未编译、未运行、未打包。
 本次 WIP 归档包含原 13 个修改和 3 个新增源文件；重新核验是否又有后续未提交改动。
 
