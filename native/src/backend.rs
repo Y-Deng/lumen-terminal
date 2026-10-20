@@ -38,7 +38,9 @@ impl Session {
     ) -> Result<Self, String> {
         #[cfg(windows)]
         crate::conpty_runtime::runtime().map_err(|e| e.to_string())?;
-        if !root.join("bin/nvim.exe").is_file() || !root.join("bin/yazi.exe").is_file() {
+        if !lumen_iced::platform::tool(root, "nvim").is_file()
+            || !lumen_iced::platform::tool(root, "yazi").is_file()
+        {
             return Err(
                 "Bundled nvim/yazi launchers missing. Keep the complete native portable directory."
                     .into(),
@@ -49,19 +51,7 @@ impl Session {
         {
             return Err("Native Neovim integration missing. Use the complete Iced 0.6 portable package, not the stable runtime directory.".into());
         }
-        let mut cmd = match shell {
-            "powershell" => {
-                let mut c = CommandBuilder::new("powershell.exe");
-                c.args(["-NoLogo", "-NoExit"]);
-                if testing {
-                    // Test fixtures never load the user's profile or persist command history.
-                    c.args(["-NoProfile", "-Command", "Import-Module PSReadLine; Set-PSReadLineOption -HistorySaveStyle SaveNothing"]);
-                }
-                c
-            }
-            "cmd" => CommandBuilder::new("cmd.exe"),
-            _ => return Err("Unsupported shell profile in this Windows preview".into()),
-        };
+        let mut cmd = shell_command(shell, testing)?;
         let media_dir = Arc::new(
             tempfile::Builder::new()
                 .prefix("lumen-preview-")
@@ -73,7 +63,9 @@ impl Session {
         if testing {
             cmd.env("TEMP", cwd.join("temp"));
             cmd.env("TMP", cwd.join("temp"));
+            cmd.env("TMPDIR", cwd.join("temp"));
             cmd.env("LUMEN_NVIM_STATE", cwd.join("editor-state"));
+            cmd.env("LUMEN_YAZI_STATE", cwd.join("yazi-state"));
         }
         let mut paths = vec![root.join("bin")];
         if let Some(path) = std::env::var_os("PATH") {
@@ -134,7 +126,10 @@ impl Session {
                         }
                     }
                     Err(e) => {
-                        if e.kind() != std::io::ErrorKind::BrokenPipe {
+                        // Linux PTY masters return EIO when the last slave closes.
+                        let eof = e.kind() == std::io::ErrorKind::BrokenPipe
+                            || (cfg!(unix) && e.raw_os_error() == Some(5));
+                        if !eof {
                             let _ = output_tx.send(Output::Error(e.to_string()));
                         }
                         break;
@@ -190,6 +185,53 @@ impl Session {
             .ok_or("Session ended")?
             .try_send(message)
             .map_err(|e| e.to_string())
+    }
+}
+fn shell_command(shell: &str, testing: bool) -> Result<CommandBuilder, String> {
+    #[cfg(windows)]
+    {
+        Ok(match shell {
+            "default" | "powershell" => {
+                let mut c = CommandBuilder::new("powershell.exe");
+                c.args(["-NoLogo", "-NoExit"]);
+                if testing {
+                    // Test fixtures never load the user's profile or persist command history.
+                    c.args(["-NoProfile", "-Command", "Import-Module PSReadLine; Set-PSReadLineOption -HistorySaveStyle SaveNothing"]);
+                }
+                c
+            }
+            "cmd" => CommandBuilder::new("cmd.exe"),
+            _ => return Err("Unsupported Windows shell profile".into()),
+        })
+    }
+    #[cfg(unix)]
+    {
+        let program = if testing {
+            std::path::PathBuf::from("/bin/bash")
+        } else if shell == "default" {
+            std::env::var_os("SHELL")
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_absolute() && p.is_file())
+                .unwrap_or_else(|| "/bin/bash".into())
+        } else {
+            let p = std::path::PathBuf::from(shell);
+            if !p.is_absolute() || !p.is_file() {
+                return Err("Shell must be an absolute executable path".into());
+            }
+            p
+        };
+        let mut cmd = CommandBuilder::new(program);
+        if testing {
+            cmd.args(["--noprofile", "--norc"]);
+            cmd.env("PS1", "LUMEN$ ");
+            cmd.env("HISTFILE", "/dev/null");
+            cmd.env("HISTSIZE", "0");
+            cmd.env_remove("PROMPT_COMMAND");
+            cmd.env_remove("BASH_ENV");
+            cmd.env_remove("ENV");
+        }
+        cmd.arg("-i");
+        Ok(cmd)
     }
 }
 fn report_exit(

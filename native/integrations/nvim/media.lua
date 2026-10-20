@@ -63,8 +63,8 @@ function M.load(path, directory, page)
   if cache[key] then status(real,page or 1,cache[key]); return cache[key].result, cache[key].error end
   if worker then status(real,page or 1,{});return nil, "Loading preview..." end
   if not vim.env.LUMEN_MEDIA_DIR then status(real,page or 1,{error="Run Neovim inside Lumen Iced"}); return nil, "Run Neovim inside Lumen Iced" end
-  local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media.exe")
-  if vim.fn.executable(helper) == 0 then status(real,page or 1,{error="Missing lumen-media.exe; extract the full package"}); return nil, "Missing lumen-media.exe; extract the full package" end
+  local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media" .. (vim.fn.has("win32") == 1 and ".exe" or ""))
+  if vim.fn.executable(helper) == 0 then status(real,page or 1,{error="Missing bundled lumen-media; extract the full package"}); return nil, "Missing bundled lumen-media; extract the full package" end
   local entry = {}; cache[key] = entry
   status(real,page or 1,entry)
   worker_key=key;worker_path=real

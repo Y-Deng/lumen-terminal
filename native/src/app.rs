@@ -233,7 +233,7 @@ impl App {
         self.next += 1;
         let id = self.next;
         let (session, error) =
-            match Session::spawn(&self.root, "powershell", &self.cwd, 100, 30, self.testing) {
+            match Session::spawn(&self.root, "default", &self.cwd, 100, 30, self.testing) {
                 Ok(s) => (Some(s), None),
                 Err(e) => (None, Some(e)),
             };

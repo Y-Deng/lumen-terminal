@@ -16,6 +16,10 @@ Iced migration. The existing portable release is preserved byte-for-byte.
 - `main`: stable Tauri baseline and independently reviewed maintenance.
 - `iced-native`: additive native frontend development. Do not replace the stable
   executable or claim feature parity until native acceptance passes.
+- `iced-linux`: unfinished Linux port based on Windows `iced-v0.7.6`.
+  Tags named `iced-linux-wip-*` are source checkpoints, not validated releases.
+  The inherited Cargo version is not a Linux release announcement. See the root
+  TASK.md, STATUS.md, EVIDENCE.md and HANDOFF.md before continuing work.
 - Annotated release tags are immutable. Never force-push or silently move them.
 - Commit source, lockfiles, tests and documentation. Keep downloaded binaries,
   build output, WebView profiles, credentials and test scratch directories out of Git.

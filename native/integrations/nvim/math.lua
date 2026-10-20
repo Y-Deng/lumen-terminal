@@ -17,7 +17,7 @@ function M.get(source, foreground, compact,format) return cache[key(source, fore
 function M.prepare(requests, changed)
   callback = changed
   if worker then return end
-  local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media.exe")
+  local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media" .. (vim.fn.has("win32") == 1 and ".exe" or ""))
   local unavailable = not vim.env.LUMEN_MEDIA_DIR and "Missing private media directory"
     or (vim.fn.executable(helper) == 0 and "Bundled math renderer is missing")
   local batch, keys, wanted, bytes, changed_error = {}, {}, {}, 0, false

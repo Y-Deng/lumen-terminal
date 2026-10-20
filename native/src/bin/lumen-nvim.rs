@@ -1,6 +1,6 @@
 //! Versioned LazyVim copy and editor data: never the host Neovim profile.
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, ExitCode},
 };
 fn copy_profile(source: &Path, dest: &Path) -> std::io::Result<()> {
@@ -21,14 +21,24 @@ fn copy_profile(source: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 fn command(root: &Path, state: &Path) -> Result<Command, String> {
+    let nvim = root
+        .join("nvim/bin")
+        .join(lumen_iced::platform::executable("nvim"));
+    let helper = lumen_iced::platform::tool(root, "lumen-media");
+    for file in [&nvim, &helper] {
+        if !file.is_file() {
+            return Err(format!(
+                "Incomplete Lumen Iced package: {}. No host fallback.",
+                file.display()
+            ));
+        }
+    }
     for file in [
-        "nvim/bin/nvim.exe",
         "nvim/share/nvim/runtime/filetype.lua",
         "integrations/nvim/bootstrap.lua",
         "integrations/nvim/lumen.lua",
         "integrations/nvim/media.lua",
         "integrations/nvim/math.lua",
-        "bin/lumen-media.exe",
         "integrations/nvim/profile/init.lua",
         "plugins/lazy.nvim/lua/lazy/init.lua",
         "plugins/LazyVim/lua/lazyvim/init.lua",
@@ -39,7 +49,7 @@ fn command(root: &Path, state: &Path) -> Result<Command, String> {
     }
     let profile = state.join("config/lumen-iced");
     copy_profile(&root.join("integrations/nvim/profile"), &profile).map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(root.join("nvim/bin/nvim.exe"));
+    let mut cmd = Command::new(nvim);
     for name in [
         "VIM",
         "VIMINIT",
@@ -104,15 +114,16 @@ fn main() -> ExitCode {
             .parent()
             .and_then(Path::parent)
             .ok_or("Launcher must be in package/bin")?;
-        let state = std::env::var_os("LUMEN_NVIM_STATE")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("LOCALAPPDATA")
-                    .map(|p| PathBuf::from(p).join("LumenIced/nvim-0.6"))
-            })
-            .ok_or("LOCALAPPDATA unavailable; cannot create an isolated editor profile")?;
+        let state = lumen_iced::platform::editor_state()?;
         let mut cmd = command(root, &state)?;
         cmd.args(std::env::args_os().skip(1));
+        #[cfg(unix)]
+        {
+            // Preserve job control and signal delivery: no intermediary launcher PID.
+            use std::os::unix::process::CommandExt;
+            Err(cmd.exec().to_string())
+        }
+        #[cfg(windows)]
         Ok(cmd.status().map_err(|e| e.to_string())?.code().unwrap_or(1))
     })();
     match result {

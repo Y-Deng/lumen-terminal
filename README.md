@@ -1,4 +1,8 @@
-> **Iced 开发分支**：当前原生版为 **0.7.6**，使用 Iced/wgpu，不依赖 WebView。
+> **Linux 开发快照（WIP / 未完成验证）**：本分支为 `iced-linux`。
+> Linux 适配代码尚未在 Linux 编译、运行或打包，不是可用发行版；Cargo 中的 0.7.6 是继承的版本字段。
+> 状态与交接见 [TASK](TASK.md)、[STATUS](STATUS.md)、[EVIDENCE](EVIDENCE.md)、[HANDOFF](HANDOFF.md)。
+>
+> 已验证的 **Windows Iced 原生版为 0.7.6**，保留在 `iced-native` / `iced-v0.7.6`，使用 Iced/wgpu，不依赖 WebView。
 > 使用与构建说明见 [native/README.md](native/README.md)，
 > 当前版本说明见 [0.7.6 发布记录](docs/ICED_0.7.6_RELEASE.md)，
 > 上一个归档版本见 [0.7.4 发布记录](docs/ICED_0.7.4_RELEASE.md)。

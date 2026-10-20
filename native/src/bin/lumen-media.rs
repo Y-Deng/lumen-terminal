@@ -1,4 +1,4 @@
-//! Disposable file decoder. No shell commands, HTTP requests or external converters.
+//! Disposable file decoder. Linux PDF uses Poppler via argv, never a shell.
 use std::{io::Read, path::PathBuf, time::Duration};
 fn main() {
     // Bound a stuck OS decoder too; the parent also cancels superseded requests.
@@ -128,8 +128,27 @@ fn memory_limit() -> Result<Limit, String> {
         Ok(job)
     }
 }
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn memory_limit() -> Result<(), String> {
+    // Inherited by Poppler. Decoder lifetime is also capped by the watchdog above.
+    for (resource, soft, hard) in [
+        (libc::RLIMIT_AS, 768 * 1024 * 1024, 768 * 1024 * 1024),
+        (libc::RLIMIT_FSIZE, 80 * 1024 * 1024, 80 * 1024 * 1024),
+        (libc::RLIMIT_CPU, 18, 20),
+        (libc::RLIMIT_CORE, 0, 0),
+    ] {
+        let limit = libc::rlimit {
+            rlim_cur: soft,
+            rlim_max: hard,
+        };
+        // SAFETY: a valid rlimit structure; limits apply only to this disposable process.
+        if unsafe { libc::setrlimit(resource, &limit) } != 0 {
+            return Err(format!(
+                "Cannot limit decoder resources: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
     Ok(())
 }
 

@@ -196,13 +196,13 @@ pub fn decode(path: &Path, page: u32) -> Result<Media, String> {
         return Err("File grew beyond limit".into());
     }
     if bytes.starts_with(b"%PDF-") {
-        #[cfg(windows)]
+        #[cfg(any(windows, unix))]
         {
             return crate::pdf::render(&bytes, page);
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, unix)))]
         {
-            return Err("PDF preview currently requires Windows".into());
+            return Err("PDF preview is not supported on this platform".into());
         }
     }
     if bytes.len() > 32 * 1024 * 1024 {

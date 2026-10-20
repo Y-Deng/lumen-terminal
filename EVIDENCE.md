@@ -1,0 +1,212 @@
+# EVIDENCE — 文件、命令与验证结果
+
+核对日期：2026-10-20（Asia/Shanghai）。E01–E10 是较早的总结审计快照；
+后续用户授权的 GitHub 归档见 E11。区分“实际执行”“读取既有报告”和“尚未执行”。
+所有检查均为当前 Windows 主机上的诊断，不代表 Linux 运行成功。
+
+路径约定：
+
+- 项目根目录 R：`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\outputs\lumen-terminal`
+- 工作目录 W：`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze`
+- 文内相对源码路径均相对 R。
+- 本次原始检查快照：[docs/evidence/2026-10-20-handoff-checks.json](docs/evidence/2026-10-20-handoff-checks.json)。
+
+## E01 — 本地 Git 状态（本次执行）
+
+```powershell
+Set-Location 'C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\outputs\lumen-terminal'
+git status --short --branch
+git branch -vv
+git log -1 --format='%H %aI %s'
+git rev-parse 'iced-v0.7.6^{commit}' 'v0.10.0^{commit}'
+git diff --check
+```
+
+结果：
+
+- 当前 `iced-linux`，无上游；HEAD 为 `c184f22461a493236f8b27b1042d9df60e5bf192`。
+- HEAD 时间 `2026-10-20T17:20:36+08:00`，提交说明 `feat(native): release tested Iced 0.7.6 preview`。
+- `iced-native` / `iced-v0.7.6` 对应相同提交。
+- `main` / `v0.10.0` 对应 `92188fb7cfb1375719366f198404fbf2f6e0dfdf`。
+- 文档写入前有 13 个 tracked 修改、3 个 untracked 新源文件；文档写入后还包含本次文档。
+- `git diff --check` 退出 0。
+- origin 配置为 `git@github.com:Y-Deng/lumen-terminal.git`。本次没有查询远端分支/Release 或执行推送。
+
+## E02 — 可运行 Windows 产物（本次重算 SHA-256）
+
+| 产物 | 绝对路径 | SHA-256 |
+| --- | --- | --- |
+| Iced 0.7.6 压缩包 | `C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\outputs\Lumen-Iced-0.7.6-windows-x64.zip` | `94d6c099c69da8a94ccf12dac057c0ced884f0562dc73aa4c7b07903857dc4d8` |
+| Iced 0.7.6 程序 | `C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\outputs\Lumen-Iced-0.7.6-windows-x64\Lumen-Iced.exe` | `be885fb273a3d4c64011f0303c284f319409f08e42ec177df547a97f354a6503` |
+| Tauri 0.10.0 压缩包 | `C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\outputs\Lumen-0.10.0-windows-x64.zip` | `c21aa58bded80b1dc73795349fdfcc317856cb5a3712a8015ee26301aa74a32e` |
+
+命令形式：`Get-FileHash -Algorithm SHA256 -LiteralPath '<上述绝对路径>'`。
+当前 portable `manifest.json` 的 version 为 `0.7.6`、platform 为 `windows-x64`，
+sourceSha256 为 `8ad7bada814a4000c9cc65d97a42030bfb511cd486863396a51b894d06603ff1`。
+完整目录必须保留；不能只复制 EXE。当前 Linux 草稿没有对应运行包。
+
+## E03 — Windows 0.7.6 验收（既有记录，本次读取核对）
+
+证据目录：`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\work\iced076-final`
+
+| 文件 | 已读取内容 |
+| --- | --- |
+| `result.json` | `passed` 长度 114；`failure=null`；`exitStatus=0`；EXE 哈希与 E02 一致；`osKeyboardAndImeTested=false` |
+| `verification.json` | `unitTests=87`；Clippy、Lua、布局、密集公式、图片、PDF、image-only、字号、重排、菜单、浮窗、LazyVim 验证为 true；源码指纹与 portable manifest 一致 |
+| `verification.log` | Rust 通过数 5+74+1+2+5=87；另有 1 项 ignored 的真实退出测试在后续专门执行中通过；存在增量缓存硬链接失败后改为复制的 warning，不是“无任何警告” |
+| `exit-latency.json` | split 43.9848 ms；float 43.5788 ms；last 27.0999 ms |
+| `popup-normal.json` / `popup-zen.json` | 各 3 项通过，`error=null`，`layoutClears=0`，`forcedRedraws=0` |
+| `reflow-normal.json` / `reflow-zen.json` / `reflow-split.json` | 供复核源码展开/收起后的定位恢复；发布验证器要求每项 3 个通过及无 error |
+
+该目录可见编号 01–65 的截图，例如 `56-baseline-wrap-normal.png`、
+`60-cursor-reflow-restored.png`、`61-floating-cycle.png`、
+`64-popup-stability.png`、`65-popup-zen-stability.png`。
+本次确认文件存在，没有重新逐张做视觉验收。
+
+发布说明：[docs/ICED_0.7.6_RELEASE.md](docs/ICED_0.7.6_RELEASE.md)。
+其中记录压缩包 8659 个文件曾逐项验 SHA-256；本次只重算包/EXE 哈希，没有重跑该逐项检查。
+
+旧版使用的验证入口（此处列作可复现入口，不表示本次执行）：
+
+```powershell
+cargo test --locked --offline --manifest-path native/Cargo.toml -j 4
+cargo clippy --locked --offline --manifest-path native/Cargo.toml --all-targets -j 4 -- -D warnings
+node native/scripts/smoke.mjs <EXE> <RUNTIME> <NEW_EVIDENCE_DIR>
+node native/scripts/verify.mjs <EXE> <RUNTIME> <EVIDENCE_DIR>
+```
+
+必须在匹配的源码/新候选包中运行，不可拿修改后的工作树套用旧版报告。现有脚本尚未适配 Linux。
+
+## E04 — 本地备份（本次哈希与 bundle 校验）
+
+目录：`C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\backups\Lumen-Iced-0.7.6-github-c184f22`
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `source.zip` | `c2c9f7a0c91ce0970673a354454e91c3848bf81d0ddbbbb9ec906e8ac0df86f7` |
+| `lumen-terminal.bundle` | `0ab3d84ad0966893543df7070e39eae9f0fdaae799a1d98113cc7bb266472b87` |
+
+```powershell
+git bundle verify 'C:\Users\DengYongjie\Documents\Codex\2026-10-15\ze\backups\Lumen-Iced-0.7.6-github-c184f22\lumen-terminal.bundle'
+```
+
+本次退出 0：bundle is okay，完整历史，包含 `iced-native`、`main`、
+`iced-v0.7.6`、`v0.10.0` 四个引用。目录另含 `RESTORE.md`、校验文件及 `snapshot.json`。
+snapshot 记录 271 个源文件、baseCommit 为 c184f22；其 `kind` 字段仍是
+`local-uncommitted-source-snapshot`，不要仅凭该字段推断备份阶段。
+此备份不包含后续 Linux 工作树改动，也不包含本次总结文档。
+本次没有从 bundle 恢复新目录并重新构建，因此不能声称已完成构建级恢复演练。
+
+## E05 — GitHub 证据边界
+
+仓库：[Y-Deng/lumen-terminal](https://github.com/Y-Deng/lumen-terminal)。
+历史文件 `docs/GITHUB_BASELINE_VERIFICATION.md` 记录 2026-10-18 对 Tauri v0.10.0
+私有仓库、Release 五个资产哈希及恢复结果的核验。
+Windows Iced 本地保留 `origin/iced-native` 跟踪引用，但本次未向 GitHub 查询。
+故当前远端状态、本次 Linux 改动/文档上传和 Iced 二进制 Release 资产均不作新确认。
+一个同盘本地备份不是异地灾备；Git 源码推送也不等于运行包已上传。
+
+## E06 — Linux 草稿源码快照
+
+当前 native 源码指纹（排除 target，按 `native/scripts/integrity.mjs` 算法）：
+
+`040f7e88b06f1ce7c354f2f02e4463be06852f10055d721b9b211cd2588dcf0c`
+
+```powershell
+node -e "import('./native/scripts/integrity.mjs').then(async m=>console.log(await m.sourceFingerprint()))"
+git diff --name-only -- native
+git ls-files --others --exclude-standard -- native
+```
+
+修改文件：
+
+```text
+native/Cargo.lock
+native/Cargo.toml
+native/integrations/nvim/math.lua
+native/integrations/nvim/media.lua
+native/integrations/nvim/profile/lua/config/options.lua
+native/src/app.rs
+native/src/backend.rs
+native/src/bin/lumen-media.rs
+native/src/bin/lumen-nvim.rs
+native/src/lib.rs
+native/src/main.rs
+native/src/media.rs
+native/tests/media.rs
+```
+
+新增源文件：`native/src/platform.rs`、`native/src/pdf_unix.rs`、
+`native/src/bin/lumen-yazi.rs`。各文件本次 SHA-256 在检查快照 JSON 的
+`sourceAndArtifactAudit.output` 中。在 E06 初始审计时三个新文件尚未加入 Git；
+后续归档须一并纳入（见 E11），仅保存初始 `git diff` 不能备份它们。
+
+## E07 — 当前工作树检查：成功与失败分别记录
+
+| 实际命令 | 环境/结果 | 能支持的结论 |
+| --- | --- | --- |
+| `cargo check --manifest-path native/Cargo.toml --all-targets -j 4` | 前一开发轮启动，本次收取结束输出；退出 0，`Finished dev ... in 9.59s` | Windows host 条件编译检查通过，未执行测试 |
+| `cargo fmt --manifest-path native/Cargo.toml -- --check` | 本次退出 0 | 格式检查通过 |
+| `cargo check --locked --offline --manifest-path native/Cargo.toml --all-targets -j 4` | 本次退出 101：`no matching package named clipboard_x11 found` | 离线缓存不完整；不是代码通过，也不是已证明 Linux 代码错误 |
+| `rustc -Vv` / `cargo -V` | rustc 1.91.1、cargo 1.91.1；host `x86_64-pc-windows-msvc` | 本次不是 Linux 目标检查 |
+
+前一轮第一次 offline 检查还遇到 `clipboard_wayland` 缺失；之后联网解析补了锁文件。
+联网检查时出现 Cargo registry 写缓存拒绝访问 warning；后续曾请求缓存写权限。
+不能假设该权限跨会话保留，更不能假设 Linux 构建依赖已在 WSL 安装。
+
+## E08 — WSL 连通性（本次执行失败）
+
+```powershell
+wsl.exe --list --quiet
+& 'C:\Windows\System32\OpenSSH\ssh.exe' -o BatchMode=yes -o ConnectTimeout=5 wsl-codex 'uname -a'
+```
+
+- WSL：退出 `-1`，可识别错误 `Wsl/E_ACCESSDENIED`；中文输出存在编码乱码，原始文本保存在快照 JSON。
+- SSH：退出 `255`，`connect to host 127.0.0.1 port 22022: Connection timed out`。
+- SSH 别名读取自本机 `.ssh/config`；只核对连接目标，不复制私钥/凭证。
+- 尚无 `uname`、Linux Rust、DISPLAY/WAYLAND_DISPLAY、WSLg 后端或 Linux 截图结果。
+
+## E09 — 未执行的验证
+
+未执行 Linux Cargo 构建/测试/Clippy、Linux GUI、Linux Neovim/Yazi、
+Linux Kitty/SIXEL、Linux PDF/进程树清理、Linux 打包和异地备份。
+未为当前 Linux 草稿重跑完整 Windows GUI 验收。
+这些均保留为待办，不能从旧版测试计数、代码存在或条件编译推导为完成。
+
+## E10 — 总结文件与全局规范验证（本次执行）
+
+- 对四份 Markdown 执行本地链接存在性、标题/UTF-8 检查，通过，无缺失链接。
+- 重新解析 E06 中 16 个变更源文件的 SHA-256，全部未在总结过程中改变；native 源码指纹也未改变。
+- 实际解析三份 reflow JSON：均 `error=null`、`passed.length=3`；此为旧结果文件复核，不是重跑 Neovim。
+- `git diff --check` 本次通过。
+- 已创建并回读 `C:\Users\DengYongjie\.codex\AGENTS.md`，包含四文件格式和证据约束；
+  当前会话随后已收到同内容的 `AGENTS.md instructions`。
+- 已创建通用偏好的更新说明：
+  `C:\Users\DengYongjie\.codex\memories\extensions\ad_hoc\notes\2026-10-20T174500-project-summary-standard.md`。
+  未直接修改 `MEMORY.md` 或其他既有记忆。
+- 首次仅请求新文件路径权限时创建失败；补充父目录创建权限后写入成功。
+  除上述两个新增文件外，没有修改其他 Codex 配置。
+
+按 OpenAI Docs 技能核实，[官方 AGENTS.md 文档](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+将默认 `~/.codex/AGENTS.md` 作为全局指引，可能被全局 override 或更具体的项目指令覆盖。
+本次未设置其他主机/自定义 CODEX_HOME，不宣称跨主机同步。
+
+## E11 — Linux WIP 归档（后续用户授权）
+
+归档标识：`iced-linux-wip-20261020`，目标分支 `iced-linux`。
+这是源码开发快照，不是 Linux 正式 Release，不含 Linux 可执行包；
+Linux 构建、GUI 和端到端验证仍未完成。
+
+2026-10-20 归档预检：
+
+- 通过 Windows OpenSSH + `git ls-remote origin` 实时确认：
+  `main=92188fb7cfb1375719366f198404fbf2f6e0dfdf`，
+  `iced-native=c184f22461a493236f8b27b1042d9df60e5bf192`。
+- `v0.10.0` 和 `iced-v0.7.6` 的标签对象及解引用提交与 E01 一致；当时远端没有 `iced-linux`。
+- `git diff --check`、`cargo fmt --check` 成功，native 指纹仍为 E06 的
+  `040f7e88b06f1ce7c354f2f02e4463be06852f10055d721b9b211cd2588dcf0c`。
+- 只使用 `GIT_SSH` 指向 Windows OpenSSH；带参数的 `core.sshCommand` 曾触发 Git/MSYS shell
+  `NtCreateDirectoryObject ... 0xC0000022` 失败，改用直接可执行文件后查询成功。
+- 未重跑 Linux 编译/测试，也未新增可用性声明。
+
+提交后追加实际推送核验记录。本节预检不等同于已完成推送/备份。

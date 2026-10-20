@@ -98,7 +98,7 @@ fn gif_without_loop_extension_plays_once_and_frame_limits_reject() {
     assert!(decode(&path, 1).err().unwrap().contains("120 frames"));
 }
 #[test]
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 fn isolated_helper_renders_pdf_pages_and_rejects_bad_pages() {
     let dir = tempfile::tempdir().unwrap();
     lumen_iced::fixtures::prepare(dir.path()).unwrap();

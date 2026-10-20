@@ -22,24 +22,5 @@ if vim.fn.has("win32") == 1 then
   return
 end
 
--- WSL 剪贴板：让 "+ 寄存器走 Windows 剪贴板（UTF-8，避免中文乱码）
--- 复制使用 usr_tools/wsl-clip，粘贴使用 powershell Get-Clipboard
-local wsl_clip = vim.fn.stdpath("config") .. "/usr_tools/wsl-clip"
-local ps_paste = {
-  "powershell.exe",
-  "-NoProfile",
-  "-Command",
-  "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard -Raw",
-}
-vim.g.clipboard = {
-  name = "wsl-clip",
-  copy = {
-    ["+"] = wsl_clip,
-    ["*"] = wsl_clip,
-  },
-  paste = {
-    ["+"] = ps_paste,
-    ["*"] = ps_paste,
-  },
-  cache_enabled = 0,
-}
+-- Linux/WSLg: use Neovim's native wl-copy/wl-paste or xclip provider detection.
+-- Never invoke host Windows PowerShell or a user-specific WSL clipboard script.

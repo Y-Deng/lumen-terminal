@@ -25,13 +25,10 @@ fn main() -> iced::Result {
         .parent()
         .unwrap()
         .to_path_buf();
-    let mut cwd = std::env::var_os("USERPROFILE")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap());
-    let mut state = std::env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| cwd.clone())
-        .join("LumenIced/layout.json");
+    let mut cwd = lumen_iced::platform::home().unwrap_or_else(|| std::env::current_dir().unwrap());
+    let mut state = lumen_iced::platform::state_home()
+        .expect("A writable isolated state location is required")
+        .join("layout.json");
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--self-test") => {

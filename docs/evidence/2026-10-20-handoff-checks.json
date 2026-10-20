@@ -1,0 +1,36 @@
+{
+  "checkedAt": "2026-10-20T17:43:51+08:00",
+  "scope": "Read-only handoff audit; no Linux build and no new product release.",
+  "repository": "C:\\Users\\DengYongjie\\Documents\\Codex\\2026-10-15\\ze\\outputs\\lumen-terminal",
+  "branch": "iced-linux",
+  "head": "c184f22461a493236f8b27b1042d9df60e5bf192",
+  "nativeSourceSha256": "040f7e88b06f1ce7c354f2f02e4463be06852f10055d721b9b211cd2588dcf0c",
+  "priorWindowsCheck": {
+    "command": "cargo check --manifest-path native/Cargo.toml --all-targets -j 4",
+    "sessionId": 45957,
+    "exitCode": 0,
+    "completion": "Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.59s",
+    "scope": "x86_64-pc-windows-msvc only; completion retrieved after interruption"
+  },
+  "currentChecks": {
+    "chunk_id": "cfb15a",
+    "wall_time_seconds": 1.9511094,
+    "exit_code": 0,
+    "original_token_count": 268,
+    "output": "error: no matching package named `clipboard_x11` found\nlocation searched: crates.io index\nrequired by package `window_clipboard v0.5.1`\n    ... which satisfies dependency `window_clipboard = \"^0.5\"` (locked to 0.5.1) of package `iced_winit v0.14.1`\n    ... which satisfies dependency `iced_winit = \"^0.14.0\"` (locked to 0.14.1) of package `iced v0.14.0`\n    ... which satisfies dependency `iced = \"=0.14.0\"` (locked to 0.14.0) of package `lumen-iced v0.7.6 (C:\\Users\\DengYongjie\\Documents\\Codex\\2026-10-15\\ze\\outputs\\lumen-terminal\\native)`\nAs a reminder, you're using offline mode (--offline) which can sometimes cause surprising resolution failures, if this error is too confusing you may wish to retry without `--offline`.\nSUMMARY fmt_exit=0 check_exit=101\r\nrustc 1.91.1 (ed61e7d7e 2025-11-07)\nbinary: rustc\ncommit-hash: ed61e7d7e242494fb7057f2657300d9e77bb4fcb\ncommit-date: 2025-11-07\nhost: x86_64-pc-windows-msvc\nrelease: 1.91.1\nLLVM version: 21.1.2\ncargo 1.91.1 (ea2d97820 2025-10-10)\nsourceSha256=040f7e88b06f1ce7c354f2f02e4463be06852f10055d721b9b211cd2588dcf0c\n"
+  },
+  "connectivity": {
+    "chunk_id": "4df72a",
+    "wall_time_seconds": 5.8393764,
+    "exit_code": 0,
+    "original_token_count": 40,
+    "output": "ssh: connect to host 127.0.0.1 port 22022: Connection timed out\r\nssh_exit=255\r\n�b�~���\u00020 \u0000\r\u0000\n\u0000\u0019���N\u0001x:\u0000 \u0000W\u0000s\u0000l\u0000/\u0000E\u0000_\u0000A\u0000C\u0000C\u0000E\u0000S\u0000S\u0000D\u0000E\u0000N\u0000I\u0000E\u0000D\u0000\r\u0000\n\u0000wsl_exit=-1\r\n"
+  },
+  "sourceAndArtifactAudit": {
+    "chunk_id": "e148e1",
+    "wall_time_seconds": 1.0523406,
+    "exit_code": 0,
+    "original_token_count": 657,
+    "output": "[\r\n  {\r\n    \"path\": \"native/Cargo.lock\",\r\n    \"sha256\": \"2ea4aedeaacf09698c1fd556ee28b03509b88f0bf9d0d7b041a71fdbb77ff196\"\r\n  },\r\n  {\r\n    \"path\": \"native/Cargo.toml\",\r\n    \"sha256\": \"ae4060acd57d37cf5b280baa194409f90d902b925dba1a783d035dfca43ddc04\"\r\n  },\r\n  {\r\n    \"path\": \"native/integrations/nvim/math.lua\",\r\n    \"sha256\": \"cc163daa52f30cb35e2ccb97da77c8f2cec468e1e0f611cdf829b7d4437f0c5f\"\r\n  },\r\n  {\r\n    \"path\": \"native/integrations/nvim/media.lua\",\r\n    \"sha256\": \"9024cbb838d3b2b2d942ce873b63aba5525a36cfa142779ec3b5ac25dee675af\"\r\n  },\r\n  {\r\n    \"path\": \"native/integrations/nvim/profile/lua/config/options.lua\",\r\n    \"sha256\": \"88dc132c045e682d8a8b372c38b01ca1e70dd518bd8230908602cfa5de968466\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/app.rs\",\r\n    \"sha256\": \"870ee0f6a91d4e845e5beaa5ec473e2e0829aec5bec02dccb9c5d4aef1480924\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/backend.rs\",\r\n    \"sha256\": \"7372cd4eb04b774f9870c6fdbb33ed7e83b93fa3d13cd878f21b8973fcf90466\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/bin/lumen-media.rs\",\r\n    \"sha256\": \"8c898e6890818a441f0f9259c1e3eb2bded9378f33ea70c5797947d525d4cf5f\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/bin/lumen-nvim.rs\",\r\n    \"sha256\": \"c630c3c5142b27cb4497394e3e717619a58b46ad0ebfbd3de7fd8a424fb6a366\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/lib.rs\",\r\n    \"sha256\": \"cabfaf6531140c3f06a222246952cdcd362a8cfd988639d4998ce942ce17a92d\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/main.rs\",\r\n    \"sha256\": \"03a5268b26d0b2f1e4d5268c998d7ad3a98a90ed5dd13587e44e4ae8a9e58ee3\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/media.rs\",\r\n    \"sha256\": \"2b7a85cb84eed1f6164798d6dbb2ddc921297e088eafbd204f8e0ca840e07c08\"\r\n  },\r\n  {\r\n    \"path\": \"native/tests/media.rs\",\r\n    \"sha256\": \"a32f6398b49376f5bf77b1ac6e07dce85abe7eb0e8fd387b6e36a1a90920cdd6\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/bin/lumen-yazi.rs\",\r\n    \"sha256\": \"8fb8b4c193e41eb01d6b309afb85107e66b3fb0acdae5cd4b7f7d30bf3ebb3f7\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/pdf_unix.rs\",\r\n    \"sha256\": \"b4edcf05b16fb5ac3fc7f94de4b0ff9005adee6dd4de222c7f3ef9b640139259\"\r\n  },\r\n  {\r\n    \"path\": \"native/src/platform.rs\",\r\n    \"sha256\": \"cf30f9a1a92e17c1bce70770abb1e447ec6c3056f4d32c18d6c34f8028ab61bd\"\r\n  }\r\n]\r\n\r\nAlgorithm : SHA256\r\nHash      : C21AA58BDED80B1DC73795349FDFCC317856CB5A3712A8015EE26301AA74A32E\r\nPath      : C:\\Users\\DengYongjie\\Documents\\Codex\\2026-10-15\\ze\\outputs\\Lumen-0.10.0-windows-x64.zip\r\n\r\ndiff_check_exit=0\r\nc184f22461a493236f8b27b1042d9df60e5bf192\n92188fb7cfb1375719366f198404fbf2f6e0dfdf\n\r\nversion platform    sourceSha256\r\n------- --------    ------------\r\n0.7.6   windows-x64 8ad7bada814a4000c9cc65d97a42030bfb511cd486863396a51b894d06603ff1\r\n\r\n"
+  }
+}
