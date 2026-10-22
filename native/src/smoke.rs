@@ -759,6 +759,78 @@ impl Smoke {
                 return self.capture("65-popup-zen-stability.png");
             }
             178 if delay => {
+                let script = self
+                    .dir
+                    .join("nvim-position-ui.lua")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let report = self
+                    .dir
+                    .join("position-normal.json")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _=app.update(Message::Write(1,format!(":lua Snacks.zen()\r:only\r:enew\r:lua vim.g.lumen_position_report='{report}';dofile('{script}')\r").into_bytes()));
+                self.stage = 188;
+                self.since = Instant::now();
+            }
+            188 | 190 | 192 if delay => {
+                let mode = match self.stage {
+                    188 => "normal",
+                    190 => "zen",
+                    _ => "split",
+                };
+                let path = self.dir.join(format!("position-{mode}.json"));
+                if !path.exists() {
+                    return Task::none();
+                }
+                let report: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                if !report["error"].is_null() {
+                    return self.finish(
+                        app,
+                        Some(format!("Idle geometry {mode}: {}", report["error"])),
+                    );
+                }
+                let matching = report["expected"].as_array().unwrap().iter().all(|e| {
+                    app.panes[&1].core.formulas.overlays.iter().any(|o| {
+                        o.item.id == e["id"].as_str().unwrap()
+                            && u64::from(o.item.row) == e["row"].as_u64().unwrap()
+                            && u64::from(o.item.col) == e["col"].as_u64().unwrap()
+                    })
+                });
+                if !matching {
+                    return Task::none();
+                }
+                self.pass(&format!("Idle geometry {mode}: actual terminal math/image positions match Neovim after wrapping, folding, gutter and popup changes"));
+                self.next();
+                return self.capture(&format!("66-position-{mode}.png"));
+            }
+            189 | 191 if delay => {
+                let (command, mode) = if self.stage == 189 {
+                    (":lua Snacks.zen()\r", "zen")
+                } else {
+                    (":lua Snacks.zen()\r:vsplit\r\x17=", "split")
+                };
+                let script = self
+                    .dir
+                    .join("nvim-position-ui.lua")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let report = self
+                    .dir
+                    .join(format!("position-{mode}.json"))
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _ = app.update(Message::Write(
+                    1,
+                    format!(
+                        "{command}:lua vim.g.lumen_position_report='{report}';dofile('{script}')\r"
+                    )
+                    .into_bytes(),
+                ));
+                self.next();
+            }
+            193 if delay => {
                 let _ = app.update(Message::Write(1, b":qa!\r".to_vec()));
                 self.stage = 125;
                 self.since = Instant::now();
@@ -2024,6 +2096,66 @@ impl Smoke {
                 self.pass(
                     "Closing the floating group returns focus to the unchanged original Shell",
                 );
+                // Keep the original Shell and create enough real ConPTY panes
+                // to exceed the old limit; no host profiles are loaded.
+                let _ = app.update(Message::ToggleFloats);
+                for _ in 0..10 {
+                    let _ = app.update(Message::NewPane(Axis::Vertical));
+                }
+                self.stage = 194;
+                self.since = Instant::now();
+            }
+            194 if delay
+                && app.panes.len() >= 12
+                && app
+                    .panes
+                    .values()
+                    .all(|p| p.session.is_some() && p.error.is_none())
+                && app.workspaces[app.active]
+                    .floats
+                    .iter()
+                    .all(|f| app.panes[&f.id].core.plain_text().contains("PS ")) =>
+            {
+                self.pass("At least 12 real ConPTY terminals coexist past the old eight-pane cap");
+                self.float_pids = app.workspaces[app.active]
+                    .floats
+                    .iter()
+                    .map(|f| (f.id, app.panes[&f.id].session.as_ref().and_then(|s| s.pid)))
+                    .collect();
+                self.next();
+                return self.capture("67-expanded-capacity.png");
+            }
+            195 if delay => {
+                for id in app.workspaces[app.active]
+                    .floats
+                    .iter()
+                    .map(|f| f.id)
+                    .collect::<Vec<_>>()
+                {
+                    let _ = app.update(Message::Write(id, b"exit\r".to_vec()));
+                }
+                self.next();
+            }
+            196 if delay
+                && app.workspaces[app.active].floats.is_empty()
+                && self
+                    .float_pids
+                    .values()
+                    .all(|pid| !pid.is_some_and(process_running)) =>
+            {
+                if app
+                    .panes
+                    .keys()
+                    .copied()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    != self.base_panes
+                {
+                    return self.finish(
+                        app,
+                        Some("Capacity test did not clean up added panes".into()),
+                    );
+                }
+                self.pass("Expanded-capacity terminal exits clean up added panes and preserve original sessions");
                 let _ = app.update(Message::Write(1, b"exit\r".to_vec()));
                 self.stage = 106;
                 self.since = Instant::now();
@@ -2074,6 +2206,11 @@ fn process_running(pid: u32) -> bool {
 }
 pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir(dir).map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("nvim-position-ui.lua"),
+        include_str!("../tests/nvim_position_ui.lua"),
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::write(
         dir.join("nvim-popup-ui.lua"),
         include_str!("../tests/nvim_popup_ui.lua"),

@@ -2,15 +2,15 @@
 
 ## Current mainline: Iced
 
-As of 2026-10-20, `main` is the native Iced mainline. It was fast-forwarded
-from the Tauri ancestor to the verified Windows Iced 0.7.6 code
-(`c184f22461a493236f8b27b1042d9df60e5bf192`), with documentation-only changes.
-The unfinished Linux port was NOT promoted. See [branch migration](ICED_MAIN_PROMOTION.md).
+As of 2026-10-22, `main` is the native Iced mainline and carries the verified
+Windows Iced 0.7.7 source. The prior 0.7.6 source remains immutable at
+`iced-v0.7.6`; the unfinished Linux port was NOT promoted. See
+[branch migration](ICED_MAIN_PROMOTION.md) and the [0.7.7 evidence](ICED_0.7.7_RELEASE.md).
 
-- Windows runtime: `Lumen-Iced-0.7.6-windows-x64.zip`
-- SHA-256: `94d6c099c69da8a94ccf12dac057c0ced884f0562dc73aa4c7b07903857dc4d8`
-- Historical evidence: 114 native acceptance checks and 87 Rust tests.
-  A branch change does not rerun those tests or establish new platform support.
+- Windows runtime: `Lumen-Iced-0.7.7-windows-x64.zip`
+- SHA-256: `2fb2746e5f94bb763f20d86a4ca1aaae859432d3f68727d2c0711a45dca08c4b`
+- Evidence: 119 native acceptance checks and 90 Rust tests; see the release record
+  for the exact scope, failed candidate runs, and unverified OS/manual boundaries.
 - Current build/run entry point: [native/README.md](../native/README.md).
 
 ## Deprecated Tauri baseline
@@ -26,9 +26,11 @@ Iced migration. The existing portable release is preserved byte-for-byte.
 
 ## Branch policy
 
-- `main`: default Iced development and maintenance. Do not merge unvalidated
+- `main`: default Iced 0.7.7 development and maintenance. Do not merge unvalidated
   Linux work or replace existing release assets merely to update branch names.
 - `iced-native`: retained Windows Iced 0.7.6 baseline; new work targets `main`.
+- `windows-0.7.7`: source checkpoint for the Windows 0.7.7 release; it points to
+  the same release commit as `main` and the annotated `iced-v0.7.7` tag.
 - `deprecated-tauri`: deprecated Tauri 0.10.0 source plus archival notices.
   The original commit remains exactly recoverable at `v0.10.0`; do not delete it.
 - `iced-linux`: unfinished Linux port, based on Windows `iced-v0.7.6`.
@@ -44,6 +46,18 @@ Iced migration. The existing portable release is preserved byte-for-byte.
   dependencies and runtime distributions retain their existing licenses.
 
 ## Local backups
+
+For a verified native release, run `node scripts/backup-native.mjs iced-v0.7.7`
+from a clean project root after creating the annotated tag. The script refuses a
+dirty tree and creates a new timestamped sibling backup with a verified all-refs
+Git bundle, tagged source ZIP, tested portable ZIP/checksum and `backup.json`.
+It never overwrites an earlier backup. Restore history into a NEW directory with:
+
+```powershell
+git clone <backup-directory>/lumen-terminal.bundle <new-directory>
+git -C <new-directory> switch --detach iced-v0.7.7
+git -C <new-directory> fsck --full
+```
 
 The following `backup-project.mjs` command remains specifically for the Tauri
 tag. It is not the default Iced build or a Linux validation command.

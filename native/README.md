@@ -1,4 +1,9 @@
-# Lumen Iced 0.7.6 — Windows 原生预览版
+# Lumen Iced 0.7.7 — Windows 原生预览版
+
+0.7.7 在编辑器空闲时只核对可见预览的屏幕几何，修复自动换行、折叠、行号列及
+插件移动浮窗后没有光标事件时保留旧图片位置的问题。布局改变才发送更新，
+不重新生成所有公式图片；菜单更新仍不强制重绘正文。折叠中的内容不覆盖折叠摘要。
+这不表示所有偶发错位均已排除；新场景应提供文件副本及操作步骤继续回归。
 
 当前默认主线为 `main`，以已验收的 Windows Iced 0.7.6 为基线；
 `iced-native` / `iced-v0.7.6` 保留迁移前的原生版本引用。
@@ -7,7 +12,7 @@
 
 ## 运行
 
-完整解压 `Lumen-Iced-0.7.6-windows-x64.zip`，双击 `Lumen-Iced.exe`。
+完整解压 `Lumen-Iced-0.7.7-windows-x64.zip`，双击 `Lumen-Iced.exe`。
 不要只复制 EXE。需要 Windows x64、可用的 wgpu 图形后端；目前仅在开发机验收。
 在 PowerShell 中直接输入 `nvim 文件名` 或 `yazi 文件夹`。
 Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端协商使用 SIXEL 预览。
@@ -46,7 +51,9 @@ Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端�
 隐藏浮窗组或聚焦平铺窗格后再新建，才创建平铺分屏。
 浮窗切换不会把焦点移到被遮住的平铺层，选中的浮窗自动置前。
 关闭当前浮窗后优先聚焦剩余浮窗，最后一个浮窗关闭后回到平铺层。
-最多 8 个终端、8 个工作区。与 Zellij 的默认键位尽量相近，但不是完整复刻。
+最多 32 个终端、16 个工作区，新建平铺/浮窗与布局保存/恢复使用同一上限。
+标签栏可以横向滚动；标签切换键仍可循环到全部工作区。保留上限以限制进程/内存用量，
+不是承诺 32 个重型任务同时运行的性能。与 Zellij 的默认键位尽量相近，但不是完整复刻。
 窗口关闭、窗格关闭都会确认；关闭会终止该窗格的进程树，请先保存编辑内容。
 0.6.4 在 Shell 正常退出时立即通知界面移除窗格，不再等 ConPTY 输出管道的 2 秒超时。
 进程树、图片缓存和 PTY 的释放在后台进行；界面按当前 20 毫秒事件节拍接收退出通知。
@@ -232,7 +239,7 @@ cargo build --release --locked --manifest-path native/Cargo.toml
 先打包生成独立原生运行目录（其中含原生 Neovim 插件），开发运行使用该目录：
 
 ```powershell
-native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.7.6-windows-x64
+native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.7.7-windows-x64
 ```
 
 可选参数：`--cwd DIR`、`--state-file FILE`。验收参数 `--self-test NEW_DIR` 只接受一个
@@ -242,16 +249,16 @@ native/target/release/lumen-iced.exe --runtime-dir ../Lumen-Iced-0.7.6-windows-x
 建议用等待 GUI 进程结束并校验报告的入口，例如：
 
 ```powershell
-node native/scripts/smoke.mjs ../Lumen-Iced-0.7.6-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.6-windows-x64 ../../work/iced-acceptance-new
+node native/scripts/smoke.mjs ../Lumen-Iced-0.7.7-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.7-windows-x64 ../../work/iced-acceptance-new
 ```
 
 打包是独立操作，拒绝覆盖已有发布目录：
 
 ```powershell
-node native/scripts/package.mjs ../Lumen-0.10.0-windows-x64 ../Lumen-Iced-0.7.6-windows-x64
-node native/scripts/smoke.mjs ../Lumen-Iced-0.7.6-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.6-windows-x64 ../../work/iced-acceptance-final
-node native/scripts/verify.mjs ../Lumen-Iced-0.7.6-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.6-windows-x64 ../../work/iced-acceptance-final
-node native/scripts/seal.mjs ../Lumen-Iced-0.7.6-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/package.mjs ../Lumen-0.10.0-windows-x64 ../Lumen-Iced-0.7.7-windows-x64
+node native/scripts/smoke.mjs ../Lumen-Iced-0.7.7-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.7-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/verify.mjs ../Lumen-Iced-0.7.7-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.7.7-windows-x64 ../../work/iced-acceptance-final
+node native/scripts/seal.mjs ../Lumen-Iced-0.7.7-windows-x64 ../../work/iced-acceptance-final
 ```
 
 输出的 SHA-256 清单覆盖便携包文件；`Cargo.lock` 固定原生依赖；原生测试不能替代稳定版测试。

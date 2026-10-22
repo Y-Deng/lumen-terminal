@@ -2,7 +2,7 @@ use crate::{
     backend::{Output, Session},
     core::Core,
     input,
-    layout::{Axis, Id, Rect, Snapshot, Workspace},
+    layout::{Axis, Id, Rect, Snapshot, Workspace, MAX_PANES, MAX_WORKSPACES},
     widget::TerminalView,
 };
 use alacritty_terminal::{
@@ -13,7 +13,9 @@ use alacritty_terminal::{
 };
 use iced::{
     keyboard::{self, key::Named, Key},
-    widget::{button, column, container, mouse_area, pin, responsive, row, stack, text, Space},
+    widget::{
+        button, column, container, mouse_area, pin, responsive, row, scrollable, stack, text, Space,
+    },
     Border, Color, Element, Event, Length, Point, Size, Subscription, Task,
 };
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
@@ -27,6 +29,34 @@ pub struct Pane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pane_creation_tabs_and_floats_share_the_new_limits() {
+        // An empty runtime deliberately prevents launching real processes here.
+        // The smoke suite separately exercises >8 real ConPTY sessions.
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            dir.path().into(),
+            dir.path().into(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        for _ in 1..MAX_WORKSPACES {
+            let _ = app.update(Message::NewTab);
+        }
+        assert_eq!(app.workspaces.len(), MAX_WORKSPACES);
+        let _ = app.update(Message::NewTab);
+        assert_eq!(app.workspaces.len(), MAX_WORKSPACES);
+        assert!(app.status.contains("16"));
+        for _ in MAX_WORKSPACES..MAX_PANES {
+            let _ = app.update(Message::NewPane(Axis::Vertical));
+        }
+        assert_eq!(app.panes.len(), MAX_PANES);
+        let _ = app.update(Message::NewPane(Axis::Horizontal));
+        let _ = app.update(Message::ToggleFloats);
+        assert_eq!(app.panes.len(), MAX_PANES);
+        assert!(app.workspaces[app.active].floats.is_empty());
+        assert!(app.status.contains("32"));
+    }
     #[test]
     #[cfg(windows)]
     #[ignore = "requires an explicit bundled runtime; records real ConPTY exit latency"]
@@ -398,8 +428,8 @@ impl App {
                 }
             }
             Message::NewPane(axis) => {
-                if self.panes.len() >= 8 {
-                    self.status = "最多 8 个终端".into();
+                if self.panes.len() >= MAX_PANES {
+                    self.status = format!("最多 {MAX_PANES} 个终端，请先关闭不需要的窗格");
                     return Task::none();
                 }
                 let id = self.spawn();
@@ -408,7 +438,7 @@ impl App {
                 self.zoom = None;
             }
             Message::NewTab => {
-                if self.panes.len() < 8 && self.workspaces.len() < 8 {
+                if self.panes.len() < MAX_PANES && self.workspaces.len() < MAX_WORKSPACES {
                     let id = self.spawn();
                     self.workspaces.push(Workspace::new(
                         format!("工作区 {}", self.workspaces.len() + 1),
@@ -416,6 +446,8 @@ impl App {
                     ));
                     self.active = self.workspaces.len() - 1;
                     self.zoom = None;
+                } else {
+                    self.status = format!("最多 {MAX_PANES} 个终端、{MAX_WORKSPACES} 个工作区");
                 }
             }
             Message::Tab(i) => {
@@ -433,10 +465,12 @@ impl App {
             Message::ToggleFloats => {
                 let w = &mut self.workspaces[self.active];
                 if w.floats.is_empty() {
-                    if self.panes.len() < 8 {
+                    if self.panes.len() < MAX_PANES {
                         let id = self.spawn();
                         let w = &mut self.workspaces[self.active];
                         w.add_float(id);
+                    } else {
+                        self.status = format!("最多 {MAX_PANES} 个终端，请先关闭不需要的窗格");
                     }
                 } else {
                     w.show_floats = !w.show_floats;
@@ -765,10 +799,15 @@ impl App {
                     .on_press(Message::Tab(i)),
             );
         }
-        tabs = tabs
-            .push(button("+").padding([2, 8]).on_press(Message::NewTab))
-            .push(Space::new().width(Length::Fill))
-            .push(text("LUMEN / ICED 0.7.6 PREVIEW").size(11));
+        let tabs = row![
+            scrollable(tabs)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new()
+                ))
+                .width(Length::Fill),
+            button("+").padding([2, 8]).on_press(Message::NewTab),
+            text("LUMEN / ICED 0.7.7 PREVIEW").size(11)
+        ];
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
                 .width(Length::Fill)

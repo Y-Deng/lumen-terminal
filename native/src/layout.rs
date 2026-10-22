@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 pub type Id = u64;
+pub const MAX_PANES: usize = 32;
+pub const MAX_WORKSPACES: usize = 16;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -33,7 +35,7 @@ impl Tree {
         }
     }
     fn valid(&self, depth: usize) -> bool {
-        depth <= 8
+        depth < MAX_PANES
             && match self {
                 Self::Leaf(id) => *id > 0,
                 Self::Split { ratio, a, b, .. } => {
@@ -338,7 +340,7 @@ impl Snapshot {
         let value: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         if value.version != 1
             || value.workspaces.is_empty()
-            || value.workspaces.len() > 8
+            || value.workspaces.len() > MAX_WORKSPACES
             || value.active >= value.workspaces.len()
         {
             return Err("Unsupported or invalid layout".into());
@@ -366,7 +368,7 @@ impl Snapshot {
                 return Err("Invalid focused pane".into());
             }
             for id in ids {
-                if id == 0 || !seen.insert(id) || seen.len() > 8 {
+                if id == 0 || !seen.insert(id) || seen.len() > MAX_PANES {
                     return Err("Duplicate or excessive panes".into());
                 }
             }
@@ -377,6 +379,37 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn thirty_two_nested_panes_round_trip_and_excess_is_rejected() {
+        let mut w = Workspace::new("deep".into(), 1);
+        for id in 2..=MAX_PANES as Id {
+            assert!(w.tree.as_mut().unwrap().split(id - 1, id, Axis::Vertical));
+        }
+        let mut snapshot = Snapshot {
+            version: 1,
+            active: 0,
+            workspaces: vec![w],
+        };
+        let restored = Snapshot::decode(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        assert_eq!(restored.workspaces[0].ids().len(), MAX_PANES);
+        snapshot.workspaces[0].add_float(MAX_PANES as Id + 1);
+        assert!(Snapshot::decode(&serde_json::to_vec(&snapshot).unwrap()).is_err());
+    }
+    #[test]
+    fn sixteen_workspaces_restore_and_excess_is_rejected() {
+        let mut snapshot = Snapshot {
+            version: 1,
+            active: MAX_WORKSPACES - 1,
+            workspaces: (1..=MAX_WORKSPACES as Id)
+                .map(|id| Workspace::new(format!("tab {id}"), id))
+                .collect(),
+        };
+        assert!(Snapshot::decode(&serde_json::to_vec(&snapshot).unwrap()).is_ok());
+        snapshot
+            .workspaces
+            .push(Workspace::new("excess".into(), MAX_WORKSPACES as Id + 1));
+        assert!(Snapshot::decode(&serde_json::to_vec(&snapshot).unwrap()).is_err());
+    }
     #[test]
     fn new_panes_follow_active_layer_and_hidden_floats_do_not_capture_tiling() {
         let mut w = Workspace::new("one".into(), 1);

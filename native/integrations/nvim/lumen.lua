@@ -9,7 +9,7 @@ local ns = vim.api.nvim_create_namespace("lumen.rich")
 local row_ns = vim.api.nvim_create_namespace("lumen.rows")
 local error_ns = vim.api.nvim_create_namespace("lumen.errors")
 local MAX_ITEMS = 256
-local state = { enabled = false, pending = false, buffers = {}, last = nil, windows = {} }
+local state = { enabled = false, pending = false, buffers = {}, last = nil, windows = {}, probes = {} }
 local options = { math_rows = 5, inline_rows = 0, image_rows = 8, debounce = 16 }
 
 -- Native images own formula layout. Built-in tex.vim's Unicode conceal can
@@ -357,6 +357,32 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
   return usable, selected
 end
 
+-- Observe only active preview ranges, not every line in the file. Some layout
+-- changes (folds, option changes, plugin float movement) have no CursorMoved or
+-- WinScrolled event. Reading the settled screen does not redraw or re-typeset it.
+local function geometry_signature()
+  local result={}
+  for _,view in ipairs(window_layout.collect()) do
+    local win=view.win
+    local saved=vim.api.nvim_win_call(win,vim.fn.winsaveview)
+    local positions={}
+    for _,probe in ipairs(state.probes[win] or {}) do
+      positions[#positions+1]={vim.fn.screenpos(win,probe[1],probe[2]),
+        vim.fn.screenpos(win,probe[3],probe[4]),
+        vim.api.nvim_win_call(win,function()return vim.fn.foldclosed(probe[1]) end)}
+    end
+    result[#result+1]={win,view.buf,view.text,view.clips,view.info.topline,view.info.botline,
+      saved.leftcol,saved.skipcol,saved.topfill,vim.wo[win].wrap,vim.wo[win].linebreak,
+      vim.wo[win].breakindent,vim.wo[win].conceallevel,positions}
+  end
+  return vim.json.encode(result)
+end
+
+function M.observe()
+  if not state.enabled or state.pending then return end
+  if geometry_signature()~=state.observed then M.refresh() end
+end
+
 local function update()
   if not state.enabled then return end
   -- Preview is per environment, not a global Normal-mode/float switch.
@@ -432,6 +458,9 @@ local function update()
     state.windows[win]=nil
   end end
   vim.cmd("redraw")
+  -- Extmarks/above-rows can scroll a view during redraw. Never combine current
+  -- screenpos() values with a pre-redraw viewport/clip snapshot.
+  for _,view in ipairs(window_layout.collect()) do layouts[view.win]=view end
   if #vim.api.nvim_list_uis()>0 then
     local retry=false
     for _,win in ipairs(wins) do
@@ -493,6 +522,7 @@ local function update()
   end
   local items, budget = {}, 0
   local anchors = {}
+  state.probes={}
   for _, win in ipairs(wins) do
     local info = prepared[win]
     if info then
@@ -501,7 +531,11 @@ local function update()
       local bottom = view.text.row + view.text.height
       local win_info = view.info
       local width = view.text.width
+      state.probes[win]={}
       for _, block in ipairs(info.blocks) do
+        state.probes[win][#state.probes[win]+1]={block.first,block.start_col or 1,block.last,block.end_col or 1}
+        local folded=vim.api.nvim_win_call(win,function()return vim.fn.foldclosed(block.first)~=-1 end)
+        if not folded then
         if block.anchor then
           if not anchors[block.anchor] and #items < MAX_ITEMS then
             local item={id="slot:"..block.anchor,kind="math",anchor=block.anchor,
@@ -571,10 +605,12 @@ local function update()
           end
         end
         end
+        end
       end
     end
   end
   emit(items, false)
+  state.observed=geometry_signature()
 end
 
 function M.refresh()
@@ -594,7 +630,7 @@ function M.disable()
   state.enabled = false
   restore_windows()
   clear_marks()
-  state.buffers = {}; emit({}, true)
+  state.buffers = {}; state.probes={}; state.observed=nil; emit({}, true)
 end
 
 function M.setup(opts)
@@ -613,6 +649,11 @@ function M.setup(opts)
   media.setup()
   local group = vim.api.nvim_create_augroup("LumenRichPreview", { clear = true })
   vim.api.nvim_create_autocmd({ "BufWinEnter", "TextChanged", "TextChangedI", "TextChangedP", "CursorMoved", "CursorMovedI", "WinScrolled", "VimResized", "WinResized", "ModeChanged", "WinEnter", "WinNew", "WinClosed", "ColorScheme", "CompleteChanged", "CompleteDone" }, { group = group, callback = M.refresh })
+  vim.api.nvim_create_autocmd("SafeState",{group=group,callback=M.observe})
+  vim.api.nvim_create_autocmd("OptionSet",{group=group,
+    pattern={"wrap","linebreak","breakindent","showbreak","number","relativenumber",
+      "numberwidth","signcolumn","foldcolumn","foldenable","foldlevel","foldmethod",
+      "conceallevel","concealcursor","winbar","scrolloff","sidescrolloff"},callback=M.refresh})
   vim.api.nvim_create_autocmd("User",{group=group,
     pattern={"BlinkCmpMenuOpen","BlinkCmpMenuClose","BlinkCmpMenuPositionUpdate"},callback=M.refresh})
   vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function()
