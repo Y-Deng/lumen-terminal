@@ -61,6 +61,9 @@ pub struct Item {
     /// Raster pixels above the math baseline; v3 measured inline math only.
     #[serde(default)]
     pub baseline: Option<f32>,
+    /// Producer-chosen optical adjustment, bounded to three logical pixels.
+    #[serde(default)]
+    pub baseline_offset: f32,
     #[serde(default)]
     pub above: u16,
     #[serde(default)]
@@ -419,6 +422,8 @@ impl Formulas {
                     || (i.inline && (i.kind != "math" || i.height > 8))
                     || i.above as u32 + i.height as u32 > if i.inline { 8 } else { u16::MAX as u32 }
                     || (i.above > 0 && i.baseline.is_none())
+                    || !(-3.0..=3.0).contains(&i.baseline_offset)
+                    || (i.baseline_offset != 0. && i.baseline.is_none())
                     || i.baseline.is_some_and(|b| {
                         f.v != 3
                             || !i.inline
@@ -649,7 +654,7 @@ mod tests {
     fn measured_baselines_and_reservations_validate_as_v3() {
         let data = serde_json::json!({"v":3,"owner":"nvim","cols":159,"rows":43,"foreground":"#c8d3f5","background":"#222436",
             "images":["asset-test.lmp"],"items":[{"kind":"math","inline":true,"height":2,"above":0,
-            "row":0,"col":0,"width":3,"anchor":983168,"baseline":12.441,"raster_scale":2./3.,"image":0,
+            "row":0,"col":0,"width":3,"anchor":983168,"baseline":12.441,"baseline_offset":-2.04,"raster_scale":2./3.,"image":0,
             "clips":[{"row":1,"col":7,"width":152,"height":41}]}]});
         let mut f = Formulas::default();
         f.receive(STANDARD.encode(data.to_string()).as_bytes(), 159, 43);
@@ -659,12 +664,13 @@ mod tests {
             ("baseline", serde_json::json!(5000.)),
             ("above", serde_json::json!(65535)),
             ("anchor", serde_json::Value::Null),
+            ("baseline_offset", serde_json::json!(-3.01)),
         ] {
             let mut invalid = data.clone();
             invalid["items"][0][key] = value;
             f.receive(STANDARD.encode(invalid.to_string()).as_bytes(), 159, 43);
         }
-        assert_eq!(f.errors, 3);
+        assert_eq!(f.errors, 4);
     }
     #[test]
     fn producer_scale_is_bounded_and_only_available_for_v3_math() {

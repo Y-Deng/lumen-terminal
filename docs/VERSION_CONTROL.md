@@ -2,6 +2,11 @@
 
 ## Current mainline: Iced
 
+Local Windows maintenance branch `windows-0.7.9` fixes compact subscript placement
+and separates repeated-formula layout identities. It passed 126 native GUI checks
+and 93 Rust tests; see [0.7.9 evidence](ICED_0.7.9_RELEASE.md). This task did not
+advance `main` or push remote refs. Prior packages and tags remain unchanged.
+
 As of 2026-11-01, the verified Windows release is Iced 0.7.8. `main` remains
 the native Iced mainline. Prior 0.7.7 and 0.7.6 sources remain immutable at
 `iced-v0.7.7` and `iced-v0.7.6`; the unfinished Linux port is NOT promoted. See

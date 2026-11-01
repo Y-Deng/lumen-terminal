@@ -48,6 +48,14 @@ local sub_rows,_,sub_above=broker.measure({width=25,height=19,baseline=12.441},t
 assert(sub_rows==1 and vim.json.encode(sub_above)=='0','Compact subscripts must fit one row and never emit signed zero')
 local paren_rows,_,paren_above=broker.measure({width=255,height=28,baseline=20.8197},true,1)
 assert(paren_rows==1 and paren_above==0,'Parenthesized reaction fits one row at its actual baseline')
+local descender={width=30,height=29,baseline=18.44099998474121}
+local desc_rows,_,desc_above=broker.measure(descender,true,1)
+local shift=broker.baseline_offset(descender)
+assert(desc_rows==1 and desc_above==0 and shift<0 and shift>=-3,
+  'D_g unnecessarily detached from a wrapped paragraph')
+local top=broker.baseline+shift-descender.baseline*broker.scale
+assert(top>=0 and top+descender.height*broker.scale<=20.000001,'Descender ink clipped')
+assert(broker.baseline_offset({height=57,baseline=37.517})==0,'Tall formula baseline was shifted')
 local requests={}
 for _,block in ipairs(plugin.scan_lines(source,'tex')) do
   requests[#requests+1]={source=block.source,foreground='#ffffff',compact=not plugin.expanded_math(block.source)}
@@ -65,7 +73,7 @@ for n,r in ipairs(requests) do
   local rows,cols,above=broker.measure(asset,true,1)
   assert(first[n].height==rows and first[n].above==above and first[n].width==cols,'Reservations do not match actual raster metrics')
   assert(math.abs(first[n].baseline-asset.baseline)<0.0001,'Baseline changed through JSON transport')
-  local top=broker.baseline-asset.baseline*broker.scale
+  local top=broker.baseline+broker.baseline_offset(asset)-asset.baseline*broker.scale
   assert(top>=-above*20 and top+asset.height*broker.scale<=rows*20 and cols*9-2>=asset.width*broker.scale)
 end
 vim.cmd('vsplit');ready()

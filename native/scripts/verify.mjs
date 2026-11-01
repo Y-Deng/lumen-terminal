@@ -20,7 +20,8 @@ if(count<87)throw Error('Native unit test count missing');
 if(!report.passed.some(s=>s.includes('48-column split'))||!report.passed.some(s=>s.includes('prose baseline')))throw Error('Baseline/wrap GUI verification missing');
 for(const mode of ['normal','zen','split']){
   const reflow=JSON.parse(await readFile(join(evidence,`reflow-${mode}.json`),'utf8'));
-  if(reflow.error!==null||reflow.passed.length!==3)throw Error(`Cursor reflow verification missing: ${mode}`);
+  if(reflow.error!==null||reflow.passed.length!==6)throw Error(`Cursor reflow/occurrence verification missing: ${mode}`);
+  if(!report.passed.some(s=>s.includes(`subscripts remain inline beside a sidebar in ${mode}`)))throw Error(`Native compact placement evidence missing: ${mode}`);
 }
 for(const mode of ['normal','zen']){
   const popup=JSON.parse(await readFile(join(evidence,`popup-${mode}.json`),'utf8'));

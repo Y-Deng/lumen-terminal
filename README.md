@@ -1,22 +1,24 @@
 # Lumen Iced — 原生富媒体终端
 
-**`main` 现为 Iced 原生主线**，当前已验收的 Windows 版本为 **Iced 0.7.8**。
+**`main` 为 Iced 原生主线**。本分支已验收的 Windows 修复版本为 **Iced 0.7.9**；
+`main` 和旧版检查点本次未移动，0.7.8 保留。
 界面使用 Rust + Iced/wgpu，不依赖 WebView；真实 PTY 运行 Shell、Neovim 与 Yazi。
 支持公式/图片预览、Kitty/SIXEL 已实现的协议路径、平铺分屏、浮动窗格与工作区标签。
 Linux 移植仍在独立分支中且尚未完成验证；本次 Windows 发布不提高跨平台兼容性声明。
 
 ## 使用当前 Iced 版本
 
-完整解压 `Lumen-Iced-0.7.8-windows-x64.zip`，运行 `Lumen-Iced.exe`，不要只复制 EXE。
+完整解压 `Lumen-Iced-0.7.9-windows-x64.zip`，运行 `Lumen-Iced.exe`，不要只复制 EXE。
 包内提供 Neovim 与 Yazi；在终端输入 `nvim 文件.tex` 或 `yazi 文件夹`。
 快捷键、公式与媒体预览、构建及测试方法见 [原生版使用说明](native/README.md)。
-验收范围、失败记录和包哈希见 [0.7.8 发布记录](docs/ICED_0.7.8_RELEASE.md)；
+验收范围、失败记录和包哈希见 [0.7.9 验证记录](docs/ICED_0.7.9_RELEASE.md)；
 OS 键盘/IME、Linux/macOS 仍不属于已完成验证。
 
 ## 分支与版本
 
 | 分支/标签 | 用途 |
 | --- | --- |
+| `windows-0.7.9` | 短下标与重复公式定位修复；本次本地验收和交付，未推送远端 |
 | `main` / `windows-0.7.8` / `iced-v0.7.8` | 当前默认开发主线与 Windows Iced 0.7.8 发布检查点 |
 | `windows-0.7.7` / `iced-v0.7.7` | 保留的 Windows Iced 0.7.7 稳定基线及不可变标签 |
 | `iced-native` / `iced-v0.7.6` | 保留原 Iced 0.7.6 基线；新开发以 `main` 为准 |

@@ -11,6 +11,30 @@ local error_ns = vim.api.nvim_create_namespace("lumen.errors")
 local MAX_ITEMS = 256
 local state = { enabled = false, pending = false, buffers = {}, last = nil, windows = {}, probes = {} }
 local options = { math_rows = 5, inline_rows = 0, image_rows = 8, debounce = 16 }
+local slots,slot_clock,next_slot={ },0,0
+-- Raster caches are shared by source, but layout belongs to each occurrence.
+-- Otherwise a wrapped D_g would also detach every other D_g in the document.
+local function placement_anchor(buf, key)
+  key=tostring(buf)..":"..key
+  local slot=slots[key]
+  if not slot then
+    local used,oldest,age={},nil,math.huge
+    for k,s in pairs(slots) do
+      used[s.anchor]=true
+      if s.seen<slot_clock and s.seen<age then oldest,age=k,s.seen end
+    end
+    local anchor
+    for _=1,480 do
+      local candidate=0xf0000+next_slot*128;next_slot=(next_slot+1)%480
+      if not used[candidate] then anchor=candidate;break end
+    end
+    if not anchor and oldest then anchor=slots[oldest].anchor;slots[oldest]=nil end
+    assert(anchor,"Visible formula placement capacity exceeded")
+    slot={anchor=anchor};slots[key]=slot
+  end
+  slot.seen=slot_clock
+  return slot.anchor
+end
 
 -- Native images own formula layout. Built-in tex.vim's Unicode conceal can
 -- otherwise survive inside an extmark's conceal span and duplicate the formula.
@@ -285,12 +309,13 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
           local columns
           desired,columns,block.above = math_renderer.measure(result,block.inline,desired,block.raster_scale)
           block.baseline = block.inline and result.baseline or nil
+          block.baseline_offset = block.inline and math_renderer.baseline_offset(result,block.raster_scale) or 0
           if desired+(block.above or 0) > (block.inline and 8 or 40) then
             block.asset = nil; problem(block,"Formula is too tall at the readable font size; simplify it or use a separate display.")
           end
           if block.inline then
             block.columns = columns
-            if block.columns <= available and result.anchor then block.anchor = result.anchor
+            if block.columns <= available and result.anchor then block.anchor = placement_anchor(buf,block.key)
             else block.asset = nil; problem(block,"Window too narrow for this formula at the readable size; widen it or use a display equation.") end
           end
         end
@@ -303,7 +328,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
           above_rows[block.first] = math.max(above_rows[block.first] or 0,block.above or 0)
         end
         usable[#usable+1] = block
-        signature[#signature+1] = table.concat({block.first,block.start_col or 0,block.asset,block.columns or 0,block.extra,block.above or 0,block.detached and 1 or 0},":")
+        signature[#signature+1] = table.concat({block.first,block.start_col or 0,block.asset,block.anchor or 0,block.columns or 0,block.extra,block.above or 0,block.detached and 1 or 0},":")
       end
     end
   end
@@ -385,6 +410,7 @@ end
 
 local function update()
   if not state.enabled then return end
+  slot_clock=slot_clock+1
   -- Preview is per environment, not a global Normal-mode/float switch.
   -- The actual Neovim stacking order clips only areas occupied by popups.
   local wins, layouts = {}, {}
@@ -540,7 +566,7 @@ local function update()
           if not anchors[block.anchor] and #items < MAX_ITEMS then
             local item={id="slot:"..block.anchor,kind="math",anchor=block.anchor,
               row=0,col=0,width=block.columns,height=1+block.extra,inline=true,source=block.asset,
-              raster_scale=block.raster_scale,baseline=block.baseline,above=block.above or 0,clips={}}
+              raster_scale=block.raster_scale,baseline=block.baseline,baseline_offset=block.baseline_offset,above=block.above or 0,clips={}}
             anchors[block.anchor] = item;items[#items+1] = item
           end
           local item=anchors[block.anchor]

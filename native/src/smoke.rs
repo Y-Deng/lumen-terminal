@@ -146,12 +146,17 @@ impl Smoke {
                         true,
                         i.raster_scale,
                         i.baseline,
+                        i.baseline_offset,
                     )
                     .is_some_and(|b| {
                         (b.height / raster.height - 2. / 3.).abs() < 0.0001
                             && b.y >= -(i.above as f32) * CELL_H
                             && b.y + b.height <= area.height
-                            && (b.y + i.baseline.unwrap() * 2. / 3. - TEXT_BASELINE).abs() < 0.001
+                            && (b.y + i.baseline.unwrap() * 2. / 3.
+                                - TEXT_BASELINE
+                                - i.baseline_offset)
+                                .abs()
+                                < 0.001
                     })
             })
     }
@@ -223,6 +228,22 @@ impl Smoke {
                     app,
                     Some("Cursor-only navigation cleared or recreated formula rasters".into()),
                 );
+            }
+        }
+        if matches!(self.stage, 169 | 171 | 173) {
+            let mode = match self.stage {
+                169 => "normal",
+                171 => "zen",
+                _ => "split",
+            };
+            let marker = format!("reflow-{mode}-compact.json");
+            if self.frame != marker && self.dir.join(&marker).exists() && Self::uniform_math(app, 3)
+            {
+                self.frame = marker;
+                self.pass(&format!(
+                    "Compact repeated subscripts remain inline beside a sidebar in {mode}"
+                ));
+                return self.capture(&format!("69-compact-subscripts-{mode}.png"));
             }
         }
         if matches!(self.stage, 175 | 177) {

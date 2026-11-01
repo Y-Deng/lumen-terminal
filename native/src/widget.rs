@@ -371,6 +371,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                         i.inline,
                         i.raster_scale,
                         i.baseline,
+                        i.baseline_offset,
                     ) else {
                         continue;
                     };
@@ -508,11 +509,13 @@ pub(crate) fn measured_preview_bounds(
     inline: bool,
     raster_scale: Option<f32>,
     baseline: Option<f32>,
+    baseline_offset: f32,
 ) -> Option<Rectangle> {
     let mut bounds = rich_preview_bounds(area, raster, kind, inline, raster_scale)?;
     if inline && kind == "math" {
         if let Some(baseline) = baseline {
-            bounds.y = area.y + TEXT_BASELINE - baseline * bounds.height / raster.height;
+            bounds.y =
+                area.y + TEXT_BASELINE + baseline_offset - baseline * bounds.height / raster.height;
         }
     }
     Some(bounds)
@@ -631,6 +634,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_descender_fits_single_row_without_scaling_or_clipping() {
+        let b = measured_preview_bounds(
+            Rectangle::new(Point::new(100., 200.), Size::new(27., 20.)),
+            Size::new(30., 29.),
+            "math",
+            true,
+            Some(2. / 3.),
+            Some(18.441),
+            -2.039334,
+        )
+        .unwrap();
+        assert!((b.width - 20.).abs() < 0.0001);
+        assert!(b.y >= 200. && b.y + b.height <= 220.0001);
+    }
+
+    #[test]
     fn inline_baseline_is_stable_across_padding_clipping_and_panes() {
         for (height, baseline) in [
             (23., 20.8197),
@@ -648,6 +667,7 @@ mod tests {
                         true,
                         Some(2. / 3.),
                         Some(baseline),
+                        0.,
                     )
                     .unwrap();
                     assert!((b.y + baseline * 2. / 3. - (y + TEXT_BASELINE)).abs() < 0.0001);

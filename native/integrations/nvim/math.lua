@@ -77,16 +77,26 @@ end
 -- Reserve space for the measured image; never squeeze tall math into one row.
 M.scale = 2/3
 M.baseline = 15 -- Cascadia Mono 14px in a 20px terminal row.
+-- Small descenders (e.g. D_g) can fit at the same em within one terminal row.
+-- Move at most three logical pixels, never shrink the font or crop the raster.
+function M.baseline_offset(result, scale)
+  scale=scale or M.scale
+  if type(result.baseline)~="number" or result.height*scale>20 then return 0 end
+  local top=M.baseline-result.baseline*scale
+  local offset=math.max(-top,math.min(0,20-top-result.height*scale))
+  return math.abs(offset)<=3 and offset or 0
+end
 function M.measure(result, inline, minimum_rows, scale)
   scale = scale or M.scale
   local padding = inline and 2 or 6
   local rows = math.max(minimum_rows or 1, math.ceil((result.height*scale+padding)/20))
   local above = 0
   if inline and type(result.baseline)=="number" then
-    above=math.max(0,math.ceil((result.baseline*scale-M.baseline)/20))
+    local target=M.baseline+M.baseline_offset(result,scale)
+    above=math.max(0,math.ceil((result.baseline*scale-target)/20))
     -- LuaJIT ceil(-fraction) can return IEEE -0. JSON "-0" is not a u16.
     if above==0 then above=0 end
-    rows=math.max(minimum_rows or 1,math.ceil((M.baseline+(result.height-result.baseline)*scale)/20))
+    rows=math.max(minimum_rows or 1,math.ceil((target+(result.height-result.baseline)*scale-0.000001)/20))
   end
   local columns = math.max(1, math.ceil((result.width*scale+padding)/9))
   return rows, columns, above

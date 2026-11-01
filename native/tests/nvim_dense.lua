@@ -48,6 +48,23 @@ assert(vim.wait(2000,function()
   local ds=vim.diagnostic.get(0,{namespace=errors})
   return #ds==1 and ds[1].message:find("limit %(256%)")
 end,20),"Resource limit was silent")
+-- More placements than the slot pool across successive frames. Repeated
+-- content shares pixels, never layout identity; recycled slots remain unique.
+for cycle=1,3 do
+  local repeated={'Repeated formulas'}
+  for row=1,20 do
+    local parts={string.rep(' ',cycle)}
+    for col=1,13 do if (row-1)*13+col<=256 then parts[#parts+1]='$D_g$' end end
+    repeated[#repeated+1]=table.concat(parts,' ')
+  end
+  vim.api.nvim_buf_set_lines(0,0,-1,false,repeated);plugin.refresh();vim.wait(100)
+  assert(vim.wait(10000,function()return #last().items==256 and #last().images==1 end,20),
+    'Repeated formulas lost shared pixels or distinct placements')
+  local unique={}
+  for _,item in ipairs(last().items) do assert(not unique[item.anchor]);unique[item.anchor]=true end
+  assert(vim.deep_equal(repeated,vim.api.nvim_buf_get_lines(0,0,-1,false)))
+end
+print('PASS: 768 repeated formula placements recycle unique slots while sharing one raster')
 -- Changing the viewport releases old slots and resumes requests instead of starving.
 vim.api.nvim_buf_set_lines(0,0,-1,false,{"Numbered", "$$", "\\frac{a+b}{c} \\tag{A.1}", "$$", "tail"})
 vim.api.nvim_win_set_cursor(0,{1,0}); plugin.refresh()
