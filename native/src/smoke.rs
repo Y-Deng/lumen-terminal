@@ -31,6 +31,7 @@ pub struct Smoke {
     tiled_test_id: Option<u64>,
     base_panes: std::collections::BTreeSet<u64>,
     base_tiles: Vec<u64>,
+    cleanup_dirs: Vec<PathBuf>,
 }
 impl Smoke {
     pub fn new(dir: PathBuf) -> Self {
@@ -53,6 +54,7 @@ impl Smoke {
             tiled_test_id: None,
             base_panes: Default::default(),
             base_tiles: vec![],
+            cleanup_dirs: vec![],
         }
     }
     fn next(&mut self) {
@@ -223,15 +225,56 @@ impl Smoke {
                 );
             }
         }
+        if matches!(self.stage, 175 | 177) {
+            let mode = if self.stage == 175 { "normal" } else { "zen" };
+            let marker = format!("popup-{mode}-open.json");
+            let path = self.dir.join(&marker);
+            if self.frame != marker && path.exists() {
+                let Some(cover) = std::fs::read(path).ok().and_then(|bytes| {
+                    serde_json::from_slice::<crate::formula::ClipRect>(&bytes).ok()
+                }) else {
+                    // Neovim may have created the marker but not flushed it yet.
+                    return Task::none();
+                };
+                for overlay in &app.panes[&1].core.formulas.overlays {
+                    if overlay.item.clips.as_ref().is_none_or(|clips| {
+                        clips.iter().any(|c| {
+                            c.row < cover.row + cover.height
+                                && c.row + c.height > cover.row
+                                && c.col < cover.col + cover.width
+                                && c.col + c.width > cover.col
+                        })
+                    }) {
+                        return self.finish(
+                            app,
+                            Some(format!("Native preview covers which-key in {mode}")),
+                        );
+                    }
+                }
+                self.frame = marker;
+                self.pass(&format!(
+                    "Native which-key {mode} popup and borders exclude every preview clip"
+                ));
+                return self.capture(&format!("68-which-key-{mode}.png"));
+            }
+        }
         match self.stage {
             0 if self.since.elapsed() > Duration::from_secs(4) && text.contains("PS ") => {
                 self.pid = app.panes[&1].session.as_ref().and_then(|s| s.pid);
                 self.pass("A real PowerShell process renders in the native wgpu window");
+                // Let PSReadLine finish its lazy cursor-position handshake on
+                // an empty prompt before sending the first acceptance command.
+                let _ = app.update(Message::Write(1, b"\r".to_vec()));
+                self.stage = 200;
+                self.since = Instant::now();
+            }
+            200 if self.since.elapsed() > Duration::from_secs(2) && text.contains("PS ") => {
                 let _ = app.update(Message::Write(
                     1,
                     b"nvim --version; yazi --version\r".to_vec(),
                 ));
-                self.next();
+                self.stage = 1;
+                self.since = Instant::now();
             }
             1 if text.contains("NVIM v0.12.6") && text.contains("Version: 26.9.1") => {
                 self.pass(
@@ -2176,7 +2219,49 @@ impl Smoke {
                 }
                 self.pass("Normal exit removes the media pane within 750 ms while its private cache is cleaned asynchronously");
                 self.pass("Closing the Shell removes its pane and private media cache directory");
-                return self.finish(app, None);
+                let _ = app.update(Message::NewTab);
+                self.tiled_test_id = app.workspaces[app.active].focus;
+                self.stage = 197;
+                self.since = Instant::now();
+            }
+            197 if delay
+                && app.panes[&self.tiled_test_id.unwrap()]
+                    .core
+                    .plain_text()
+                    .contains("PS ") =>
+            {
+                let _ = app.update(Message::Write(
+                    self.tiled_test_id.unwrap(),
+                    b"exit\r".to_vec(),
+                ));
+                self.next();
+            }
+            198 if delay && !app.panes.contains_key(&self.tiled_test_id.unwrap()) => {
+                if app.workspaces.iter().any(|w| w.ids().is_empty()) {
+                    return self.finish(app, Some("Exited workspace left an empty tab".into()));
+                }
+                self.pass("Exiting the sole shell in a workspace removes its tab and selects a surviving workspace");
+                self.cleanup_dirs = app
+                    .panes
+                    .values()
+                    .filter_map(|p| p.session.as_ref().map(|s| s.media_dir.path().to_path_buf()))
+                    .collect();
+                for id in app.panes.keys().copied().collect::<Vec<_>>() {
+                    let _ = app.update(Message::Write(id, b"exit\r".to_vec()));
+                }
+                self.next();
+            }
+            199 if delay && app.panes.is_empty() => {
+                if !app.workspaces.is_empty() {
+                    return self.finish(app, Some("Final exit retained workspace tabs".into()));
+                }
+                let exit = app.update(Message::Tick);
+                if exit.units() == 0 || self.cleanup_dirs.iter().any(|p| p.exists()) {
+                    return Task::none();
+                }
+                self.pass("All remaining shell exits remove every workspace and request native application shutdown");
+                let _ = self.finish(app, None);
+                return exit;
             }
             _ => {}
         }

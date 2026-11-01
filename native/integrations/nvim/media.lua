@@ -5,6 +5,12 @@ local epoch = 0
 local worker_key, worker_path
 local viewer_windows={}
 local uv = vim.uv
+local revisions, poller = {}, nil
+local function revision(path)
+  local s=uv.fs_stat(path)
+  if not s then return 'missing' end
+  return table.concat({s.size,s.mtime.sec,s.mtime.nsec,s.ctime.sec,s.ctime.nsec,s.ino or 0},':')
+end
 local function changed() M.generation = M.generation + 1; if refresh then refresh() end end
 function M.supported(path) return path:lower():match("%.(.-)$") and vim.tbl_contains({"png","jpg","jpeg","webp","gif","pdf"}, path:lower():match("%.([^.]*)$")) end
 function M.resolve(path, directory)
@@ -34,6 +40,36 @@ local function unlink(entry)
     if id and id:match("^asset%-%w+%.lmp$") then uv.fs_unlink(vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR,id)) end
   end
 end
+local function invalidate(real)
+  if worker and worker_path==real then
+    epoch=epoch+1;worker:kill(9);worker=nil;worker_key=nil;worker_path=nil
+  end
+  for key,entry in pairs(cache) do
+    if key:sub(1,#real+1)==real..'\0' then unlink(entry);cache[key]=nil end
+  end
+  for n=#order,1,-1 do if not cache[order[n]] then table.remove(order,n) end end
+  for _,v in pairs(viewers) do if v.path==real then
+    v.display=nil;v.display_page=nil;v.pages=nil;v.info=nil
+  end end
+end
+local function check_revision(real)
+  local now=revision(real)
+  local stale=revisions[real] and revisions[real]~=now
+  revisions[real]=now
+  if stale then invalidate(real) end
+  return stale
+end
+function M.check_files()
+  local paths={}
+  for _,win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local v=viewers[vim.api.nvim_win_get_buf(win)]
+    if v then paths[v.path]=true end
+  end
+  for key in pairs(cache) do paths[key:match('^(.-)%z')]=true end
+  local stale=false
+  for path in pairs(paths) do if check_revision(path) then stale=true end end
+  if stale then changed() end
+end
 local function label(v, message)
   local pages=v.pages or "?"
   local keys=v.pdf and "n/p PgDn/PgUp:page  gp:jump  +/-:zoom  0:fit" or "+/-:zoom  hjkl:pan  0:fit  Space:pause"
@@ -59,6 +95,7 @@ end
 function M.load(path, directory, page)
   local real, err = M.resolve(path, directory)
   if not real then return nil, err end
+  check_revision(real)
   local key = real .. "\0" .. (page or 1)
   if cache[key] then status(real,page or 1,cache[key]); return cache[key].result, cache[key].error end
   if worker then status(real,page or 1,{});return nil, "Loading preview..." end
@@ -77,6 +114,7 @@ function M.load(path, directory, page)
         entry.result = decoded
       else entry.error = ok and decoded and decoded.error or "Preview decoder failed or timed out" end
       if closing or request_epoch ~= epoch then unlink(entry); return end
+      if check_revision(real) then unlink(entry);changed();return end
       order[#order+1] = key
       while #order > 8 do
         local victim
@@ -142,6 +180,10 @@ end
 function M.install(callback)
   refresh=callback
   local group=vim.api.nvim_create_augroup("LumenLocalImages",{clear=true})
+  if poller then poller:stop();poller:close() end
+  poller=uv.new_timer()
+  poller:start(250,250,vim.schedule_wrap(function() if not closing then M.check_files() end end))
+  vim.api.nvim_create_autocmd({'FocusGained','BufEnter'},{group=group,callback=M.check_files})
   vim.api.nvim_create_autocmd("BufReadCmd",{group=group,pattern={"*.[pP][nN][gG]","*.[jJ][pP][gG]","*.[jJ][pP][eE][gG]","*.[wW][eE][bB][pP]","*.[gG][iI][fF]","*.[pP][dD][fF]"},callback=function(args)
     local path=vim.api.nvim_buf_get_name(args.buf)
     local real,err=M.resolve(path)
@@ -190,6 +232,7 @@ function M.install(callback)
   end})
   vim.api.nvim_create_autocmd("BufWipeout",{group=group,callback=function(a) viewers[a.buf]=nil end})
   vim.api.nvim_create_autocmd("VimLeavePre",{group=group,callback=function()
+    if poller then poller:stop();poller:close();poller=nil end
     closing=true;if worker then worker:kill(9) end
     for _,entry in pairs(cache) do unlink(entry) end
   end})
@@ -200,7 +243,7 @@ function M.reset()
   worker_key=nil;worker_path=nil
   for _,v in pairs(viewers) do v.display=nil;v.display_page=nil end
   for _,entry in pairs(cache) do unlink(entry) end
-  cache={};order={};changed()
+  cache={};order={};revisions={};changed()
 end
 function M.setup()
   vim.api.nvim_create_user_command("LumenZoom",function(a)

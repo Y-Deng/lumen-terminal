@@ -9,6 +9,7 @@ const report=JSON.parse(await readFile(join(evidence,'result.json'),'utf8'));
 if(report.failure!==null||report.passed.length<114||report.exitStatus!==0||report.executableSha256!==hash(await readFile(join(dir,'Lumen-Iced.exe'))))throw Error('Acceptance missing, failed or stale');
 const manifest=JSON.parse(await readFile(join(dir,'manifest.json'),'utf8'));
 const verification=JSON.parse(await readFile(join(evidence,'verification.json'),'utf8'));
+if(!verification.pdfReload||!verification.whichKeyOcclusion||!verification.workspaceExit||verification.unitTests<92)throw Error('0.7.8 regression verification missing');
 if(!verification.idleGeometry||!verification.expandedCapacity||verification.unitTests<90)throw Error('0.7.7 position/capacity verification missing');
 if(verification.unitTests<87||!verification.cursorReflow||!verification.popupStability||!verification.floatingKeyboard||!verification.exitLatency||!verification.clippy||!verification.nativeLua||!verification.nativeLayout||!verification.nativeDense||!verification.nativeImages||!verification.nativeRich||!verification.nativePdf||!verification.nativeImageOnly||!verification.nativeMathSize||!verification.lazyvim||verification.sourceSha256!==manifest.sourceSha256||verification.executableSha256!==report.executableSha256)throw Error('Unit/lint/source verification missing or stale');
 if(Object.keys(report.exitTimingsMs??{}).length!==2||Object.values(report.exitTimingsMs).some(ms=>!Number.isFinite(ms)||ms>=750))throw Error('GUI exit latency missing or over budget');
@@ -18,6 +19,10 @@ for(const [name,expected] of Object.entries(manifest.files))if(hash(await readFi
 const zip=dir+'.zip';
 if(await stat(zip).then(()=>true,()=>false))throw Error('Archive exists; refusing to overwrite');
 await mkdir(join(dir,'test-evidence')); // one-time sealing only
+if(verification.opencodeTui){
+  await mkdir(join(dir,'test-evidence/opencode'));
+  for(const name of ['before.txt','after.txt','scrolled.txt','narrow.txt','wide.txt','modes.txt'])await cp(join(evidence,'opencode',name),join(dir,'test-evidence/opencode',name),{force:false,errorOnExist:true});
+}
 for(const name of ['result.json','verification.json','verification.log','exit-latency.json','lazyvim.json','reflow-normal.json','reflow-zen.json','reflow-split.json','popup-normal.json','popup-zen.json','position-normal.json','position-zen.json','position-split.json',...(await readdir(evidence)).filter(n=>n.endsWith('.png'))])await cp(join(evidence,name),join(dir,'test-evidence',name),{force:false,errorOnExist:true});
 async function visit(folder){for(const e of await readdir(folder,{withFileTypes:true})){const p=join(folder,e.name);if(e.isDirectory())await visit(p);else if(e.isFile()&&p!==join(dir,'manifest.json'))manifest.files[relative(dir,p).replaceAll('\\','/')]=hash(await readFile(p));}}
 await visit(dir);manifest.acceptance={checks:report.passed.length,unitTests:verification.unitTests,nativeLua:true,lazyvim:true,clippy:true,osKeyboardAndImeTested:false};

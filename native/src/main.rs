@@ -15,6 +15,8 @@ mod layout;
 mod process_job;
 mod smoke;
 mod tracking;
+#[cfg(test)]
+mod tui_probe;
 mod widget;
 
 fn main() -> iced::Result {

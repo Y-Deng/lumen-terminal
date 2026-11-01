@@ -28,6 +28,8 @@ pub struct TerminalView<'a> {
 struct State {
     selecting: bool,
     preedit: Option<input_method::Preedit>,
+    modifiers: iced::keyboard::Modifiers,
+    wheel_remainder: f32,
 }
 impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
     fn size(&self) -> Size<Length> {
@@ -79,6 +81,9 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
             }
         }
         match event {
+            Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+                s.modifiers = *m;
+            }
             Event::Keyboard(e) if self.focused => {
                 if s.preedit.as_ref().is_none_or(|p| p.content.is_empty()) {
                     shell.publish(Message::Key(e.clone()));
@@ -134,11 +139,21 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 s.selecting = false;
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
-                let lines = match delta {
-                    mouse::ScrollDelta::Lines { y, .. } => *y as i32,
-                    mouse::ScrollDelta::Pixels { y, .. } => (*y / 20.) as i32,
+                s.wheel_remainder += match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => *y,
+                    mouse::ScrollDelta::Pixels { y, .. } => *y / CELL_H,
                 };
-                shell.publish(Message::Scroll(self.id, lines));
+                let lines = s.wheel_remainder as i32;
+                s.wheel_remainder -= lines as f32;
+                if let Some(p) = cursor.position_in(bounds) {
+                    shell.publish(Message::MouseWheel(
+                        self.id,
+                        ((p.x - 4.) / CELL_W).max(0.) as u16,
+                        ((p.y - 4.) / CELL_H).max(0.) as u16,
+                        lines,
+                        s.modifiers,
+                    ));
+                }
                 shell.capture_event();
             }
             _ => {}

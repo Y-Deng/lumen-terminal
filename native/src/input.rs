@@ -11,6 +11,9 @@ pub fn encode(
     let shift = modifiers.shift();
     let code = 1 + u8::from(shift) + 2 * u8::from(alt) + 4 * u8::from(ctrl);
     let mut value = match key.as_ref() {
+        Key::Named(Named::Enter) if shift || ctrl => {
+            return Some(format!("\x1b[13;{code}u").into_bytes());
+        }
         Key::Named(Named::Enter) => "\r".into(),
         Key::Named(Named::Tab) => if shift { "\x1b[Z" } else { "\t" }.into(),
         Key::Named(Named::Backspace) => if ctrl { "\x08" } else { "\x7f" }.into(),
@@ -117,9 +120,62 @@ pub fn paste(text: &str, bracketed: bool) -> Vec<u8> {
     }
 }
 
+pub fn wheel(
+    mode: alacritty_terminal::term::TermMode,
+    x: u16,
+    y: u16,
+    lines: i32,
+    modifiers: Modifiers,
+) -> Option<Vec<u8>> {
+    use alacritty_terminal::term::TermMode;
+    if lines == 0 || !mode.intersects(TermMode::MOUSE_MODE) || modifiers.shift() {
+        return None;
+    }
+    let button = if lines > 0 { 64 } else { 65 }
+        + if modifiers.alt() { 8 } else { 0 }
+        + if modifiers.control() { 16 } else { 0 };
+    let event = if mode.contains(TermMode::SGR_MOUSE) {
+        format!("\x1b[<{button};{};{}M", x + 1, y + 1).into_bytes()
+    } else if mode.contains(TermMode::UTF8_MOUSE) {
+        let mut s = format!("\x1b[M{}", char::from_u32(button + 32).unwrap());
+        s.push(char::from_u32(u32::from(x) + 33).unwrap());
+        s.push(char::from_u32(u32::from(y) + 33).unwrap());
+        s.into_bytes()
+    } else {
+        vec![
+            27,
+            b'[',
+            b'M',
+            (button + 32) as u8,
+            (x.min(222) + 33) as u8,
+            (y.min(222) + 33) as u8,
+        ]
+    };
+    Some(event.repeat(lines.unsigned_abs().min(8) as usize))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn modified_enter_and_pointer_wheel_are_not_plain_enter_or_arrows() {
+        use alacritty_terminal::term::TermMode;
+        assert_eq!(
+            encode(&Key::Named(Named::Enter), None, Modifiers::SHIFT, false).unwrap(),
+            b"\x1b[13;2u"
+        );
+        assert_eq!(
+            encode(&Key::Named(Named::Enter), None, Modifiers::empty(), false).unwrap(),
+            b"\r"
+        );
+        let mode = TermMode::ALT_SCREEN | TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+        assert_eq!(
+            wheel(mode, 19, 4, -2, Modifiers::empty()).unwrap(),
+            b"\x1b[<65;20;5M\x1b[<65;20;5M"
+        );
+        assert!(wheel(mode, 0, 0, 0, Modifiers::empty()).is_none());
+        assert!(wheel(mode, 0, 0, 1, Modifiers::SHIFT).is_none());
+    }
     #[test]
     fn unicode_and_control_keys() {
         assert_eq!(

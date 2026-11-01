@@ -30,6 +30,43 @@ pub struct Pane {
 mod tests {
     use super::*;
     #[test]
+    fn empty_tabs_are_removed_without_retargeting_focus_or_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            dir.path().into(),
+            dir.path().into(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        let _ = app.update(Message::NewTab);
+        let _ = app.update(Message::NewTab);
+        app.confirm = Some(CloseTarget::Tab(2));
+        app.remove(1);
+        assert_eq!(app.workspaces.len(), 2);
+        assert_eq!(app.focus(), Some(3));
+        assert!(matches!(app.confirm, Some(CloseTarget::Tab(1))));
+        app.remove(3);
+        assert_eq!(app.focus(), Some(2));
+        assert!(app.confirm.is_none());
+        app.remove(2);
+        assert!(app.workspaces.is_empty() && app.panes.is_empty());
+        assert!(app.focus().is_none());
+        // The event loop must request process exit, not leave an empty tab.
+        assert!(app.update(Message::Tick).units() > 0);
+        let (done, waiting) = std::sync::mpsc::channel();
+        app.cleanup.push(std::thread::spawn(move || {
+            waiting.recv().unwrap();
+        }));
+        assert_eq!(
+            app.update(Message::Tick).units(),
+            0,
+            "Exit terminated pending cleanup"
+        );
+        done.send(()).unwrap();
+        app.cleanup.pop().unwrap().join().unwrap();
+        assert!(app.update(Message::Tick).units() > 0);
+    }
+    #[test]
     fn pane_creation_tabs_and_floats_share_the_new_limits() {
         // An empty runtime deliberately prevents launching real processes here.
         // The smoke suite separately exercises >8 real ConPTY sessions.
@@ -113,10 +150,10 @@ mod tests {
             if mode != "last" {
                 assert!(app.panes[&1].session.is_some());
             }
-            assert!(!app.workspaces[0].ids().contains(&id));
+            assert!(app.workspaces.iter().all(|w| !w.ids().contains(&id)));
         }
         // Abnormal exits still keep both the final output and exit code visible.
-        let _ = app.update(Message::NewPane(Axis::Vertical));
+        let _ = app.update(Message::NewTab);
         let id = app.next;
         wait(&mut app, &|a| {
             a.panes[&id].core.plain_text().contains("PS ")
@@ -158,6 +195,7 @@ mod tests {
             status: String::new(),
             state_file: PathBuf::new(),
             smoke: None,
+            cleanup: vec![],
             testing: true,
         };
         for id in [1, 2] {
@@ -192,6 +230,7 @@ pub enum Message {
     Focus(Id),
     Select(Id, f32, f32, bool),
     Scroll(Id, i32),
+    MouseWheel(Id, u16, u16, i32, keyboard::Modifiers),
     NewPane(Axis),
     NewTab,
     Tab(usize),
@@ -227,6 +266,7 @@ pub struct App {
     status: String,
     state_file: PathBuf,
     pub smoke: Option<crate::smoke::Smoke>,
+    cleanup: Vec<std::thread::JoinHandle<()>>,
     testing: bool,
 }
 impl App {
@@ -248,6 +288,7 @@ impl App {
             status: "Native preview: inline math · Kitty/SIXEL · isolated LazyVim".into(),
             state_file,
             smoke: None,
+            cleanup: vec![],
             testing,
         };
         if let Err(e) = app.restore_layout() {
@@ -283,17 +324,36 @@ impl App {
         &self.workspaces[self.active]
     }
     fn focus(&self) -> Option<Id> {
-        self.workspace().focus
+        self.workspaces.get(self.active).and_then(|w| w.focus)
     }
     fn remove(&mut self, id: Id) {
         if let Some(pane) = self.panes.remove(&id) {
             // Remove from the layout now; release the job, media cache and PTY
             // off the event loop so large previews cannot hold up sibling panes.
-            std::thread::spawn(move || drop(pane));
+            if pane.session.is_some() {
+                self.cleanup.push(std::thread::spawn(move || drop(pane)));
+            }
         }
         for w in &mut self.workspaces {
             w.remove(id);
         }
+        // Remove empty tabs while preserving the selected surviving workspace.
+        for index in (0..self.workspaces.len()).rev() {
+            if self.workspaces[index].ids().is_empty() {
+                self.workspaces.remove(index);
+                if index < self.active {
+                    self.active -= 1;
+                }
+                if let Some(CloseTarget::Tab(target)) = &mut self.confirm {
+                    if *target == index {
+                        self.confirm = None;
+                    } else if *target > index {
+                        *target -= 1;
+                    }
+                }
+            }
+        }
+        self.active = self.active.min(self.workspaces.len().saturating_sub(1));
         if self.zoom == Some(id) {
             self.zoom = None;
         }
@@ -310,6 +370,14 @@ impl App {
         }
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        self.cleanup.retain(|task| !task.is_finished());
+        // Iced can deliver queued pointer/key events before the exit task runs.
+        if self.workspaces.is_empty()
+            && !matches!(message, Message::NewTab)
+            && !(matches!(message, Message::Tick) && self.smoke.is_some())
+        {
+            return self.exit_when_clean();
+        }
         if self.confirm.is_some()
             && !matches!(
                 message,
@@ -427,6 +495,28 @@ impl App {
                     }
                 }
             }
+            Message::MouseWheel(id, x, y, lines, modifiers) => {
+                if let Some(p) = self.panes.get(&id) {
+                    let mode = *p.core.term.mode();
+                    if let Some(bytes) = input::wheel(
+                        mode,
+                        x.min(p.core.cols - 1),
+                        y.min(p.core.rows - 1),
+                        lines,
+                        modifiers,
+                    ) {
+                        if let Some(s) = &p.session {
+                            let _ = s.write(bytes);
+                        }
+                    } else if !mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift() {
+                        return self.update(Message::Scroll(id, lines));
+                    } else if let Some(p) = self.panes.get_mut(&id) {
+                        p.core
+                            .term
+                            .scroll_display(Scroll::Delta(lines.saturating_mul(3)));
+                    }
+                }
+            }
             Message::NewPane(axis) => {
                 if self.panes.len() >= MAX_PANES {
                     self.status = format!("最多 {MAX_PANES} 个终端，请先关闭不需要的窗格");
@@ -500,10 +590,6 @@ impl App {
                         let ids = self.workspaces[index].ids();
                         for id in ids {
                             self.remove(id);
-                        }
-                        if self.workspaces.len() > 1 {
-                            self.workspaces.remove(index);
-                            self.active = self.active.min(self.workspaces.len() - 1);
                         }
                     } else if let Some(CloseTarget::Pane(id)) = self.confirm {
                         self.remove(id);
@@ -593,7 +679,20 @@ impl App {
                 }
             }
         }
-        Task::none()
+        if self.workspaces.is_empty() {
+            self.exit_when_clean()
+        } else {
+            Task::none()
+        }
+    }
+    fn exit_when_clean(&self) -> Task<Message> {
+        // Pane removal is immediate. Allow off-thread cache/job destruction to
+        // finish before process exit terminates those cleanup threads.
+        if self.cleanup.is_empty() {
+            iced::exit()
+        } else {
+            Task::none()
+        }
     }
     fn key(&mut self, event: keyboard::Event) -> Task<Message> {
         let keyboard::Event::KeyPressed {
@@ -786,6 +885,9 @@ impl App {
         ])
     }
     pub fn view(&self) -> Element<'_, Message> {
+        if self.workspaces.is_empty() {
+            return Space::new().into();
+        }
         let mut tabs = row![].spacing(2);
         for (i, w) in self.workspaces.iter().enumerate() {
             tabs = tabs.push(
@@ -806,7 +908,7 @@ impl App {
                 ))
                 .width(Length::Fill),
             button("+").padding([2, 8]).on_press(Message::NewTab),
-            text("LUMEN / ICED 0.7.7 PREVIEW").size(11)
+            text("LUMEN / ICED 0.7.8 PREVIEW").size(11)
         ];
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())

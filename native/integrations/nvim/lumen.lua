@@ -650,6 +650,14 @@ function M.setup(opts)
   local group = vim.api.nvim_create_augroup("LumenRichPreview", { clear = true })
   vim.api.nvim_create_autocmd({ "BufWinEnter", "TextChanged", "TextChangedI", "TextChangedP", "CursorMoved", "CursorMovedI", "WinScrolled", "VimResized", "WinResized", "ModeChanged", "WinEnter", "WinNew", "WinClosed", "ColorScheme", "CompleteChanged", "CompleteDone" }, { group = group, callback = M.refresh })
   vim.api.nvim_create_autocmd("SafeState",{group=group,callback=M.observe})
+  -- which-key opens with eventignore=all and waits inside getchar(), where
+  -- SafeState is not emitted. Observe geometry while it waits as well. This
+  -- compares only visible preview probes; an unchanged layout emits nothing.
+  if state.observer then state.observer:stop();state.observer:close() end
+  state.observer=vim.uv.new_timer()
+  state.observer:start(100,100,vim.schedule_wrap(function()
+    if state.enabled then M.observe() end
+  end))
   vim.api.nvim_create_autocmd("OptionSet",{group=group,
     pattern={"wrap","linebreak","breakindent","showbreak","number","relativenumber",
       "numberwidth","signcolumn","foldcolumn","foldenable","foldlevel","foldmethod",
@@ -659,6 +667,7 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function()
     -- Pending CursorMoved/WinScrolled timers must not launch another helper after cleanup.
     state.enabled = false
+    if state.observer then state.observer:stop();state.observer:close();state.observer=nil end
     math_renderer.reset(); emit({}, true)
   end })
   vim.api.nvim_create_autocmd("BufWipeout", { group = group, callback = function(args) state.buffers[args.buf] = nil end })

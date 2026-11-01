@@ -40,6 +40,39 @@ vim.cmd('buffer '..buf)
 vim.api.nvim_feedkeys(' zz','xt',false)
 assert(leader_hits==2 and v.page==2,'Returning from GIF restored a PDF Space override')
 vim.cmd('enew')
+-- Only a disposable copy is modified. Preserve byte count and exercise the
+-- automatic watcher, page caches, and a hidden/reopened viewer buffer.
+local editable=vim.fs.joinpath(cache,'reload.pdf')
+local bytes=table.concat(vim.fn.readfile(file,'b'),'\n')
+local function write_pdf(content)
+  local fd=assert(vim.uv.fs_open(editable,'w',384))
+  assert(vim.uv.fs_write(fd,content));assert(vim.uv.fs_close(fd))
+end
+local function rendered(page)
+  local result
+  assert(vim.wait(22000,function()result=media.load(editable,nil,page);return result~=nil end,20))
+  return result
+end
+write_pdf(bytes)
+vim.cmd('edit '..vim.fn.fnameescape(editable))
+local reload_buf=vim.api.nvim_get_current_buf();local reload_view=media.viewer(reload_buf)
+local first=rendered(1);key('n');local second=rendered(2)
+local old_pixels=table.concat(vim.fn.readfile(vim.fs.joinpath(cache,second.id),'b'),'\n')
+local revision_bytes,count=bytes:gsub('600 450','600 350')
+assert(count==2 and #revision_bytes==#bytes,'Expected two same-length page size changes')
+write_pdf(revision_bytes)
+assert(vim.wait(1500,function()return media.display(reload_buf)==nil end,20),'Idle file watcher retained stale PDF')
+local updated=rendered(2)
+assert(reload_view.page==2 and updated.id~=second.id,'Reload lost page or reused stale asset')
+assert(table.concat(vim.fn.readfile(vim.fs.joinpath(cache,updated.id),'b'),'\n')~=old_pixels,'Raster did not change after PDF edit')
+assert(not vim.uv.fs_stat(vim.fs.joinpath(cache,first.id)),'Other PDF page cache survived edit')
+vim.cmd('bdelete '..reload_buf)
+write_pdf(bytes)
+vim.cmd('edit '..vim.fn.fnameescape(editable))
+assert(rendered(2).id~=updated.id,'Reopening PDF reused an old revision')
+vim.cmd('enew')
+assert(vim.uv.fs_unlink(editable))
+print('PASS: PDF same-size external edits refresh idle viewers and every cached page; reopening regenerates changed pixels')
 -- Hidden buffers must not defeat the eight-entry disk-cache bound.
 local copies={}
 for n=1,10 do

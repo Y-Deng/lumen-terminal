@@ -6,6 +6,13 @@ local ns,rows=namespaces["lumen.rich"],namespaces["lumen.rows"]
 local passed,menu,initial,coordinates,source,target={},{},nil,nil,nil,nil
 local original_clear,original_redraw=vim.api.nvim_buf_clear_namespace,vim.api.nvim__redraw
 local changes,redraws=0,0
+local last_frame,frame_count=nil,0
+local original_send=vim.api.nvim_ui_send
+vim.api.nvim_ui_send=function(data)
+  local encoded=data:match('777;lumen;(.-)\7')
+  if encoded then last_frame=vim.json.decode(vim.base64.decode(encoded));frame_count=frame_count+1 end
+  return original_send(data)
+end
 local function marks()
   return {vim.api.nvim_buf_get_extmarks(buf,ns,0,-1,{details=true}),
     vim.api.nvim_buf_get_extmarks(buf,rows,0,-1,{details=true})}
@@ -27,6 +34,7 @@ local function stable(label)
   assert(vim.deep_equal(source,actual),label..": source changed: "..vim.inspect(actual))
 end
 local function finish(err)
+  vim.api.nvim_ui_send=original_send
   vim.api.nvim_buf_clear_namespace=original_clear;vim.api.nvim__redraw=original_redraw
   for _,id in pairs(menu) do if vim.api.nvim_win_is_valid(id) then vim.api.nvim_win_close(id,true) end end
   vim.fn.writefile({vim.json.encode({error=err or vim.NIL,passed=passed,layoutClears=changes,forcedRedraws=redraws})},report)
@@ -124,5 +132,55 @@ steps[12]=function()
   stable("Dismissed completion popup")
   assert(vim.deep_equal(coordinates,slots()),"Dismissed completion changed image positions")
   passed[#passed+1]="Real completion menu updates/selection/dismissal never reflow formulas"
+end
+local before_silent
+steps[13]=function()
+  before_silent=frame_count
+  -- Reproduce which-key's eventignore=all + blocking getchar event path.
+  local ignore=vim.o.eventignore;vim.o.eventignore='all'
+  menu.silent=popup(target[1]-1,target[2]-1,12,4)
+  vim.o.eventignore=ignore
+  vim.schedule(function()vim.fn.getcharstr()end)
+end
+local function masked(id)
+  local views=dofile(vim.fs.joinpath(vim.env.LUMEN_HOME,'integrations/nvim/windows.lua')).collect()
+  local cover
+  for _,view in ipairs(views)do if view.win==id then cover=view.outer end end
+  assert(cover,'Popup is absent')
+  for _,item in ipairs(assert(last_frame).items)do
+    assert(item.clips,'Preview has no occlusion clips')
+    for _,c in ipairs(item.clips)do
+      assert(c.row+c.height<=cover.row or c.row>=cover.row+cover.height or
+        c.col+c.width<=cover.col or c.col>=cover.col+cover.width,'Preview paints through popup')
+    end
+  end
+  return cover
+end
+steps[14]=function()
+  assert(frame_count>before_silent,'No geometry frame while getchar waits with no WinNew event')
+  masked(menu.silent);stable('Silent getchar popup')
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>',true,false,true),'n',false)
+end
+steps[15]=function()
+  vim.api.nvim_win_close(menu.silent,true)
+  passed[#passed+1]='Event-suppressed popup is clipped during getchar without document redraw'
+  vim.schedule(function()require('which-key').show({keys='<C-w>'})end)
+end
+steps[16]=function()
+  local found
+  for _,w in ipairs(vim.api.nvim_tabpage_list_wins(0))do
+    if vim.bo[vim.api.nvim_win_get_buf(w)].filetype=='wk' then found=w end
+  end
+  assert(found,'Real which-key window did not open')
+  local cover=masked(found);stable('Real which-key')
+  vim.fn.writefile({vim.json.encode(cover)},(report:gsub('%.json$','-open.json')))
+  vim.defer_fn(function()
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>',true,false,true),'n',false)
+  end,300)
+end
+steps[17]=function()
+  stable('Dismissed which-key')
+  assert(vim.deep_equal(coordinates,slots()),'Which-key dismissal moved anchors')
+  passed[#passed+1]='Real which-key window and borders mask previews and preserve layout'
 end
 later(1)
