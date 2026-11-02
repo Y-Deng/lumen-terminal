@@ -3,6 +3,9 @@
 日期：2026-11-02。分支 `windows-0.8.1`，基线为 0.8.0 的
 `e7a130490a4abf1577d64b1a3a430605f98876bc`。
 
+后续备份任务已将源码分支和标签推送 GitHub；程序包附件尚未上传。
+见 [GitHub 核验记录](ICED_0.8.1_GITHUB_BACKUP.md)。下文“未推送”描述首次打包时的历史状态。
+
 ## 问题、原因与修复
 
 用户截图显示 `lineheight.lua:27: Cannot serialise table: excessively sparse array`。

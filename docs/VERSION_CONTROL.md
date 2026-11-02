@@ -2,6 +2,14 @@
 
 ## Current mainline: Iced
 
+2026-11-02 GitHub backup follow-up: Windows 0.7.9, 0.8.0 and 0.8.1 branches
+and immutable annotated tags have now been pushed and read back from the private
+repository. `main`, `iced-linux` and `deprecated-tauri` remain unchanged.
+The full portable ZIP and recovery bundle are verified locally; uploading them as
+Release assets is still blocked by CLI authentication. Source push is complete,
+asset upload is not. See [backup verification](ICED_0.8.1_GITHUB_BACKUP.md).
+The no-push statements below describe the earlier implementation tasks.
+
 `windows-0.8.1` fixes the 0.8.0 sparse-array cache failure and repeated layout
 notifications. It passed 129 GUI checks, 93 Rust tests, Clippy and Lua/LazyVim,
 including high source row offsets in normal/Zen/split views with zero warnings.
