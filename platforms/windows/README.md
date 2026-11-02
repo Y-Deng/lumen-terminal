@@ -4,6 +4,10 @@ Shared code builds from the root workspace. Platform code is under
 `crates/lumen-platform/src/windows`; this directory holds Windows tooling.
 The tested 0.8.1 distribution and tags remain unchanged.
 
+For development, `cargo run -p lumen-iced -- --runtime-dir FULL_RUNTIME`
+loads both ConPTY and the tool launchers from that explicit runtime. A clean
+`target/` does not need DLLs staged beside the debug executable or tests.
+
 ```powershell
 cargo build --workspace --release --locked
 node platforms/windows/package.mjs RUNTIME_SEED NEW_PACKAGE target/release/lumen-iced.exe PLUGIN_CACHE

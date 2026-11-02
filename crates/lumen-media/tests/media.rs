@@ -98,7 +98,7 @@ fn gif_without_loop_extension_plays_once_and_frame_limits_reject() {
     assert!(decode(&path, 1).err().unwrap().contains("120 frames"));
 }
 #[test]
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn isolated_helper_renders_pdf_pages_and_rejects_bad_pages() {
     let dir = tempfile::tempdir().unwrap();
     lumen_media::fixtures::prepare(dir.path()).unwrap();
@@ -118,6 +118,10 @@ fn isolated_helper_renders_pdf_pages_and_rejects_bad_pages() {
         let decoded = read_cache(dir.path(), value["id"].as_str().unwrap()).unwrap();
         assert_eq!(decoded.info.pages, 2);
         assert_eq!(decoded.info.page, page);
+        assert_eq!(
+            (decoded.info.source_width, decoded.info.source_height),
+            (800, 600)
+        );
         assert_eq!(decoded.info.frames[0].width, 2048);
         assert!(
             decoded.pixels[0]
@@ -134,4 +138,41 @@ fn isolated_helper_renders_pdf_pages_and_rejects_bad_pages() {
         .output()
         .unwrap();
     assert!(!output.status.success());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn linux_pdf_rotation_preserves_source_dimensions() {
+    let dir = tempfile::tempdir().unwrap();
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 450] /Rotate 90 /Resources << >> /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\nendstream",
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = vec![0];
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
+    }
+    let xref = pdf.len();
+    pdf.push_str("xref\n0 5\n0000000000 65535 f \n");
+    for offset in offsets.iter().skip(1) {
+        pdf.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ));
+    let path = dir.path().join("rotated.pdf");
+    std::fs::write(&path, pdf).unwrap();
+    let media = decode(&path, 1).unwrap();
+    assert_eq!(
+        (media.info.source_width, media.info.source_height),
+        (600, 800)
+    );
+    assert_eq!(
+        (media.info.frames[0].width, media.info.frames[0].height),
+        (1536, 2048)
+    );
 }

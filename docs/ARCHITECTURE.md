@@ -29,6 +29,20 @@ The local ignored `native/target` directory may still contain old build caches.
 It is not source and is not required in a fresh clone. Default builds now use
 the root `target/` directory.
 
+### Looking up a file from Windows 0.8.1
+
+| Former path | Active location |
+| --- | --- |
+| `native/Cargo.toml`, `native/Cargo.lock` | Root workspace manifest and lock; each member declares its own direct dependencies |
+| `native/src/{app,widget,input,main}.rs` | `apps/lumen-desktop/src/` |
+| `native/src/{core,graphics,anchors,formula,layout}.rs` | `crates/lumen-core/src/` |
+| `native/src/{math,media}.rs` | `crates/lumen-media/src/` |
+| `native/src/backend.rs` | `crates/lumen-platform/src/session.rs` and the OS adapters |
+| `native/PROTOCOL_V3.md` | [Neovim rich layout protocol](PROTOCOL_V3.md) |
+| `native/integrations/nvim/`, `native/examples/` | Root `integrations/nvim/` and `examples/` |
+| Rust and Lua files in `native/tests/` | Owned by their respective Rust crates or by `tests/neovim/` |
+| `src/`, `src-tauri/`, Tauri frontend/tooling | `legacy/tauri/`; the active ConPTY adapter lives in `crates/lumen-platform/src/windows/` |
+
 ## Dependency direction
 
 ```mermaid

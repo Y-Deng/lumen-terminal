@@ -39,7 +39,7 @@ impl Session {
         testing: bool,
     ) -> Result<Self, String> {
         #[cfg(windows)]
-        crate::windows::conpty_runtime::runtime().map_err(|e| e.to_string())?;
+        crate::windows::conpty_runtime::pin(root).map_err(|e| e.to_string())?;
         if !crate::paths::tool(root, "nvim").is_file()
             || !crate::paths::tool(root, "yazi").is_file()
         {

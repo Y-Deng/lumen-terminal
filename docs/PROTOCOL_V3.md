@@ -1,4 +1,4 @@
-# Neovim-owned rich layout (experimental v3)
+# Neovim-owned rich layout protocol (v3)
 
 The OSC 777 `lumen` base64 JSON envelope still uses `owner: "nvim"`, terminal
 `cols`/`rows`, hex foreground/background, `items`, and `images`. Version 3 makes
