@@ -1,0 +1,20 @@
+[package]
+name = "lumen-media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Shared math, image and preview-cache implementation plus isolated decoder"
+
+[dependencies]
+lumen-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+base64.workspace = true
+tempfile.workspace = true
+typst.workspace = true
+typst-render.workspace = true
+typst-assets.workspace = true
+mitex.workspace = true
+comemo.workspace = true

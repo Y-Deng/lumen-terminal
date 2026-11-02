@@ -1,0 +1,29 @@
+//! OS boundary. No dependency on the terminal model, media cache, or GUI.
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+pub mod paths;
+pub mod session;
+mod shell;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+pub(crate) mod windows;
+
+#[cfg(target_os = "linux")]
+pub use linux::{process_running, render_pdf, DEFAULT_SHELL, MONOSPACE_FONT, POSIX_SHELL};
+#[cfg(target_os = "macos")]
+pub use macos::{process_running, render_pdf, DEFAULT_SHELL, MONOSPACE_FONT, POSIX_SHELL};
+#[cfg(unix)]
+pub use unix::limits::memory_limit;
+#[cfg(windows)]
+pub use windows::{memory_limit, process_running, render_pdf, DEFAULT_SHELL, MONOSPACE_FONT};
+
+/// Platform PDF adapters return pixels, not GUI textures or cache identifiers.
+pub struct PdfPage {
+    pub rgba: image::RgbaImage,
+    pub source_size: (u32, u32),
+    pub page: u32,
+    pub pages: u32,
+}

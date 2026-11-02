@@ -1,5 +1,14 @@
 # Version control and recovery
 
+## Shared-workspace refactor
+
+`refactor/shared-platform-workspace` reorganizes the latest Windows baseline
+and selected Linux OS adapters into the root Cargo workspace (`0.9.0-dev.1`).
+It does not move `main`, stable branches, or release tags. Read root STATUS and
+EVIDENCE for current verification, and [architecture](ARCHITECTURE.md) for new
+paths. `native/` references below are historical. New source-only checkpoints
+use `node tools/backup-source.mjs HEAD`; runtime release backups remain separate.
+
 ## Current mainline: Iced
 
 2026-11-02 GitHub backup follow-up: Windows 0.7.9, 0.8.0 and 0.8.1 branches

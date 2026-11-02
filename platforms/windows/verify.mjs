@@ -1,0 +1,84 @@
+if(process.platform!=='win32')throw Error('Windows acceptance only; see platforms/linux and platforms/macos');
+// Produce reproducible test evidence tied to the source and the tested EXE.
+import {readFile,writeFile} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
+import {resolve,join} from 'node:path';
+import {root,sha256,sourceFingerprint} from '../../tools/integrity.mjs';
+const [exe,runtime,evidence]=process.argv.slice(2).map(x=>resolve(x));
+if(!evidence)throw Error('Usage: verify.mjs EXE RUNTIME EXISTING_ACCEPTANCE_DIRECTORY');
+const report=JSON.parse(await readFile(join(evidence,'result.json'),'utf8'));
+const executableSha256=sha256(await readFile(exe));
+if(report.failure!==null||report.executableSha256!==executableSha256)throw Error('Acceptance absent, failed, or stale');
+const sourceSha256=await sourceFingerprint();
+const run=(command,args,env={})=>{
+  const p=spawnSync(command,args,{cwd:root,env:{...process.env,...env},encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:8*1024*1024});
+  if(p.error||p.status!==0)throw Error(`${command} failed: ${p.error??''}\n${p.stdout}\n${p.stderr}`);
+  return p.stdout+'\n'+p.stderr;
+};
+const unit=run('cargo',['test','--locked','--workspace','-j','4']);
+const count=[...unit.matchAll(/test result: ok\. (\d+) passed; 0 failed/g)].reduce((n,m)=>n+Number(m[1]),0);
+if(count<87)throw Error('Native unit test count missing');
+if(!report.passed.some(s=>s.includes('48-column split'))||!report.passed.some(s=>s.includes('prose baseline')))throw Error('Baseline/wrap GUI verification missing');
+for(const mode of ['normal','zen','split']){
+  const reflow=JSON.parse(await readFile(join(evidence,`reflow-${mode}.json`),'utf8'));
+  if(reflow.error!==null||reflow.passed.length!==6)throw Error(`Cursor reflow/occurrence verification missing: ${mode}`);
+  if(!report.passed.some(s=>s.includes(`subscripts remain inline beside a sidebar in ${mode}`)))throw Error(`Native compact placement evidence missing: ${mode}`);
+}
+for(const mode of ['normal','zen','split']){
+  const lineheight=JSON.parse(await readFile(join(evidence,`lineheight-${mode}.json`),'utf8'));
+  if(lineheight.error!==null||lineheight.passed.length!==8||!report.passed.some(s=>s.includes(`Inline line height ${mode}:`)))throw Error(`Inline row-height verification missing: ${mode}`);
+  if(lineheight.offset!==({normal:36,zen:1000,split:10000})[mode]||lineheight.previewWarnings!==0)throw Error(`Sparse row/notification verification missing: ${mode}`);
+}
+for(const mode of ['normal','zen']){
+  const popup=JSON.parse(await readFile(join(evidence,`popup-${mode}.json`),'utf8'));
+  if(popup.error!==null||popup.passed.length!==5||popup.layoutClears!==0||popup.forcedRedraws!==0)throw Error(`Popup layout stability missing: ${mode}`);
+}
+if(!report.passed.some(s=>s.includes('Alt N creates three floating terminals'))||!report.passed.some(s=>s.includes('Closing the floating group returns focus')))throw Error('Floating keyboard verification missing');
+for(const mode of ['normal','zen','split']){
+  const position=JSON.parse(await readFile(join(evidence,`position-${mode}.json`),'utf8'));
+  if(position.error!==null||position.passed.length!==4)throw Error(`Idle geometry verification missing: ${mode}`);
+}
+if(!report.passed.some(s=>s.includes('At least 12 real ConPTY terminals'))||!report.passed.some(s=>s.includes('Expanded-capacity terminal exits')))throw Error('Expanded-capacity PTY verification missing');
+if(!['Native which-key normal','Native which-key zen','removes its tab','request native application shutdown'].every(s=>report.passed.some(p=>p.includes(s))))throw Error('0.7.8 popup/workspace verification missing');
+const clippy=run('cargo',['clippy','--locked','--workspace','--all-targets','-j','4','--','-D','warnings']);
+const exitLatency=run('cargo',['test','--locked','--offline','--workspace','-j','4','real_shell_exit_latency','--','--ignored','--nocapture','--test-threads=1'],{
+  LUMEN_EXIT_TEST_RUNTIME:runtime,LUMEN_EXIT_TEST_REPORT:join(evidence,'exit-latency.json')});
+const timings=JSON.parse(await readFile(join(evidence,'exit-latency.json'),'utf8'));
+if(timings.length!==3||timings.some(t=>!Number.isFinite(t.milliseconds)||t.milliseconds>=750))throw Error('Real ConPTY exit latency verification failed');
+const lua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_math.lua']);
+if(!lua.includes('PASS: native math scanner'))throw Error('Lua scanner verification missing');
+const layout=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_layout.lua'],{LUMEN_HOME:runtime});
+const sparseLayout=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_lineheight.lua'],{LUMEN_HOME:runtime});
+if(!sparseLayout.includes('PASS: sparse source rows')||!sparseLayout.includes('PASS: repeated layout errors notify once'))throw Error('Sparse layout/error recovery verification missing');
+const position=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_position.lua'],{LUMEN_HOME:runtime});
+if(!position.includes('PASS: idle geometry refresh'))throw Error('Idle geometry unit regression missing');
+if(!layout.includes('PASS: prerendered compact slots'))throw Error('Lua layout verification missing');
+if(!layout.includes('PASS: text-only edits retain marks; identical buffer replacement repairs invalid ranges'))throw Error('Incremental layout regression verification missing');
+const dense=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_dense.lua'],{LUMEN_HOME:runtime});
+if(!dense.includes('PASS: 256 formulas'))throw Error('Dense math/diagnostic verification missing');
+const images=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_images.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
+if(!images.includes('PASS: local image reads'))throw Error('Lua local image verification missing');
+const rich=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_rich.lua'],{LUMEN_HOME:runtime});
+if(!rich.includes('PASS: sidebar, popup clipping'))throw Error('Rich window/TeX verification missing');
+const pdf=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_pdf.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
+if(!pdf.includes('PASS: PDF immediate paging keys'))throw Error('PDF navigation verification missing');
+if(!pdf.includes('PASS: PDF preserves Space leader mappings'))throw Error('PDF leader-key regression verification missing');
+if(!pdf.includes('PASS: PDF same-size external edits'))throw Error('PDF revision regression verification missing');
+const imageOnly=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_image_only.lua'],{LUMEN_HOME:runtime});
+if(!imageOnly.includes('PASS: image-only TeX preview'))throw Error('Image-only math regression verification missing');
+const mathSize=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_math_size.lua'],{LUMEN_HOME:runtime});
+if(!mathSize.includes('PASS: consistent math em'))throw Error('Math font-size regression verification missing');
+const lazy=run(join(runtime,'bin/nvim.exe'),['--headless','-i','NONE','-c',"lua dofile('tests/neovim/lazyvim.lua')"],{
+  LUMEN_NVIM_STATE:join(evidence,'lazyvim-test-state'),LUMEN_TEST_REPORT:join(evidence,'lazyvim.json'),
+  VIMINIT:'throw "HOST CONFIG MUST NOT LOAD"',NVIM_APPNAME:'nvim',
+  XDG_CONFIG_HOME:join(evidence,'host-config-must-not-load')});
+const lazyReport=JSON.parse(await readFile(join(evidence,'lazyvim.json'),'utf8'));
+if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyReport.error);
+if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
+const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked','--offline','--workspace','-j','4','isolated_opencode_input','--','--ignored','--nocapture'],{LUMEN_PROBE_RUNTIME:runtime,LUMEN_PROBE_DIR:join(evidence,'opencode')}) : '';
+const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,sparseLineHeight:true,errorRecovery:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
+if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
+for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
+await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
+await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+sparseLayout+'\n'+position+'\n'+dense+'\n'+images+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);
+console.log(JSON.stringify(summary,null,2));

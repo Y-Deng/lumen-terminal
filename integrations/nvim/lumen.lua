@@ -1,27 +1,147 @@
--- Lumen 0.2: real Neovim + viewport-anchored math/images over OSC 777.
+-- Lumen Iced: private local media IDs and native math over OSC 777.
 -- No HTTP server, remote image fetching, shell commands, or user-config writes.
 local M = {}
+local media = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "media.lua"))
+local math_renderer = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "math.lua"))
+local window_layout = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "windows.lua"))
+local tex = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "tex.lua"))
+local lineheight = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "lineheight.lua"))
 local ns = vim.api.nvim_create_namespace("lumen.rich")
-local state = { enabled = false, pending = false, buffers = {}, images = {}, last = nil }
-local options = { math_rows = 5, image_rows = 12, debounce = 45 }
-local image_mimes = { png = "image/png", jpg = "image/jpeg", jpeg = "image/jpeg", webp = "image/webp", gif = "image/gif", svg = "image/svg+xml" }
+local row_ns = vim.api.nvim_create_namespace("lumen.rows")
+local error_ns = vim.api.nvim_create_namespace("lumen.errors")
+local MAX_ITEMS = 256
+local state = { enabled = false, pending = false, buffers = {}, last = nil, windows = {}, probes = {} }
+local options = { math_rows = 5, inline_rows = 0, image_rows = 8, debounce = 16 }
+local slots,slot_clock,next_slot={ },0,0
+-- Raster caches are shared by source, but layout belongs to each occurrence.
+-- Otherwise a wrapped D_g would also detach every other D_g in the document.
+local function placement_anchor(buf, key)
+  key=tostring(buf)..":"..key
+  local slot=slots[key]
+  if not slot then
+    local used,oldest,age={},nil,math.huge
+    for k,s in pairs(slots) do
+      used[s.anchor]=true
+      if s.seen<slot_clock and s.seen<age then oldest,age=k,s.seen end
+    end
+    local anchor
+    for _=1,480 do
+      local candidate=0xf0000+next_slot*128;next_slot=(next_slot+1)%480
+      if not used[candidate] then anchor=candidate;break end
+    end
+    if not anchor and oldest then anchor=slots[oldest].anchor;slots[oldest]=nil end
+    assert(anchor,"Visible formula placement capacity exceeded")
+    slot={anchor=anchor};slots[key]=slot
+  end
+  slot.seen=slot_clock
+  return slot.anchor
+end
+
+-- Native images own formula layout. Built-in tex.vim's Unicode conceal can
+-- otherwise survive inside an extmark's conceal span and duplicate the formula.
+-- Keep syntax colors and our measured inline slots; do NOT set conceallevel=0.
+function M.configure_syntax()
+  if vim.env.TERM_PROGRAM ~= "LumenIced" then return end
+  -- tex.vim uses upper-case S as an inverted flag for special-character conceal.
+  -- No a/b/d/m/g/s flags: no accents, style/delimiter hiding, math, Greek or scripts.
+  vim.g.tex_conceal = "S"
+  local function reload(buf)
+    if not vim.api.nvim_buf_is_valid(buf) or not vim.api.nvim_buf_is_loaded(buf) then return end
+    local syntax = vim.bo[buf].syntax
+    if syntax ~= "tex" and syntax ~= "plaintex" then return end
+    vim.g.tex_conceal = "S"
+    vim.api.nvim_buf_call(buf, function()
+      vim.cmd("syntax clear")
+      vim.b.current_syntax = nil
+      vim.cmd("runtime! syntax/" .. syntax .. ".vim")
+    end)
+  end
+  local group = vim.api.nvim_create_augroup("LumenImageOnlySyntax", {clear=true})
+  vim.api.nvim_create_autocmd("Syntax", {group=group,pattern={"tex","plaintex"},callback=function(a)
+    vim.g.tex_conceal = "S"
+    -- Run after the built-in Syntax loader, regardless of registration order.
+    vim.schedule(function() reload(a.buf) end)
+  end})
+  -- Covers the initial file already loaded before VimEnter, including an
+  -- existing isolated user profile. Never rewrites that profile on disk.
+  for _,buf in ipairs(vim.api.nvim_list_bufs()) do reload(buf) end
+end
 
 local function emit(items, force)
+  local images, seen, budget, accepted = {}, {}, 0, {}
+  for _, item in ipairs(items) do
+    if item.source then
+      local key = item.source
+      if not seen[key] and #images < MAX_ITEMS and budget + #key <= 3 * 1024 * 1024 then
+        images[#images + 1] = key; seen[key] = #images; budget = budget + #key
+      end
+      if seen[key] then item.image = seen[key] - 1; item.source = ""; accepted[#accepted + 1] = item end
+    else accepted[#accepted + 1] = item end
+  end
   local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
-  local frame = { v = 1, owner = "nvim", cols = vim.o.columns, rows = vim.o.lines,
+  local frame = { v = 3, owner = "nvim", cols = vim.o.columns, rows = vim.o.lines,
     background = normal.bg and string.format("#%06x", normal.bg) or "#14181b",
-    foreground = normal.fg and string.format("#%06x", normal.fg) or "#d6dedc", items = items }
+    foreground = normal.fg and string.format("#%06x", normal.fg) or "#d6dedc", items = accepted, images = images }
   local encoded = vim.base64.encode(vim.json.encode(frame))
-  if #encoded > 1499900 then return end
-  -- Send even unchanged geometry after keyboard input: the terminal hides stale frames.
+  if #encoded > 6 * 1024 * 1024 then return end
+  -- Identical cursor-only frames do not invalidate cached raster handles.
   if force or encoded ~= state.last then
-    io.stdout:write("\27]777;lumen;" .. encoded .. "\7")
-    io.stdout:flush()
+    -- The UI process owns the terminal stream. stdio writes race its redraws,
+    -- especially for JPEG payloads larger than a pipe buffer (Neovim >= 0.12).
+    vim.api.nvim_ui_send("\27]777;lumen;" .. encoded .. "\7")
     state.last = encoded
   end
 end
 
-function M.scan_lines(lines)
+function M.expanded_math(source)
+  -- This chooses typesetting style, NOT the font size or reserved line count.
+  -- Fractions keep full-size numerators; all styles share one logical em.
+  for _, command in ipairs({ "frac", "dfrac", "tfrac", "int", "iint", "iiint", "oint", "sum", "prod", "begin", "displaystyle" }) do
+    if source:find("\\" .. command .. "%f[^%a]") then return true end
+  end
+  return false
+end
+
+function M.install_image_reader() media.install(M.refresh) end
+
+local function escaped(line, pos)
+  local n = 0
+  while pos > 1 and line:sub(pos - 1, pos - 1) == "\\" do n = n + 1; pos = pos - 1 end
+  return n % 2 == 1
+end
+
+-- Byte columns are intentional: screenpos() accepts UTF-8 byte indices.
+local function inline_math(line, row, blocks)
+  local pos = 1
+  while pos <= #line do
+    local ch = line:sub(pos, pos)
+    if ch == "`" and not escaped(line, pos) then
+      local ticks = line:match("^`+", pos)
+      local close = line:find(ticks, pos + #ticks, true)
+      pos = close and close + #ticks or #line + 1
+    elseif not escaped(line, pos) and (ch == "$" or line:sub(pos, pos + 1) == "\\(") then
+      local dollar = ch == "$"
+      local size = dollar and 1 or 2
+      local closing = dollar and "$" or "\\)"
+      local start = pos + size
+      local finish = line:find(closing, start, true)
+      while finish and escaped(line, finish) do finish = line:find(closing, finish + size, true) end
+      local source = finish and line:sub(start, finish - 1) or ""
+      -- No $$, whitespace delimiters, or currency-only pairs such as $5 and $10.
+      if finish and #source > 0 and #source <= 4096 and not source:find("$", 1, true)
+        and (not dollar or (not source:match("^%s") and not source:match("%s$")
+          and not line:sub(finish + 1, finish + 1):match("%d") and line:sub(pos - 1, pos - 1) ~= "$"
+          and line:sub(finish + 1, finish + 1) ~= "$")) then
+        blocks[#blocks + 1] = { first = row, last = row, kind = "math", source = source,
+          inline = true, start_col = pos, end_col = finish + size - 1, extra = 0 }
+        pos = finish + size
+      else pos = pos + size end
+    else pos = pos + 1 end
+  end
+end
+
+function M.scan_lines(lines,filetype)
+  if filetype=='tex' or filetype=='plaintex' then return tex.scan(lines,inline_math) end
   local blocks, i, fence = {}, 1, nil
   while i <= #lines do
     local line = lines[i]
@@ -32,7 +152,7 @@ function M.scan_lines(lines)
       if marker and marker:sub(1, 1) == fence:sub(1, 1) and #marker >= #fence and vim.trim(line) == marker then fence = nil end
     elseif marker then
       fence = marker
-    elseif single and #single > 0 and #single <= 8192 then
+    elseif single and #single > 0 and #single <= 4096 then
       blocks[#blocks + 1] = { first = i, last = i, kind = "math", source = single }
     elseif opener == "$$" or opener == "\\[" then
       local closer = opener == "$$" and "$$" or "\\]"
@@ -42,112 +162,384 @@ function M.scan_lines(lines)
         local parts = {}
         for row = i + 1, ending - 1 do parts[#parts + 1] = lines[row] end
         local source = table.concat(parts, "\n")
-        if #source > 0 and #source <= 8192 then blocks[#blocks + 1] = { first = i, last = ending, kind = "math", source = source } end
+        if #source > 0 and #source <= 4096 then blocks[#blocks + 1] = { first = i, last = ending, kind = "math", source = source } end
         i = ending
       end
+    elseif line:match("^%s*!%[.-%]%((.-)%)%s*$") then
+      local path = line:match("^%s*!%[.-%]%((.-)%)%s*$")
+      path = path:match("^<(.*)>$") or path
+      blocks[#blocks + 1] = { first = i, last = i, kind = "image", path = path }
     else
-      local alt, path = line:match("^%s*!%[(.-)%]%((.-)%)%s*$")
-      if path then blocks[#blocks + 1] = { first = i, last = i, kind = "image", path = path, alt = alt:sub(1, 200) } end
+      inline_math(line, i, blocks)
     end
     i = i + 1
   end
   return blocks
 end
 
-local function image_for(buf, relative)
-  local path = relative:gsub("^<(.*)>$", "%1")
-  -- Never open URLs or network shares simply because a document mentions them.
-  if path:match("^[/\\][/\\]") or (path:match("^[%a][%w+.-]*:") and not path:match("^%a:[/\\]")) then return nil end
-  local ext = path:match("%.([^./\\]+)$")
-  local mime = ext and image_mimes[ext:lower()]
-  if not mime then return nil end
-  if not path:match("^[/\\]") and not path:match("^%a:[/\\]") then
-    path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":h") .. "/" .. path
-  end
-  local stat = vim.uv.fs_stat(path)
-  if not stat or stat.type ~= "file" or stat.size > 524288 then return nil end
-  local key = path .. ":" .. stat.size .. ":" .. stat.mtime.sec .. ":" .. stat.mtime.nsec
-  if state.images[key] then return state.images[key] end
-  local file = io.open(path, "rb")
-  if not file then return nil end
-  local data = file:read(524289); file:close()
-  if not data or #data > 524288 then return nil end
-  local image = { data = vim.base64.encode(data), mime = mime }
-  -- A small bounded cache; no persistence outside Neovim's memory.
-  if vim.tbl_count(state.images) >= 12 then state.images = {} end
-  state.images[key] = image
-  return image
-end
-
-local function blocks_for(buf)
-  local tick = vim.api.nvim_buf_get_changedtick(buf)
-  if state.buffers[buf] and state.buffers[buf].tick == tick then return state.buffers[buf].blocks end
-  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  -- Bound scanning work for interactive editing of very large/generated files.
-  if vim.api.nvim_buf_line_count(buf) > 20000 or vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf)) > 2097152 then
-    state.buffers[buf] = { tick = tick, blocks = {} }; return {}
-  end
-  local blocks = M.scan_lines(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-  local usable = {}
-  for _, block in ipairs(blocks) do
-    local image = block.kind == "image" and image_for(buf, block.path) or nil
-    if block.kind == "math" or image then
-      if image then block.data, block.mime = image.data, image.mime end
-      local desired = block.kind == "math" and options.math_rows or options.image_rows
-      block.extra = math.max(0, desired - (block.last - block.first + 1))
-      local virtual = {}
-      for _ = 1, block.extra do virtual[#virtual + 1] = { { "", "Normal" } } end
-      if #virtual > 0 then vim.api.nvim_buf_set_extmark(buf, ns, block.last - 1, 0, { virt_lines = virtual, strict = false }) end
-      usable[#usable + 1] = block
+local function restore_windows()
+  for win, saved in pairs(state.windows) do
+    if vim.api.nvim_win_is_valid(win) then
+      vim.wo[win].conceallevel = saved.level
+      vim.wo[win].concealcursor = saved.cursor
     end
   end
-  state.buffers[buf] = { tick = tick, blocks = usable }
-  return usable
+  state.windows = {}
+end
+
+local function clear_marks(keep_rows)
+  lineheight.reset()
+  for buf, cached in pairs(state.buffers) do
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+      if not keep_rows then vim.api.nvim_buf_clear_namespace(buf,row_ns,0,-1) end
+      if not keep_rows then vim.diagnostic.reset(error_ns,buf); cached.error_signature=nil end
+    end
+    cached.signature = nil
+  end
+end
+
+local function mark_positions(buf)
+  local out={}
+  for _,namespace in ipairs({ns,row_ns}) do
+    local positions={}
+    for _,mark in ipairs(vim.api.nvim_buf_get_extmarks(buf,namespace,0,-1,{details=true})) do
+      positions[#positions+1]={mark[1],mark[2],mark[3],mark[4].end_row or -1,mark[4].end_col or -1}
+    end
+    out[#out+1]=positions
+  end
+  return out
+end
+
+local function blocks_for(buf, ranges, foreground, limit, requests)
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+  local cached = state.buffers[buf]
+  if not cached or cached.tick ~= tick or cached.media ~= media.generation then
+    if vim.api.nvim_buf_line_count(buf) > 20000 or vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf)) > 2097152 then
+      vim.api.nvim_buf_clear_namespace(buf,ns,0,-1); vim.api.nvim_buf_clear_namespace(buf,row_ns,0,-1)
+      state.buffers[buf]=nil; return {}, 0
+    end
+    local lines=vim.api.nvim_buf_get_lines(buf,0,-1,false)
+    local raw=media.viewer(buf) and {media.block(buf)} or M.scan_lines(lines,
+      vim.bo[buf].filetype=='plaintex' and 'plaintex' or (vim.bo[buf].filetype=='tex' or vim.api.nvim_buf_get_name(buf):lower():match('%.tex$')) and 'tex' or nil)
+    -- Typing before a completion menu changes changedtick, not necessarily the
+    -- formula layout. Keep the effective-layout signature and stable extmarks.
+    cached = cached or {}
+    -- Whole-buffer replacement or typing at a conceal boundary can move marks
+    -- even when the parsed math is identical. Never reuse a stale mark range.
+    if cached.positions and not vim.deep_equal(cached.positions,mark_positions(buf)) then cached.signature=nil end
+    cached.tick=tick;cached.media=media.generation;cached.raw=raw;cached.lines=lines
+    state.buffers[buf] = cached
+  end
+  local function visible(block)
+    for _, range in ipairs(ranges) do
+      local last = block.last + (block.kind == "image" and 1 or 0)
+      if last >= range[1] and block.first <= range[2] then return true end
+    end
+    return false
+  end
+  local cursor = vim.api.nvim_get_current_buf() == buf and vim.api.nvim_win_get_cursor(0) or nil
+  local function editing(block)
+    return cursor and cursor[1] >= (block.edit_first or block.first) and cursor[1] <= (block.edit_last or block.last)
+      and (not block.inline or (cursor[2]+1 >= block.start_col and cursor[2]+1 <= block.end_col))
+  end
+  local available=128
+  for _,range in ipairs(ranges) do available=math.min(available,range[3] or 128) end
+  local usable, extra_rows, above_rows, signature, image_count, selected, diagnostics = {}, {}, {}, {}, 0, 0, {}
+  local function problem(block, message)
+    diagnostics[#diagnostics+1]={lnum=block.first-1,col=math.max(0,(block.start_col or 1)-1),
+      severity=vim.diagnostic.severity.WARN,source="Lumen",message=tostring(message):gsub("%c"," "):sub(1,1000)}
+  end
+  for _, raw in ipairs(cached.raw) do
+    if visible(raw) then
+      local block = vim.deepcopy(raw)
+      block.key = tostring(block.first)..":"..tostring(block.start_col or 0)
+      local is_editing = editing(block)
+      local desired = block.kind == "image" and (block.direct and 1 or math.ceil(options.image_rows * (vim.b[buf].lumen_image_zoom or 1)))
+        or (block.inline and math.max(1,options.inline_rows) or options.math_rows)
+      if block.error then problem(block,block.error)
+      elseif block.kind == "image" and block.path and image_count < 8 then
+        image_count = image_count+1
+        local directory=not block.direct and vim.fs.dirname(vim.api.nvim_buf_get_name(buf)) or nil
+        local path,err=block.path
+        if block.tex_paths then path,err=tex.image_path(block,directory,media.resolve) end
+        local result,load_error
+        if path then result,load_error = media.load(path,directory,block.page) end
+        if block.tex_paths and (err or (load_error and load_error~='Loading preview...')) then problem(block,err or load_error) end
+        if block.direct and not result then result=media.display(buf) end
+        block.asset = (block.direct or not is_editing) and result and result.id or nil
+        if block.asset then selected=selected+1 end
+      elseif block.kind == "math" then
+        local compact = block.inline == true and not M.expanded_math(block.source)
+        local result = math_renderer.get(block.source, foreground, compact,block.format)
+        if result and result.error then problem(block,result.error)
+        elseif selected >= limit then problem(block,"Visible preview limit (256). Scroll or narrow the visible region.")
+        else
+        selected=selected+1
+        requests[#requests+1] = {source=block.source,foreground=foreground,compact=compact,format=block.format}
+        if result and result.id and not is_editing then
+          block.asset = result.id
+          block.raster_scale = block.format=="table" and 1 or math_renderer.scale
+          local columns
+          desired,columns,block.above = math_renderer.measure(result,block.inline,desired,block.raster_scale)
+          block.baseline = block.inline and result.baseline or nil
+          block.baseline_offset = block.inline and math_renderer.baseline_offset(result,block.raster_scale) or 0
+          if desired+(block.above or 0) > 40 then
+            block.asset = nil; problem(block,"Formula exceeds the 40-row preview limit at the readable font size.")
+          end
+          if block.inline then
+            block.columns = columns
+            if block.columns <= available and result.anchor then block.anchor = placement_anchor(buf,block.key)
+            else block.asset = nil; problem(block,"Window too narrow for this formula at the readable size; widen it or use a display equation.") end
+          end
+        end
+        end
+      end
+      if block.asset then
+        block.extra = math.max(0, desired-(block.last-block.first+1))
+        if not block.anchor then
+          extra_rows[block.last] = math.max(extra_rows[block.last] or 0, block.extra)
+          above_rows[block.first] = math.max(above_rows[block.first] or 0,block.above or 0)
+        end
+        usable[#usable+1] = block
+        signature[#signature+1] = table.concat({block.first,block.start_col or 0,block.asset,block.anchor or 0,block.columns or 0,block.extra,block.above or 0},":")
+      end
+    end
+  end
+  local error_signature=vim.json.encode(diagnostics)
+  if cached.error_signature~=error_signature then
+    vim.diagnostic.set(error_ns,buf,diagnostics)
+    cached.error_signature=error_signature
+  end
+  local current = table.concat(signature,"|") .. ":" .. vim.o.columns
+  if cached.signature ~= current then
+    vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+    vim.api.nvim_buf_clear_namespace(buf, row_ns, 0, -1)
+    for _, block in ipairs(usable) do
+      if block.anchor then
+        vim.api.nvim_buf_set_extmark(buf, ns, block.first-1, block.start_col-1, {
+          end_col=block.end_col, conceal="", virt_text={{math_renderer.text(block.anchor,block.columns),"LumenSlot"}},
+          virt_text_pos="inline", priority=4096, right_gravity=false,
+        })
+      end
+    end
+    for row, count in pairs(extra_rows) do
+      local virtual = {}
+      for _ = 1,count do virtual[#virtual+1] = {{string.rep(vim.fn.nr2char(0xf8ff),vim.o.columns),"LumenSlot"}} end
+      if #virtual > 0 then vim.api.nvim_buf_set_extmark(buf,row_ns,row-1,0,{virt_lines=virtual,strict=false}) end
+    end
+    for row, count in pairs(above_rows) do
+      local virtual={}
+      for _=1,count do virtual[#virtual+1]={{string.rep(vim.fn.nr2char(0xf8ff),vim.o.columns),"LumenSlot"}} end
+      if count>0 then vim.api.nvim_buf_set_extmark(buf,row_ns,row-1,0,{virt_lines=virtual,virt_lines_above=true,strict=false}) end
+    end
+    cached.signature = current
+    cached.positions = mark_positions(buf)
+    -- Extmark edits invalidate their affected lines in Neovim. update() flushes
+    -- those pending changes before measuring the screen. Do not force a
+    -- buffer-wide redraw (especially while a completion popup is updating).
+  end
+  return usable, selected
+end
+
+-- Observe only active preview ranges, not every line in the file. Some layout
+-- changes (folds, option changes, plugin float movement) have no CursorMoved or
+-- WinScrolled event. Reading the settled screen does not redraw or re-typeset it.
+local function geometry_signature()
+  local result={}
+  for _,view in ipairs(window_layout.collect()) do
+    local win=view.win
+    local saved=vim.api.nvim_win_call(win,vim.fn.winsaveview)
+    local positions={}
+    for _,probe in ipairs(state.probes[win] or {}) do
+      positions[#positions+1]={vim.fn.screenpos(win,probe[1],probe[2]),
+        vim.fn.screenpos(win,probe[3],probe[4]),
+        vim.api.nvim_win_call(win,function()return vim.fn.foldclosed(probe[1]) end)}
+    end
+    result[#result+1]={win,view.buf,view.text,view.clips,view.info.topline,view.info.botline,
+      saved.leftcol,saved.skipcol,saved.topfill,vim.wo[win].wrap,vim.wo[win].linebreak,
+      vim.wo[win].breakindent,vim.wo[win].conceallevel,positions}
+  end
+  return vim.json.encode(result)
+end
+
+function M.observe()
+  if not state.enabled or state.pending then return end
+  if geometry_signature()~=state.observed then M.refresh() end
 end
 
 local function update()
   if not state.enabled then return end
-  local wins = vim.api.nvim_list_wins()
-  -- Do not cover completion, command-line, visual selection, or floating windows.
-  local mode = vim.api.nvim_get_mode().mode
-  if mode ~= "n" or vim.fn.pumvisible() == 1 then emit({}, true); return end
-  for _, win in ipairs(wins) do
-    if vim.api.nvim_win_get_config(win).relative ~= "" then emit({}, true); return end
+  slot_clock=slot_clock+1
+  -- Preview is per environment, not a global Normal-mode/float switch.
+  -- The actual Neovim stacking order clips only areas occupied by popups.
+  local wins, layouts = {}, {}
+  for _,view in ipairs(window_layout.collect()) do
+    -- Layout belongs to editor viewports, not their currently unoccluded
+    -- pixels. A menu must not remove a view from width/range calculations.
+    if view.viewport then wins[#wins+1]=view.win;layouts[view.win]=view end
   end
   local prepared = {}
+  local visible_buffers = {}
+  local normal = vim.api.nvim_get_hl(0, {name="Normal",link=false})
+  local foreground = normal.fg and string.format("#%06x",normal.fg) or "#d6dedc"
+  local background = normal.bg or 0x14181b
+  local slot_hl = vim.api.nvim_get_hl(0,{name="LumenSlot",link=false})
+  if slot_hl.fg ~= background or slot_hl.bg ~= background then vim.api.nvim_set_hl(0,"LumenSlot",{fg=background,bg=background}) end
+  local ranges = {}
   for _, win in ipairs(wins) do
     local buf = vim.api.nvim_win_get_buf(win)
-    if vim.bo[buf].buftype == "" then prepared[win] = { buf = buf, blocks = blocks_for(buf) } end
+    local info = vim.fn.getwininfo(win)[1]
+    ranges[buf] = ranges[buf] or {}
+    -- A preceding image can still occupy the viewport through virtual topfill.
+    ranges[buf][#ranges[buf]+1] = {info.topline,info.botline,layouts[win].text.width}
   end
+  -- Width changes reconsider formula visibility. Unrelated cursor moves keep
+  -- the settled layout; window-local reservations use the remaining slots.
+  for buf,cached in pairs(state.buffers) do
+    local widths={}
+    for _,win in ipairs(wins) do if vim.api.nvim_win_get_buf(win)==buf then widths[#widths+1]=layouts[win].text.width end end
+    table.sort(widths)
+    local geometry=table.concat(widths,":")
+    if #widths>0 and cached.geometry~=geometry then cached.geometry=geometry;cached.signature=nil end
+  end
+  local prepared_buffers, remaining, math_requests = {}, MAX_ITEMS, {}
+  for _, win in ipairs(wins) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if vim.bo[buf].buftype == "" or media.viewer(buf) then
+      local blocks = prepared_buffers[buf]
+      if not blocks then
+        local selected
+        blocks, selected = blocks_for(buf,ranges[buf],foreground,remaining,math_requests)
+        prepared_buffers[buf] = blocks; remaining = remaining-selected
+      end
+      local has_inline = false
+      for _, block in ipairs(blocks) do if block.anchor then has_inline = true; break end end
+      if has_inline then
+        if not state.windows[win] then state.windows[win] = {level=vim.wo[win].conceallevel,cursor=vim.wo[win].concealcursor} end
+        local level = math.max(2,state.windows[win].level)
+        if vim.wo[win].conceallevel ~= level then vim.wo[win].conceallevel = level end
+        if vim.wo[win].concealcursor ~= "nvic" then vim.wo[win].concealcursor = "nvic" end
+      elseif state.windows[win] then
+        vim.wo[win].conceallevel = state.windows[win].level
+        vim.wo[win].concealcursor = state.windows[win].cursor
+        state.windows[win] = nil
+      end
+      visible_buffers[buf] = true; prepared[win] = { buf = buf, blocks = blocks }
+    end
+  end
+  -- One combined request set pins every visible buffer's assets during eviction.
+  math_renderer.prepare(math_requests, M.refresh)
+  for buf in pairs(state.buffers) do if not visible_buffers[buf] then
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1); vim.api.nvim_buf_clear_namespace(buf,row_ns,0,-1)
+      vim.diagnostic.reset(error_ns,buf)
+    end
+    state.buffers[buf] = nil
+  end end
+  for win, saved in pairs(state.windows) do if not prepared[win] then
+    if vim.api.nvim_win_is_valid(win) then
+      vim.wo[win].conceallevel=saved.level; vim.wo[win].concealcursor=saved.cursor
+    end
+    state.windows[win]=nil
+  end end
+  lineheight.retain(prepared)
+  for win,info in pairs(prepared) do lineheight.apply(win,info.buf,info.blocks,layouts[win].text.width) end
   vim.cmd("redraw")
+  -- Extmarks/above-rows can scroll a view during redraw. Never combine current
+  -- screenpos() values with a pre-redraw viewport/clip snapshot.
+  for _,view in ipairs(window_layout.collect()) do layouts[view.win]=view end
   local items, budget = {}, 0
+  local anchors = {}
+  state.probes={}
   for _, win in ipairs(wins) do
     local info = prepared[win]
     if info then
-      local origin = vim.fn.win_screenpos(win)
-      local bottom = origin[1] - 1 + vim.api.nvim_win_get_height(win)
-      local win_info = vim.fn.getwininfo(win)[1]
-      local width = vim.api.nvim_win_get_width(win) - win_info.textoff
+      local view = layouts[win]
+      local origin = view.origin
+      local bottom = view.text.row + view.text.height
+      local win_info = view.info
+      local width = view.text.width
+      state.probes[win]={}
       for _, block in ipairs(info.blocks) do
-        local first = vim.fn.screenpos(win, block.first, 1)
+        state.probes[win][#state.probes[win]+1]={block.first,block.start_col or 1,block.last,block.end_col or 1}
+        local folded=vim.api.nvim_win_call(win,function()return vim.fn.foldclosed(block.first)~=-1 end)
+        if not folded then
+        if block.anchor then
+          if not anchors[block.anchor] and #items < MAX_ITEMS then
+            local item={id="slot:"..block.anchor,kind="math",anchor=block.anchor,
+              row=0,col=0,width=block.columns,height=1+block.extra,inline=true,source=block.asset,
+              raster_scale=block.raster_scale,baseline=block.baseline,baseline_offset=block.baseline_offset,above=block.above or 0,clips={}}
+            anchors[block.anchor] = item;items[#items+1] = item
+          end
+          local item=anchors[block.anchor]
+          if item then for _,clip in ipairs(view.clips) do if #item.clips<128 then item.clips[#item.clips+1]=clip end end end
+        else
+        local first = vim.fn.screenpos(win, block.first, block.start_col or 1)
         local last_line = vim.api.nvim_buf_get_lines(info.buf, block.last - 1, block.last, false)[1] or ""
-        local last = vim.fn.screenpos(win, block.last, math.max(1, #last_line))
+        local last = vim.fn.screenpos(win, block.last, block.end_col or math.max(1, #last_line))
         local height = last.row - first.row + 1 + block.extra
         local col = origin[2] - 1 + win_info.textoff
-        if first.row > 0 and last.row > 0 and first.row >= origin[1] and first.row - 1 + height <= bottom
-          and height > 0 and height <= 40 and width > 0 and #items < 24 then
-          local cost = #(block.data or block.source or "")
-          if budget + cost <= 900000 then
-            budget = budget + cost
-            items[#items + 1] = { id = win .. ":" .. info.buf .. ":" .. block.first, kind = block.kind,
-              row = first.row - 1, col = col, width = width, height = height,
-              source = block.source, data = block.data, mime = block.mime, alt = block.alt }
+        local item_width = width
+        local visible = true
+        local content_rows, clip_top, viewer = height, 0, media.viewer(info.buf)
+        if block.kind == "image" then
+          local anchored = first.row ~= 0
+          if viewer then
+            first.row = origin[1] + 2; last.row = first.row
+            content_rows = math.max(1, bottom - first.row + 1)
+            anchored = true
+          elseif first.row == 0 then
+            local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+            if view.topline == block.last + 1 and (view.topfill or 0) > 0 then
+              first.row = origin[1] - (content_rows - view.topfill); last.row = first.row
+              anchored = true
+            end
           end
+          clip_top = math.max(0, origin[1] - first.row)
+          height = math.min(content_rows - clip_top, bottom - math.max(first.row, origin[1]) + 1)
+          if anchored and height > 0 then first.row = math.max(first.row, origin[1]); last.row = first.row
+          else visible = false end
+        end
+        if block.inline then
+          item_width = last.endcol - first.col + 1
+          col = first.col - 1
+          -- Never cover neighboring prose, wrapped source, folds, or a concealed span.
+          local source_text = last_line:sub(block.start_col, block.end_col)
+          visible = first.row == last.row and item_width == vim.fn.strdisplaywidth(source_text)
+            and col >= origin[2] - 1 + win_info.textoff and col + item_width <= origin[2] - 1 + win_info.textoff + width
+          -- Virtual rows follow the WHOLE buffer line, not just the formula span.
+          -- A wrapped prose tail must never be covered by an expanded formula.
+          if block.extra > 0 then visible = visible and vim.fn.screenpos(win, block.last, math.max(1, #last_line)).row == first.row end
+          local cursor = vim.api.nvim_win_get_cursor(win)
+          if win == vim.api.nvim_get_current_win() and cursor[1] == block.first
+            and cursor[2] + 1 >= block.start_col and cursor[2] + 1 <= block.end_col then visible = false end
+        end
+        local exposed=false
+        for _,clip in ipairs(view.clips) do
+          if window_layout.intersect({row=first.row-1,col=col,width=item_width,height=height},clip) then exposed=true;break end
+        end
+        if exposed and first.row > 0 and last.row > 0 and first.row >= origin[1] and first.row - 1 + height <= bottom
+          and visible and height > 0 and height <= 300 and item_width > 0 and #items < MAX_ITEMS then
+          local cost = #(block.source or "")
+          if block.kind == "image" or budget + cost <= 100000 then
+            if block.kind == "math" then budget = budget + cost end
+            items[#items + 1] = { id = win .. ":" .. info.buf .. ":" .. block.first, kind = block.kind,
+              row = first.row - 1, col = col, width = item_width, height = height,
+              source = block.asset, inline = block.inline or false, clips = view.clips,
+              raster_scale = block.raster_scale,
+              content_rows = block.kind == "image" and content_rows or 0, clip_top = clip_top,
+              viewer = viewer ~= nil, zoom = viewer and viewer.zoom or 1,
+              pan_x = viewer and viewer.x or 0, pan_y = viewer and viewer.y or 0, paused = viewer and viewer.paused or false }
+          end
+        end
+        end
         end
       end
     end
   end
-  emit(items, true)
+  emit(items, false)
+  state.observed=geometry_signature()
 end
 
 function M.refresh()
@@ -156,31 +548,91 @@ function M.refresh()
   vim.defer_fn(function()
     state.pending = false
     local ok, err = pcall(update)
-    if not ok then emit({}, true); vim.schedule(function() vim.notify("Lumen: " .. tostring(err), vim.log.levels.WARN) end) end
+    if not ok then
+      clear_marks(); restore_windows(); emit({}, true)
+      -- The idle observer may retry after a failed layout. Report the fault
+      -- once until it changes or an update succeeds; keep recovery enabled.
+      local message=tostring(err)
+      if state.last_error~=message then
+        state.last_error=message
+        vim.schedule(function() vim.notify("Lumen: " .. message, vim.log.levels.WARN) end)
+      end
+    else
+      state.last_error=nil
+    end
   end, options.debounce)
 end
 
 function M.disable()
   state.enabled = false
-  for buf in pairs(state.buffers) do if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1) end end
-  state.buffers = {}; emit({}, true)
+  restore_windows()
+  clear_marks()
+  state.buffers = {}; state.probes={}; state.observed=nil; emit({}, true)
 end
 
 function M.setup(opts)
   options = vim.tbl_extend("force", options, opts or {})
   for _, key in ipairs({ "math_rows", "image_rows" }) do options[key] = math.max(1, math.min(40, math.floor(tonumber(options[key]) or 5))) end
-  options.debounce = math.max(16, math.min(1000, tonumber(options.debounce) or 45))
-  if vim.env.TERM_PROGRAM ~= "Lumen" then return M end
+  options.inline_rows = math.max(0, math.min(8, math.floor(tonumber(options.inline_rows) or 0)))
+  options.debounce = math.max(16, math.min(1000, tonumber(options.debounce) or 16))
+  if vim.env.TERM_PROGRAM ~= "LumenIced" then return M end
+  M.configure_syntax()
   state.enabled = true
+  -- Virtual diagnostics do not edit the buffer or open disruptive floating popups.
+  vim.diagnostic.config({signs=false,underline=false,update_in_insert=false,
+    virtual_text={prefix="!",source=false,format=function(d)
+      return "公式预览失败: "..vim.fn.strcharpart(d.message,0,70).." [:LumenErrors]"
+    end}},error_ns)
+  media.setup()
   local group = vim.api.nvim_create_augroup("LumenRichPreview", { clear = true })
-  vim.api.nvim_create_autocmd({ "BufWinEnter", "TextChanged", "TextChangedI", "CursorMoved", "CursorMovedI", "WinScrolled", "VimResized", "WinResized", "ModeChanged", "WinEnter", "WinClosed", "ColorScheme" }, { group = group, callback = M.refresh })
-  vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function() emit({}, true) end })
+  vim.api.nvim_create_autocmd({ "BufWinEnter", "TextChanged", "TextChangedI", "TextChangedP", "CursorMoved", "CursorMovedI", "WinScrolled", "VimResized", "WinResized", "ModeChanged", "WinEnter", "WinNew", "WinClosed", "ColorScheme", "CompleteChanged", "CompleteDone" }, { group = group, callback = M.refresh })
+  vim.api.nvim_create_autocmd("SafeState",{group=group,callback=M.observe})
+  -- which-key opens with eventignore=all and waits inside getchar(), where
+  -- SafeState is not emitted. Observe geometry while it waits as well. This
+  -- compares only visible preview probes; an unchanged layout emits nothing.
+  if state.observer then state.observer:stop();state.observer:close() end
+  state.observer=vim.uv.new_timer()
+  state.observer:start(100,100,vim.schedule_wrap(function()
+    if state.enabled then M.observe() end
+  end))
+  vim.api.nvim_create_autocmd("OptionSet",{group=group,
+    pattern={"wrap","linebreak","breakindent","showbreak","number","relativenumber",
+      "numberwidth","signcolumn","foldcolumn","foldenable","foldlevel","foldmethod",
+      "conceallevel","concealcursor","winbar","scrolloff","sidescrolloff"},callback=M.refresh})
+  vim.api.nvim_create_autocmd("User",{group=group,
+    pattern={"BlinkCmpMenuOpen","BlinkCmpMenuClose","BlinkCmpMenuPositionUpdate"},callback=M.refresh})
+  vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function()
+    -- Pending CursorMoved/WinScrolled timers must not launch another helper after cleanup.
+    state.enabled = false
+    if state.observer then state.observer:stop();state.observer:close();state.observer=nil end
+    math_renderer.reset(); emit({}, true)
+  end })
   vim.api.nvim_create_autocmd("BufWipeout", { group = group, callback = function(args) state.buffers[args.buf] = nil end })
+  vim.api.nvim_create_user_command("LumenImage", function(args)
+    if not media.supported(args.args) then vim.notify("Lumen: choose PNG, JPEG, WebP, GIF or PDF", vim.log.levels.WARN); return end
+    vim.cmd("edit " .. vim.fn.fnameescape(args.args))
+  end, { nargs = 1, complete = "file", force = true })
+  vim.api.nvim_create_user_command("LumenInlineRows", function(args)
+    local rows = tonumber(args.args)
+    if not rows or rows < 0 or rows > 8 or rows % 1 ~= 0 then vim.notify("Lumen: minimum inline rows must be 0..8 (0 = automatic)", vim.log.levels.WARN); return end
+    options.inline_rows = rows; clear_marks(); state.buffers = {}; M.refresh()
+  end, { nargs = 1, force = true })
   vim.api.nvim_create_user_command("LumenToggle", function() if state.enabled then M.disable() else state.enabled = true; M.refresh() end end, { force = true })
   vim.api.nvim_create_user_command("LumenRefresh", function()
-    for buf in pairs(state.buffers) do if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1) end end
-    state.images = {}; state.buffers = {}; M.refresh()
+    media.reset()
+    math_renderer.reset()
+    clear_marks()
+    state.buffers = {}; M.refresh()
   end, { force = true })
+  vim.api.nvim_create_user_command("LumenErrors",function()
+    local items={}
+    for _,d in ipairs(vim.diagnostic.get(nil,{namespace=error_ns})) do
+      items[#items+1]={bufnr=d.bufnr,lnum=d.lnum+1,col=d.col+1,text=d.message,type="W"}
+    end
+    if #items==0 then vim.notify("Lumen: 当前可见区域没有公式渲染错误"); return end
+    vim.fn.setloclist(0,{}," ",{title="Lumen formula preview errors",items=items})
+    vim.cmd.lopen()
+  end,{force=true})
   M.refresh()
   return M
 end

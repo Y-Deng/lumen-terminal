@@ -1,0 +1,43 @@
+name: Shared workspace
+on:
+  push:
+    branches: [main, 'refactor/**', 'feature/**', 'fix/**']
+    paths-ignore: ['**/*.md', 'legacy/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: workspace-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  workspace:
+    name: Build and unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      # Hosted runners need space for both wgpu and Typst.
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rust toolchain
+        run: rustup toolchain install 1.91.1 --profile minimal --component rustfmt --component clippy
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev poppler-utils
+      - run: cargo +1.91.1 fmt --all --check
+      - run: node tools/check-architecture.mjs
+      - run: cargo +1.91.1 check --workspace --all-targets --locked
+      - run: cargo +1.91.1 test --workspace --locked
+      - run: cargo +1.91.1 clippy --workspace --all-targets --locked -- -D warnings
+      # No GUI acceptance claim: OS keyboard/IME, GPU and bundled tools need
+      # separate tests on actual desktop sessions and sealed runtime packages.

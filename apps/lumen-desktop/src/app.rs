@@ -1,0 +1,1119 @@
+use crate::{
+    backend::{Output, Session},
+    core::Core,
+    input,
+    layout::{Axis, Id, Rect, Snapshot, Workspace, MAX_PANES, MAX_WORKSPACES},
+    widget::TerminalView,
+};
+use alacritty_terminal::{
+    grid::Scroll,
+    index::{Column, Line, Point as TermPoint, Side},
+    selection::{Selection, SelectionType},
+    term::TermMode,
+};
+use iced::{
+    keyboard::{self, key::Named, Key},
+    widget::{
+        button, column, container, mouse_area, pin, responsive, row, scrollable, stack, text, Space,
+    },
+    Border, Color, Element, Event, Length, Point, Size, Subscription, Task,
+};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+
+pub struct Pane {
+    pub session: Option<Session>,
+    pub core: Core,
+    pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn empty_tabs_are_removed_without_retargeting_focus_or_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            dir.path().into(),
+            dir.path().into(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        let _ = app.update(Message::NewTab);
+        let _ = app.update(Message::NewTab);
+        app.confirm = Some(CloseTarget::Tab(2));
+        app.remove(1);
+        assert_eq!(app.workspaces.len(), 2);
+        assert_eq!(app.focus(), Some(3));
+        assert!(matches!(app.confirm, Some(CloseTarget::Tab(1))));
+        app.remove(3);
+        assert_eq!(app.focus(), Some(2));
+        assert!(app.confirm.is_none());
+        app.remove(2);
+        assert!(app.workspaces.is_empty() && app.panes.is_empty());
+        assert!(app.focus().is_none());
+        // The event loop must request process exit, not leave an empty tab.
+        assert!(app.update(Message::Tick).units() > 0);
+        let (done, waiting) = std::sync::mpsc::channel();
+        app.cleanup.push(std::thread::spawn(move || {
+            waiting.recv().unwrap();
+        }));
+        assert_eq!(
+            app.update(Message::Tick).units(),
+            0,
+            "Exit terminated pending cleanup"
+        );
+        done.send(()).unwrap();
+        app.cleanup.pop().unwrap().join().unwrap();
+        assert!(app.update(Message::Tick).units() > 0);
+    }
+    #[test]
+    fn pane_creation_tabs_and_floats_share_the_new_limits() {
+        // An empty runtime deliberately prevents launching real processes here.
+        // The smoke suite separately exercises >8 real ConPTY sessions.
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            dir.path().into(),
+            dir.path().into(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        for _ in 1..MAX_WORKSPACES {
+            let _ = app.update(Message::NewTab);
+        }
+        assert_eq!(app.workspaces.len(), MAX_WORKSPACES);
+        let _ = app.update(Message::NewTab);
+        assert_eq!(app.workspaces.len(), MAX_WORKSPACES);
+        assert!(app.status.contains("16"));
+        for _ in MAX_WORKSPACES..MAX_PANES {
+            let _ = app.update(Message::NewPane(Axis::Vertical));
+        }
+        assert_eq!(app.panes.len(), MAX_PANES);
+        let _ = app.update(Message::NewPane(Axis::Horizontal));
+        let _ = app.update(Message::ToggleFloats);
+        assert_eq!(app.panes.len(), MAX_PANES);
+        assert!(app.workspaces[app.active].floats.is_empty());
+        assert!(app.status.contains("32"));
+    }
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "requires an explicit bundled runtime; records real ConPTY exit latency"]
+    fn real_shell_exit_latency() {
+        use std::time::Instant;
+        let root =
+            PathBuf::from(std::env::var_os("LUMEN_EXIT_TEST_RUNTIME").expect("runtime directory"));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("temp")).unwrap();
+        let mut app = App::new(
+            root,
+            dir.path().to_path_buf(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        let wait = |app: &mut App, condition: &dyn Fn(&App) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while !condition(app) {
+                assert!(Instant::now() < deadline, "Shell fixture timed out");
+                let _ = app.update(Message::Tick);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait(&mut app, &|a| a.panes[&1].core.plain_text().contains("PS "));
+        let mut timings = Vec::new();
+        for mode in ["split", "float", "last"] {
+            let id = if mode == "last" {
+                1
+            } else {
+                let _ = app.update(Message::NewPane(Axis::Vertical));
+                app.next
+            };
+            wait(&mut app, &|a| {
+                a.panes[&id].core.plain_text().contains("PS ")
+            });
+            if mode == "float" {
+                let _ = app.update(Message::Float);
+            }
+            let cache = app.panes[&id]
+                .session
+                .as_ref()
+                .unwrap()
+                .media_dir
+                .path()
+                .to_path_buf();
+            let started = Instant::now();
+            let _ = app.update(Message::Write(id, b"exit\r".to_vec()));
+            wait(&mut app, &|a| !a.panes.contains_key(&id));
+            let ms = started.elapsed().as_secs_f64() * 1000.;
+            println!("EXIT_LATENCY {mode}: {ms:.2} ms");
+            timings.push(serde_json::json!({"kind":mode,"milliseconds":ms}));
+            assert!(ms < 750., "{mode} exit took {ms:.2} ms (budget: 750 ms)");
+            wait(&mut app, &|_| !cache.exists());
+            if mode != "last" {
+                assert!(app.panes[&1].session.is_some());
+            }
+            assert!(app.workspaces.iter().all(|w| !w.ids().contains(&id)));
+        }
+        // Abnormal exits still keep both the final output and exit code visible.
+        let _ = app.update(Message::NewTab);
+        let id = app.next;
+        wait(&mut app, &|a| {
+            a.panes[&id].core.plain_text().contains("PS ")
+        });
+        let _ = app.update(Message::Write(
+            id,
+            b"[Console]::WriteLine('LUMEN_FAILURE_TAIL'); exit 7\r".to_vec(),
+        ));
+        wait(&mut app, &|a| a.panes[&id].session.is_none());
+        assert!(app.panes[&id]
+            .core
+            .plain_text()
+            .contains("LUMEN_FAILURE_TAIL"));
+        assert!(app.panes[&id].error.as_ref().unwrap().contains("Some(7)"));
+        app.remove(id);
+        if let Some(path) = std::env::var_os("LUMEN_EXIT_TEST_REPORT") {
+            std::fs::write(path, serde_json::to_vec_pretty(&timings).unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn close_dialog_does_not_retarget_after_process_exit() {
+        let mut w = Workspace::new("test".into(), 1);
+        w.tree.as_mut().unwrap().split(1, 2, Axis::Vertical);
+        let mut app = App {
+            panes: BTreeMap::new(),
+            workspaces: vec![w],
+            active: 0,
+            root: PathBuf::new(),
+            cwd: PathBuf::new(),
+            next: 2,
+            mode: ' ',
+            locked: false,
+            confirm: None,
+            zoom: None,
+            pointer: Point::ORIGIN,
+            drag: None,
+            area: Size::new(800., 600.),
+            status: String::new(),
+            state_file: PathBuf::new(),
+            smoke: None,
+            cleanup: vec![],
+            testing: true,
+        };
+        for id in [1, 2] {
+            app.panes.insert(
+                id,
+                Pane {
+                    session: None,
+                    core: Core::new(80, 24),
+                    error: None,
+                },
+            );
+        }
+        let _ = app.update(Message::Close);
+        app.remove(1); // asynchronous successful exit while confirmation is open
+        assert_eq!(app.focus(), Some(2));
+        let _ = app.update(Message::ConfirmClose(true));
+        assert!(app.panes.contains_key(&2));
+    }
+}
+#[derive(Clone, Copy)]
+enum CloseTarget {
+    Pane(Id),
+    Tab(usize),
+    Window,
+}
+#[derive(Clone, Debug)]
+pub enum Message {
+    Tick,
+    Key(keyboard::Event),
+    Write(Id, Vec<u8>),
+    Resize(Id, u16, u16),
+    Focus(Id),
+    Select(Id, f32, f32, bool),
+    Scroll(Id, i32),
+    MouseWheel(Id, u16, u16, i32, keyboard::Modifiers),
+    NewPane(Axis),
+    NewTab,
+    Tab(usize),
+    Float,
+    ToggleFloats,
+    Zoom,
+    Close,
+    ConfirmClose(bool),
+    Paste(Option<String>),
+    Pointer(Point),
+    Release,
+    Drag(Id, bool),
+    Area(Size),
+    Save,
+    CloseWindow,
+    RequestCloseWindow,
+    #[cfg_attr(not(windows), allow(dead_code))] // constructed by the Windows acceptance runner
+    Screenshot(PathBuf, iced::window::Screenshot),
+}
+pub struct App {
+    pub panes: BTreeMap<Id, Pane>,
+    pub workspaces: Vec<Workspace>,
+    pub active: usize,
+    root: PathBuf,
+    cwd: PathBuf,
+    next: Id,
+    mode: char,
+    locked: bool,
+    confirm: Option<CloseTarget>,
+    zoom: Option<Id>,
+    pointer: Point,
+    drag: Option<(Id, bool, Point, Rect)>,
+    area: Size,
+    status: String,
+    state_file: PathBuf,
+    pub smoke: Option<crate::smoke::Smoke>,
+    cleanup: Vec<std::thread::JoinHandle<()>>,
+    testing: bool,
+}
+impl App {
+    pub fn new(root: PathBuf, cwd: PathBuf, state_file: PathBuf, testing: bool) -> Self {
+        let mut app = Self {
+            panes: BTreeMap::new(),
+            workspaces: vec![],
+            active: 0,
+            root,
+            cwd,
+            next: 0,
+            mode: ' ',
+            locked: false,
+            confirm: None,
+            zoom: None,
+            pointer: Point::ORIGIN,
+            drag: None,
+            area: Size::new(1200., 700.),
+            status: "Native preview: inline math · Kitty/SIXEL · isolated LazyVim".into(),
+            state_file,
+            smoke: None,
+            cleanup: vec![],
+            testing,
+        };
+        if let Err(e) = app.restore_layout() {
+            app.status = format!("布局未恢复：{e}");
+        }
+        if app.workspaces.is_empty() {
+            let id = app.spawn();
+            app.workspaces.push(Workspace::new("工作区 1".into(), id));
+        }
+        app
+    }
+    fn spawn(&mut self) -> Id {
+        self.next += 1;
+        let id = self.next;
+        let (session, error) = match Session::spawn(
+            &self.root,
+            lumen_platform::DEFAULT_SHELL,
+            &self.cwd,
+            100,
+            30,
+            self.testing,
+        ) {
+            Ok(s) => (Some(s), None),
+            Err(e) => (None, Some(e)),
+        };
+        let mut core = Core::new(100, 30);
+        core.formulas.media_dir = session.as_ref().map(|s| s.media_dir.clone());
+        self.panes.insert(
+            id,
+            Pane {
+                session,
+                core,
+                error,
+            },
+        );
+        id
+    }
+    fn workspace(&self) -> &Workspace {
+        &self.workspaces[self.active]
+    }
+    fn focus(&self) -> Option<Id> {
+        self.workspaces.get(self.active).and_then(|w| w.focus)
+    }
+    fn remove(&mut self, id: Id) {
+        if let Some(pane) = self.panes.remove(&id) {
+            // Remove from the layout now; release the job, media cache and PTY
+            // off the event loop so large previews cannot hold up sibling panes.
+            if pane.session.is_some() {
+                self.cleanup.push(std::thread::spawn(move || drop(pane)));
+            }
+        }
+        for w in &mut self.workspaces {
+            w.remove(id);
+        }
+        // Remove empty tabs while preserving the selected surviving workspace.
+        for index in (0..self.workspaces.len()).rev() {
+            if self.workspaces[index].ids().is_empty() {
+                self.workspaces.remove(index);
+                if index < self.active {
+                    self.active -= 1;
+                }
+                if let Some(CloseTarget::Tab(target)) = &mut self.confirm {
+                    if *target == index {
+                        self.confirm = None;
+                    } else if *target > index {
+                        *target -= 1;
+                    }
+                }
+            }
+        }
+        self.active = self.active.min(self.workspaces.len().saturating_sub(1));
+        if self.zoom == Some(id) {
+            self.zoom = None;
+        }
+    }
+    fn write(&mut self, id: Id, bytes: Vec<u8>) {
+        if let Some(p) = self.panes.get_mut(&id) {
+            // Neovim owns invalidation. Clearing on every key caused visible flashes.
+            p.core.term.scroll_display(Scroll::Bottom);
+            if let Some(s) = &p.session {
+                if let Err(e) = s.write(bytes) {
+                    p.error = Some(e);
+                }
+            }
+        }
+    }
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        self.cleanup.retain(|task| !task.is_finished());
+        // Iced can deliver queued pointer/key events before the exit task runs.
+        if self.workspaces.is_empty()
+            && !matches!(message, Message::NewTab)
+            && !(matches!(message, Message::Tick) && self.smoke.is_some())
+        {
+            return self.exit_when_clean();
+        }
+        if self.confirm.is_some()
+            && !matches!(
+                message,
+                Message::Tick | Message::Key(_) | Message::ConfirmClose(_) | Message::CloseWindow
+            )
+        {
+            return Task::none();
+        }
+        match message {
+            Message::Tick => {
+                let mut closed = vec![];
+                for (&id, pane) in &mut self.panes {
+                    if pane
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.closed.try_recv().is_ok())
+                    {
+                        closed.push(id);
+                        continue;
+                    }
+                    pane.core.formulas.poll();
+                    pane.core.graphics.tick(std::time::Instant::now());
+                    let mut end = None;
+                    if let Some(session) = &pane.session {
+                        for _ in 0..32 {
+                            match session.output.try_recv() {
+                                Ok(Output::Bytes(bytes)) => {
+                                    for reply in pane.core.feed(&bytes) {
+                                        if let Err(e) = session.write(reply) {
+                                            pane.error = Some(e);
+                                        }
+                                    }
+                                }
+                                Ok(Output::Error(e)) => pane.error = Some(e),
+                                Ok(Output::Exit(code)) => {
+                                    end = Some(code);
+                                    break;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                    if let Some(code) = end {
+                        pane.core.clear_media();
+                        pane.session = None;
+                        if code == Some(0) && pane.error.is_none() {
+                            closed.push(id);
+                        } else {
+                            pane.error =
+                                Some(format!("Session ended: {code:?}. Ctrl P x to close"));
+                        }
+                    }
+                }
+                for id in closed {
+                    self.remove(id);
+                }
+                if let Some(mut smoke) = self.smoke.take() {
+                    let task = smoke.step(self);
+                    self.smoke = Some(smoke);
+                    return task;
+                }
+            }
+            Message::Write(id, bytes) => self.write(id, bytes),
+            Message::Resize(id, cols, rows) => {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    if (p.core.cols, p.core.rows) != (cols, rows) {
+                        p.core.resize(cols, rows);
+                        if let Some(s) = &p.session {
+                            if let Err(e) = s.resize(cols, rows) {
+                                p.error = Some(e);
+                            }
+                        }
+                    }
+                }
+            }
+            Message::Focus(id) => {
+                let w = &mut self.workspaces[self.active];
+                if !w.ids().contains(&id) {
+                    return Task::none();
+                }
+                w.focus = Some(id);
+                if let Some(i) = w.floats.iter().position(|f| f.id == id) {
+                    let f = w.floats.remove(i);
+                    w.floats.push(f);
+                }
+            }
+            Message::Select(id, x, y, start) => {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    let point = TermPoint::new(
+                        Line(
+                            y.max(0.).min(p.core.rows as f32 - 1.) as i32
+                                - p.core.term.grid().display_offset() as i32,
+                        ),
+                        Column(x.max(0.).min(p.core.cols as f32 - 1.) as usize),
+                    );
+                    if start {
+                        p.core.term.selection =
+                            Some(Selection::new(SelectionType::Simple, point, Side::Left));
+                    } else if let Some(selection) = &mut p.core.term.selection {
+                        selection.update(point, Side::Right);
+                    }
+                }
+            }
+            Message::Scroll(id, lines) => {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    if p.core.term.mode().contains(TermMode::ALT_SCREEN) {
+                        let data = if lines > 0 { b"\x1b[A" } else { b"\x1b[B" };
+                        if let Some(s) = &p.session {
+                            for _ in 0..lines.unsigned_abs().min(8) {
+                                let _ = s.write(data.to_vec());
+                            }
+                        }
+                    } else {
+                        p.core.term.scroll_display(Scroll::Delta(lines * 3));
+                    }
+                }
+            }
+            Message::MouseWheel(id, x, y, lines, modifiers) => {
+                if let Some(p) = self.panes.get(&id) {
+                    let mode = *p.core.term.mode();
+                    if let Some(bytes) = input::wheel(
+                        mode,
+                        x.min(p.core.cols - 1),
+                        y.min(p.core.rows - 1),
+                        lines,
+                        modifiers,
+                    ) {
+                        if let Some(s) = &p.session {
+                            let _ = s.write(bytes);
+                        }
+                    } else if !mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift() {
+                        return self.update(Message::Scroll(id, lines));
+                    } else if let Some(p) = self.panes.get_mut(&id) {
+                        p.core
+                            .term
+                            .scroll_display(Scroll::Delta(lines.saturating_mul(3)));
+                    }
+                }
+            }
+            Message::NewPane(axis) => {
+                if self.panes.len() >= MAX_PANES {
+                    self.status = format!("最多 {MAX_PANES} 个终端，请先关闭不需要的窗格");
+                    return Task::none();
+                }
+                let id = self.spawn();
+                let w = &mut self.workspaces[self.active];
+                w.insert(id, axis);
+                self.zoom = None;
+            }
+            Message::NewTab => {
+                if self.panes.len() < MAX_PANES && self.workspaces.len() < MAX_WORKSPACES {
+                    let id = self.spawn();
+                    self.workspaces.push(Workspace::new(
+                        format!("工作区 {}", self.workspaces.len() + 1),
+                        id,
+                    ));
+                    self.active = self.workspaces.len() - 1;
+                    self.zoom = None;
+                } else {
+                    self.status = format!("最多 {MAX_PANES} 个终端、{MAX_WORKSPACES} 个工作区");
+                }
+            }
+            Message::Tab(i) => {
+                if i < self.workspaces.len() {
+                    self.active = i;
+                    self.zoom = None;
+                }
+            }
+            Message::Float => {
+                if let Some(id) = self.focus() {
+                    self.workspaces[self.active].toggle_float(id);
+                    self.zoom = None;
+                }
+            }
+            Message::ToggleFloats => {
+                let w = &mut self.workspaces[self.active];
+                if w.floats.is_empty() {
+                    if self.panes.len() < MAX_PANES {
+                        let id = self.spawn();
+                        let w = &mut self.workspaces[self.active];
+                        w.add_float(id);
+                    } else {
+                        self.status = format!("最多 {MAX_PANES} 个终端，请先关闭不需要的窗格");
+                    }
+                } else {
+                    w.show_floats = !w.show_floats;
+                    if !w.show_floats {
+                        w.focus = w.tree.as_ref().and_then(|t| t.leaves().first().copied());
+                    } else {
+                        w.focus = w.floats.last().map(|f| f.id);
+                    }
+                }
+            }
+            Message::Zoom => {
+                self.zoom = if self.zoom.is_some() {
+                    None
+                } else {
+                    self.focus()
+                };
+            }
+            Message::Close => self.confirm = self.focus().map(CloseTarget::Pane),
+            Message::RequestCloseWindow => self.confirm = Some(CloseTarget::Window),
+            Message::ConfirmClose(yes) => {
+                if yes {
+                    if let Some(CloseTarget::Window) = self.confirm {
+                        self.confirm = None;
+                        return self.update(Message::CloseWindow);
+                    }
+                    if let Some(CloseTarget::Tab(index)) = self.confirm {
+                        let ids = self.workspaces[index].ids();
+                        for id in ids {
+                            self.remove(id);
+                        }
+                    } else if let Some(CloseTarget::Pane(id)) = self.confirm {
+                        self.remove(id);
+                    }
+                }
+                self.confirm = None;
+            }
+            Message::Paste(Some(text)) => {
+                if let Some(id) = self.focus() {
+                    let bracketed = self
+                        .panes
+                        .get(&id)
+                        .is_some_and(|p| p.core.term.mode().contains(TermMode::BRACKETED_PASTE));
+                    let data = input::paste(&text, bracketed);
+                    if data.len() <= 65536 {
+                        self.write(id, data);
+                    } else {
+                        self.status = "粘贴超过 64 KiB，已拒绝".into();
+                    }
+                }
+            }
+            Message::Paste(None) => {}
+            Message::Key(event) => return self.key(event),
+            Message::Pointer(p) => {
+                self.pointer = p;
+                if let Some((id, resizing, start, original)) = self.drag {
+                    let dx = (p.x - start.x) / self.area.width.max(1.);
+                    let dy = (p.y - start.y) / self.area.height.max(1.);
+                    if let Some(f) = self.workspaces[self.active]
+                        .floats
+                        .iter_mut()
+                        .find(|f| f.id == id)
+                    {
+                        f.rect = if resizing {
+                            Rect {
+                                w: (original.w + dx).clamp(0.2, 1. - original.x),
+                                h: (original.h + dy).clamp(0.2, 1. - original.y),
+                                ..original
+                            }
+                        } else {
+                            Rect {
+                                x: (original.x + dx).clamp(0., 1. - original.w),
+                                y: (original.y + dy).clamp(0., 1. - original.h),
+                                ..original
+                            }
+                        };
+                    }
+                }
+            }
+            Message::Release => self.drag = None,
+            Message::Drag(id, resizing) => {
+                if let Some(f) = self.workspace().floats.iter().find(|f| f.id == id) {
+                    self.drag = Some((id, resizing, self.pointer, f.rect));
+                }
+                return self.update(Message::Focus(id));
+            }
+            Message::Area(size) => self.area = size,
+            Message::Save => match self.save_layout() {
+                Ok(()) => self.status = "布局已保存（原生版独立文件；下次启动建立新进程）".into(),
+                Err(e) => self.status = e,
+            },
+            Message::CloseWindow => {
+                self.panes.clear();
+                return iced::exit();
+            }
+            Message::Screenshot(path, screenshot) => {
+                if let Some(smoke) = &mut self.smoke {
+                    smoke.colored_pixels = screenshot
+                        .rgba
+                        .chunks_exact(4)
+                        .filter(|p| p[0] > 180 && p[1] < 90 && p[2] < 90)
+                        .count();
+                    smoke.green_pixels = screenshot
+                        .rgba
+                        .chunks_exact(4)
+                        .filter(|p| p[1] > 150 && p[0] < 90 && p[2] < 100)
+                        .count();
+                    if let Err(e) = image::save_buffer(
+                        &path,
+                        &screenshot.rgba,
+                        screenshot.size.width,
+                        screenshot.size.height,
+                        image::ColorType::Rgba8,
+                    ) {
+                        smoke.screenshot_error = Some(e.to_string());
+                    }
+                }
+            }
+        }
+        if self.workspaces.is_empty() {
+            self.exit_when_clean()
+        } else {
+            Task::none()
+        }
+    }
+    fn exit_when_clean(&self) -> Task<Message> {
+        // Pane removal is immediate. Allow off-thread cache/job destruction to
+        // finish before process exit terminates those cleanup threads.
+        if self.cleanup.is_empty() {
+            iced::exit()
+        } else {
+            Task::none()
+        }
+    }
+    fn key(&mut self, event: keyboard::Event) -> Task<Message> {
+        let keyboard::Event::KeyPressed {
+            key,
+            modifiers,
+            text,
+            ..
+        } = event
+        else {
+            return Task::none();
+        };
+        if self.confirm.is_some() {
+            return match key.as_ref() {
+                Key::Named(Named::Enter) => self.update(Message::ConfirmClose(true)),
+                Key::Named(Named::Escape) => self.update(Message::ConfirmClose(false)),
+                _ => Task::none(),
+            };
+        }
+        let c = match key.as_ref() {
+            Key::Character(c) => c.to_ascii_lowercase(),
+            _ => String::new(),
+        };
+        if modifiers.control() && c == "g" {
+            self.locked = !self.locked;
+            self.mode = ' ';
+            return Task::none();
+        }
+        if !self.locked {
+            if modifiers.control() && modifiers.shift() {
+                match c.as_str() {
+                    "c" => {
+                        if let Some(value) = self
+                            .focus()
+                            .and_then(|id| self.panes.get(&id))
+                            .and_then(|p| p.core.term.selection_to_string())
+                        {
+                            return iced::clipboard::write(value);
+                        }
+                        return Task::none();
+                    }
+                    "v" => return iced::clipboard::read().map(Message::Paste),
+                    "s" => return self.update(Message::Save),
+                    _ => {}
+                }
+            }
+            if modifiers.control() {
+                if let Some(mode) = match c.as_str() {
+                    "p" => Some('p'),
+                    "t" => Some('t'),
+                    "n" => Some('n'),
+                    "h" => Some('h'),
+                    _ => None,
+                } {
+                    self.mode = if self.mode == mode { ' ' } else { mode };
+                    return Task::none();
+                }
+            }
+            if modifiers.alt() {
+                let direction = match key.as_ref() {
+                    Key::Named(Named::ArrowLeft) => "h",
+                    Key::Named(Named::ArrowRight) => "l",
+                    Key::Named(Named::ArrowUp) => "k",
+                    Key::Named(Named::ArrowDown) => "j",
+                    _ => c.as_str(),
+                };
+                match direction {
+                    "n" => return self.update(Message::NewPane(Axis::Vertical)),
+                    "f" => return self.update(Message::ToggleFloats),
+                    "h" | "j" | "k" | "l" => {
+                        return self
+                            .focus()
+                            .and_then(|id| self.workspace().neighbor(id, direction))
+                            .map(|id| self.update(Message::Focus(id)))
+                            .unwrap_or_else(Task::none);
+                    }
+                    _ => {}
+                }
+            }
+            if self.mode != ' ' {
+                if matches!(key.as_ref(), Key::Named(Named::Escape | Named::Enter)) {
+                    self.mode = ' ';
+                    return Task::none();
+                }
+                let direction = match key.as_ref() {
+                    Key::Named(Named::Tab) => "p",
+                    Key::Named(Named::ArrowLeft) => "h",
+                    Key::Named(Named::ArrowRight) => "l",
+                    Key::Named(Named::ArrowUp) => "k",
+                    Key::Named(Named::ArrowDown) => "j",
+                    _ => c.as_str(),
+                };
+                let action = match (self.mode, direction) {
+                    ('p', "r" | "n") => Some(Message::NewPane(Axis::Vertical)),
+                    ('p', "d") => Some(Message::NewPane(Axis::Horizontal)),
+                    ('p', "e") => Some(Message::Float),
+                    ('p', "w") => Some(Message::ToggleFloats),
+                    ('p', "f") => Some(Message::Zoom),
+                    ('p', "x") => Some(Message::Close),
+                    ('p', "p") => self
+                        .focus()
+                        .and_then(|id| self.workspace().cycle(id, modifiers.shift()))
+                        .map(Message::Focus),
+                    ('t', "n") => Some(Message::NewTab),
+                    ('t', "h") => Some(Message::Tab(
+                        (self.active + self.workspaces.len() - 1) % self.workspaces.len(),
+                    )),
+                    ('t', "l") => Some(Message::Tab((self.active + 1) % self.workspaces.len())),
+                    ('t', "x") => {
+                        self.confirm = Some(CloseTarget::Tab(self.active));
+                        None
+                    }
+                    ('p', "h" | "j" | "k" | "l") => self
+                        .focus()
+                        .and_then(|id| self.workspace().neighbor(id, direction))
+                        .map(Message::Focus),
+                    ('h', "h" | "j" | "k" | "l") => {
+                        if let Some(id) = self.focus() {
+                            let other = self.workspace().neighbor(id, direction);
+                            let w = &mut self.workspaces[self.active];
+                            if let Some(f) = w.floats.iter_mut().find(|f| f.id == id) {
+                                match direction {
+                                    "h" => f.rect.x = (f.rect.x - 0.05).max(0.),
+                                    "l" => f.rect.x = (f.rect.x + 0.05).min(1. - f.rect.w),
+                                    "k" => f.rect.y = (f.rect.y - 0.05).max(0.),
+                                    _ => f.rect.y = (f.rect.y + 0.05).min(1. - f.rect.h),
+                                }
+                            } else if let (Some(t), Some(other)) = (&mut w.tree, other) {
+                                if t.leaves().contains(&other) {
+                                    t.swap(id, other);
+                                }
+                            }
+                        }
+                        None
+                    }
+                    ('n', "h" | "j" | "k" | "l" | "+" | "-") => {
+                        if let Some(id) = self.focus() {
+                            let delta = if matches!(direction, "h" | "k" | "-") {
+                                -0.05
+                            } else {
+                                0.05
+                            };
+                            let w = &mut self.workspaces[self.active];
+                            if let Some(f) = w.floats.iter_mut().find(|f| f.id == id) {
+                                f.rect.w = (f.rect.w + delta).clamp(0.2, 1. - f.rect.x);
+                                f.rect.h = (f.rect.h + delta).clamp(0.2, 1. - f.rect.y);
+                            } else if let Some(t) = &mut w.tree {
+                                t.resize(id, delta);
+                            }
+                        }
+                        None
+                    }
+                    _ => None,
+                };
+                if self.mode == 'p' || self.mode == 't' {
+                    self.mode = ' ';
+                }
+                return action.map(|m| self.update(m)).unwrap_or_else(Task::none);
+            }
+        }
+        if let Some(id) = self.focus() {
+            let app = self
+                .panes
+                .get(&id)
+                .is_some_and(|p| p.core.term.mode().contains(TermMode::APP_CURSOR));
+            if let Some(bytes) = input::encode(&key, text.as_deref(), modifiers, app) {
+                self.write(id, bytes);
+            }
+        }
+        Task::none()
+    }
+    pub fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            iced::time::every(Duration::from_millis(20)).map(|_| Message::Tick),
+            iced::event::listen_with(|event, status, _| match event {
+                Event::Keyboard(e) if status == iced::event::Status::Ignored => {
+                    Some(Message::Key(e))
+                }
+                Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::Pointer(position))
+                }
+                Event::Mouse(iced::mouse::Event::ButtonReleased(_)) => Some(Message::Release),
+                Event::Window(iced::window::Event::CloseRequested) => {
+                    Some(Message::RequestCloseWindow)
+                }
+                Event::Window(iced::window::Event::Resized(size)) => Some(Message::Area(
+                    Size::new(size.width, (size.height - 55.).max(1.)),
+                )),
+                _ => None,
+            }),
+        ])
+    }
+    pub fn view(&self) -> Element<'_, Message> {
+        if self.workspaces.is_empty() {
+            return Space::new().into();
+        }
+        let mut tabs = row![].spacing(2);
+        for (i, w) in self.workspaces.iter().enumerate() {
+            tabs = tabs.push(
+                button(text(&w.name).size(13))
+                    .padding([3, 9])
+                    .style(if i == self.active {
+                        button::primary
+                    } else {
+                        button::text
+                    })
+                    .on_press(Message::Tab(i)),
+            );
+        }
+        let tabs = row![
+            scrollable(tabs)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new()
+                ))
+                .width(Length::Fill),
+            button("+").padding([2, 8]).on_press(Message::NewTab),
+            text(concat!("LUMEN / ICED ", env!("CARGO_PKG_VERSION"), " DEV")).size(11)
+        ];
+        let content = responsive(|size| {
+            let mut layers = vec![container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()];
+            let mut rects = vec![];
+            if let Some(id) = self.zoom {
+                rects.push((
+                    id,
+                    Rect {
+                        x: 0.,
+                        y: 0.,
+                        w: size.width,
+                        h: size.height,
+                    },
+                ));
+            } else if let Some(t) = &self.workspace().tree {
+                t.rects(
+                    Rect {
+                        x: 0.,
+                        y: 0.,
+                        w: size.width,
+                        h: size.height,
+                    },
+                    &mut rects,
+                );
+            }
+            for (id, r) in rects {
+                if self.panes.contains_key(&id) {
+                    layers.push(
+                        pin(self.pane(id, r.w.max(30.), r.h.max(30.), false))
+                            .position(Point::new(r.x, r.y))
+                            .into(),
+                    );
+                }
+            }
+            if self.zoom.is_none() && self.workspace().show_floats {
+                for f in &self.workspace().floats {
+                    layers.push(
+                        pin(self.pane(
+                            f.id,
+                            (f.rect.w * size.width).max(30.),
+                            (f.rect.h * size.height).max(60.),
+                            true,
+                        ))
+                        .position(Point::new(f.rect.x * size.width, f.rect.y * size.height))
+                        .into(),
+                    );
+                }
+            }
+            if self.confirm.is_some() {
+                layers.push(
+                    container(
+                        column![
+                            text("关闭将终止该窗口中的进程，未保存内容可能丢失。"),
+                            row![
+                                button("确认 / Enter").on_press(Message::ConfirmClose(true)),
+                                button("取消 / Esc").on_press(Message::ConfirmClose(false))
+                            ]
+                            .spacing(12)
+                        ]
+                        .spacing(16),
+                    )
+                    .padding(20)
+                    .style(container::rounded_box)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+                    .into(),
+                );
+            }
+            stack(layers).into()
+        });
+        let mode = if self.locked {
+            "LOCKED".into()
+        } else {
+            match self.mode {
+                'p' => "PANE",
+                't' => "TAB",
+                'n' => "RESIZE",
+                'h' => "MOVE",
+                _ => "NORMAL",
+            }
+            .to_string()
+        };
+        let status = format!(
+            "{mode}   Ctrl P 窗格 · Ctrl T 标签 · Ctrl N 缩放 · Alt F 浮窗 · Ctrl G 透传  |  {}",
+            self.status
+        );
+        column![
+            tabs,
+            content,
+            container(text(status).size(11)).padding([4, 6])
+        ]
+        .into()
+    }
+    fn pane(&self, id: Id, width: f32, height: f32, floating: bool) -> Element<'_, Message> {
+        let Some(p) = self.panes.get(&id) else {
+            return Space::new().into();
+        };
+        let focused = self.focus() == Some(id) && self.confirm.is_none();
+        let terminal = TerminalView {
+            id,
+            core: &p.core,
+            focused,
+        };
+        let mut body = column![];
+        if floating {
+            let title = format!(
+                "PowerShell {id} · PID {}",
+                p.session.as_ref().and_then(|s| s.pid).unwrap_or(0)
+            );
+            body = body.push(
+                mouse_area(
+                    container(text(title).size(12))
+                        .padding([3, 6])
+                        .width(Length::Fill),
+                )
+                .on_press(Message::Drag(id, false)),
+            );
+        }
+        body = body.push(terminal);
+        if let Some(error) = &p.error {
+            body = body.push(text(error).size(12).color(Color::from_rgb8(240, 150, 140)));
+        }
+        if floating {
+            body = body
+                .push(mouse_area(text("拖动此处缩放").size(10)).on_press(Message::Drag(id, true)));
+        }
+        container(body)
+            .width(width)
+            .height(height)
+            .style(move |_| container::Style {
+                background: Some(Color::from_rgb8(20, 24, 27).into()),
+                border: Border {
+                    color: if focused {
+                        Color::from_rgb8(125, 177, 146)
+                    } else {
+                        Color::from_rgb8(48, 63, 57)
+                    },
+                    width: 1.,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .into()
+    }
+    fn save_layout(&self) -> Result<(), String> {
+        let parent = self.state_file.parent().ok_or("Invalid state path")?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        // User-triggered save only, independent of stable WebView storage.
+        let file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+        serde_json::to_writer_pretty(
+            file.as_file(),
+            &Snapshot {
+                version: 1,
+                active: self.active,
+                workspaces: self.workspaces.clone(),
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        file.persist(&self.state_file).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    fn restore_layout(&mut self) -> Result<(), String> {
+        use std::io::Read;
+        let file = match std::fs::File::open(&self.state_file) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let mut bytes = vec![];
+        file.take(65537)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let mut saved = Snapshot::decode(&bytes)?;
+        let mut ids = BTreeMap::new();
+        for w in &saved.workspaces {
+            for old in w.ids() {
+                ids.insert(old, self.spawn());
+            }
+        }
+        for w in &mut saved.workspaces {
+            w.remap(&ids);
+        }
+        self.workspaces = saved.workspaces;
+        self.active = saved.active;
+        self.status = "已恢复原生布局；Shell 为新进程，编辑内容需自行保存".into();
+        Ok(())
+    }
+    #[cfg(windows)]
+    pub fn restart_for_test(&self) -> Self {
+        assert!(self.testing);
+        Self::new(
+            self.root.clone(),
+            self.cwd.clone(),
+            self.state_file.clone(),
+            true,
+        )
+    }
+}
