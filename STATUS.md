@@ -8,11 +8,17 @@
   legacy 引用。依赖边界检查通过。
 - Windows 全目标 check、98 项 Rust 测试、Clippy `-D warnings`、release 构建通过。
 - 以既有第三方 runtime 为种子，在新目录生成开发测试包；旧发行目录未写入。
+- E5 的第二轮 Windows 测试包已通过 129 项图形回归、Lua/LazyVim 及 shell 退出检查。
+- 已在三个 target 上检查 Cargo 依赖选择；Windows、Linux x86_64、Apple Silicon 使用
+  相同的四个 workspace 包，各自选择平台后端（E3）。
+- E6 代码检查点已经推送、已做源码/全引用 bundle 备份并从中恢复。E7 的 Windows
+  运行时路径修复也已推送；独立放置的测试程序现在能从显式运行时启动 ConPTY。
+- E7 最终程序在与运行时分离的目录中通过 129 项 GUI 检查。最终包的 8,582 个文件
+  全量 SHA-256 核对通过；98 项 Rust 测试、Clippy、Lua/LazyVim 均通过。
 
 ## 进行中
 
-- Windows 新运行包的实际 GUI 回归与完整 Lua/LazyVim 验证。
-- 最终证据核验、版本检查点和可恢复源码备份。
+- 本轮仓库结构调整和 Windows 验收已结束。后续 Linux 与 macOS 工作见下列缺口。
 
 ## 未实现、未验证与阻塞
 

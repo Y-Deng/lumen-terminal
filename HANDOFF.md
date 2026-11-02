@@ -8,11 +8,20 @@ EVIDENCE。这是 Windows 0.8.1 之后的共享架构开发版本，不要从旧
 1. 查看本分支最终验证记录与 Git 状态；运行结构检查和共享单测。
 2. 在实际 Linux 环境构建新 workspace，迁移最新 GUI 自测的 shell 交互，验收
    Neovim 高行号/行内增高、图片/PDF/Yazi、进程清理，保留旧 Linux 包。
+   `cargo test -p lumen-platform --locked` 有真实 Linux PTY 测试；
+   `cargo test -p lumen-media --test media --locked` 包含 Poppler 分页和旋转测试。
 3. 在 Mac 主机完成 workspace 编译，再补 PDF 与后台进程所有权，准备各架构工具包。
 4. 最后处理 `.app` 布局、系统快捷键/IME/Retina、签名/公证和发行验证。
 5. 三端应合入同一核心主线。用短期 feature 分支；不再维护三份互相漂移的终端核心。
 
 ## 启动与恢复
+
+初始架构提交为 `afb8032c49aff750c247509ded43227f8ad86141`；
+含新克隆运行时修复的代码在 GitHub 提交 `e3504c451528834ce8f69e450057b9791f14d88d`。
+在干净克隆中用 `git fetch origin`，再执行
+`git switch -c feature/linux-runtime origin/refactor/shared-platform-workspace`
+（Mac 任务可改为 `feature/macos-runtime`）。不要从旧 Linux 0.7.7 或 Windows 稳定标签
+重新做一次相同的拆分。之后的证据文档提交不改变这个代码检查点。
 
 ```sh
 cargo build --workspace --locked
@@ -24,6 +33,12 @@ cargo run -p lumen-iced -- --runtime-dir /absolute/matching-runtime
 Windows runtime/GUI 命令见 `platforms/windows/README.md`。本机 stable 的实际版本是
 1.91.1，可设 RUSTUP_TOOLCHAIN=stable；不要把本机 native/target 缓存路径写进项目配置。
 完整源码可从 Git 检查点或源码 bundle 恢复；运行时资源需从独立旧包/运行时锁文件准备。
+初始备份见 EVIDENCE E6；含 ConPTY 修复和最终文档的最新备份按 E8 的记录定位。
+需要原有全部引用时，用
+`git clone --mirror /absolute/path/to/lumen-terminal.bundle recovered.git`；
+只需开发代码时，用 `git clone -b refactor/shared-platform-workspace /absolute/path/to/lumen-terminal.bundle recovered`。
+交付物分布：源码、测试和四文档进 Git；运行包、GUI 图像、完整日志和备份保存在仓库外的
+work/backups 目录。没有待交接的未提交或未跟踪源码，忽略的本机编译缓存不属于恢复素材。
 
 ## 可直接交给下一位 Agent 的提示词
 
