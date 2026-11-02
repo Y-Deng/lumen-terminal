@@ -1,6 +1,38 @@
 # Version control and recovery
 
+## Shared-workspace refactor
+
+`main` is the shared development base for the root Cargo workspace (`0.9.0-dev.1`).
+The Windows 0.8.1 release is tagged `iced-v0.8.1` and its maintenance branch is
+`windows-0.8.1`. Read root STATUS and EVIDENCE for platform verification and
+[architecture](ARCHITECTURE.md) for new paths. `native/` references below are historical. New source-only checkpoints
+use `node tools/backup-source.mjs HEAD`; runtime release backups remain separate.
+
 ## Current mainline: Iced
+
+2026-11-02 GitHub backup follow-up: Windows 0.7.9, 0.8.0 and 0.8.1 branches
+and immutable annotated tags have now been pushed and read back from the private
+repository. `main`, `iced-linux` and `deprecated-tauri` remain unchanged.
+The full portable ZIP and recovery bundle are verified locally; uploading them as
+Release assets is still blocked by CLI authentication. Source push is complete,
+asset upload is not. See [backup verification](ICED_0.8.1_GITHUB_BACKUP.md).
+The no-push statements below describe the earlier implementation tasks.
+
+`windows-0.8.1` fixes the 0.8.0 sparse-array cache failure and repeated layout
+notifications. It passed 129 GUI checks, 93 Rust tests, Clippy and Lua/LazyVim,
+including high source row offsets in normal/Zen/split views with zero warnings.
+See [0.8.1 evidence](ICED_0.8.1_RELEASE.md). Old refs/packages remain unchanged;
+this task does not push GitHub or promote the unfinished Linux port.
+
+Windows branch `windows-inline-lineheight` adds actual window-local inline row
+reservations in Iced 0.8.0. It passed 129 GUI checks, 93 Rust tests, Clippy and
+the Lua/LazyVim regressions; see [0.8.0 evidence](ICED_0.8.0_RELEASE.md).
+The 0.7.9 sources/packages and mainline stay unchanged; no remote push in this task.
+
+Local Windows maintenance branch `windows-0.7.9` fixes compact subscript placement
+and separates repeated-formula layout identities. It passed 126 native GUI checks
+and 93 Rust tests; see [0.7.9 evidence](ICED_0.7.9_RELEASE.md). This task did not
+advance `main` or push remote refs. Prior packages and tags remain unchanged.
 
 As of 2026-11-01, the verified Windows release is Iced 0.7.8. `main` remains
 the native Iced mainline. Prior 0.7.7 and 0.7.6 sources remain immutable at

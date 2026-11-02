@@ -1,0 +1,25 @@
+[package]
+name = "lumen-iced"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+default-run = "lumen-iced"
+description = "Shared Iced desktop application for Lumen"
+
+[dependencies]
+lumen-core.workspace = true
+lumen-media.workspace = true
+lumen-platform.workspace = true
+iced.workspace = true
+alacritty_terminal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+image.workspace = true
+base64.workspace = true
+unicode-width.workspace = true
+bytes.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+iced = { workspace = true, features = ["x11", "wayland"] }

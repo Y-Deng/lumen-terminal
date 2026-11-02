@@ -1,37 +1,17 @@
-# Lumen / Inline workspace
+# 行内公式与正文
 
-This is real Neovim. Press i to edit source; press Esc to render in place.
-Use j/k, Ctrl-D, Ctrl-U, :split and :q! as usual.
+Energy $E=mc^2$ stays on the same line.
 
-## Mathematics in the document
+中文公式 \(\alpha+\beta\) 的左右文字保留原位置。
 
-$$
-f(x)=\frac{1}{\sigma\sqrt{2\pi}}\exp\!\left[-\frac{(x-\mu)^2}{2\sigma^2}\right]
-$$
+Fraction $\frac{a+b}{c}$ keeps its denominator.
 
-The formula above occupies reserved terminal rows, not another panel.
+两个公式 $x^2+y^2$ 与 $\sqrt{z}$。
 
-$$ E = mc^2 $$
+光标移到公式源码上可以编辑，移开后重新预览。
 
-## An image in the same terminal
+`$code$` 不渲染；价格 $5 和 $10 不当成公式。
 
-![Illustrative local curve](plot.svg)
+## 展示公式
 
-## Editing stays in Neovim
-
-Normal mode shows the rendered content. Insert, command-line and visual modes
-show the original source, so cursor movement, selection and undo stay native.
-
-Try changing mc^2 to mc^3, then press Esc. The original file remains editable.
-Use :LumenToggle to disable or enable rich rendering.
-Use :LumenRefresh after modifying an image outside Neovim.
-
-## More space to scroll
-
-01. Scroll the document and watch the formula follow its source position.
-02. A partially visible block is left as source to avoid incorrect clipping.
-03. Other terminal tools still use the regular terminal grid.
-04. This prototype supports standalone $$ math blocks and local image lines.
-05. Inline $x$ inside a paragraph is not replaced in this version.
-06. Remote images are never fetched automatically.
-07. Press :q! to return to your terminal.
+$$\int_0^1 x^2\,dx=\frac{1}{3}$$

@@ -1,0 +1,737 @@
+//! Bounded native Kitty/SIXEL stream, placements, scroll clipping and animation.
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::{
+    collections::HashMap,
+    io::{Cursor, Read},
+    time::Instant,
+};
+
+const MAX_SEQUENCE: usize = 12 * 1024 * 1024;
+const MAX_PIXELS: usize = 4 * 1024 * 1024;
+const MAX_STORE: usize = 64 * 1024 * 1024;
+pub enum Token {
+    Ansi(Vec<u8>),
+    Kitty(Vec<u8>),
+    Sixel(Vec<u8>),
+    Rich(Vec<u8>),
+}
+#[derive(Default)]
+pub struct Stream {
+    state: u8,
+    sequence: Vec<u8>,
+    escaped: bool,
+    overflow: bool,
+}
+impl Stream {
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<Token> {
+        let mut tokens = Vec::new();
+        let mut text = Vec::new();
+        for &b in bytes {
+            if self.state == 0 {
+                if b == 27 {
+                    if !text.is_empty() {
+                        tokens.push(Token::Ansi(std::mem::take(&mut text)));
+                    }
+                    self.state = 1;
+                    self.sequence.push(b);
+                } else {
+                    text.push(b);
+                }
+                continue;
+            }
+            if self.sequence.len() < MAX_SEQUENCE {
+                self.sequence.push(b);
+            } else {
+                self.overflow = true;
+            }
+            let complete = match self.state {
+                1 => {
+                    self.state = match b {
+                        b'_' => 3,
+                        b'P' => 4,
+                        b']' => 5,
+                        b'[' => 2,
+                        _ => 0,
+                    };
+                    self.state == 0
+                }
+                2 => (0x40..=0x7e).contains(&b),
+                _ => {
+                    (self.escaped && b == b'\\')
+                        || (self.state == 5 && b == 7)
+                        || b == 24
+                        || b == 26
+                }
+            };
+            if complete {
+                let seq = std::mem::take(&mut self.sequence);
+                if !self.overflow {
+                    if self.state == 3 && seq.get(2) == Some(&b'G') && seq.ends_with(b"\x1b\\") {
+                        tokens.push(Token::Kitty(seq[3..seq.len() - 2].to_vec()));
+                    } else if self.state == 4 && seq.ends_with(b"\x1b\\") {
+                        if let Some(q) = seq.iter().position(|b| *b == b'q') {
+                            if seq[2..q].iter().all(|b| b.is_ascii_digit() || *b == b';') {
+                                tokens.push(Token::Sixel(seq[q + 1..seq.len() - 2].to_vec()));
+                            } else {
+                                tokens.push(Token::Ansi(seq));
+                            }
+                        } else {
+                            tokens.push(Token::Ansi(seq));
+                        }
+                    } else if self.state == 5 && seq.starts_with(b"\x1b]777;lumen;") {
+                        let end = seq.len() - if seq.ends_with(b"\x1b\\") { 2 } else { 1 };
+                        if seq.ends_with(b"\x1b\\") || seq.ends_with(&[7]) {
+                            tokens.push(Token::Rich(seq[12..end].to_vec()));
+                        }
+                    } else {
+                        tokens.push(Token::Ansi(seq));
+                    }
+                }
+                self.state = 0;
+                self.escaped = false;
+                self.overflow = false;
+            } else {
+                self.escaped = b == 27;
+            }
+        }
+        if !text.is_empty() {
+            tokens.push(Token::Ansi(text));
+        }
+        tokens
+    }
+}
+
+#[derive(Clone)]
+pub struct Picture {
+    pub id: u32,
+    pub handle: crate::raster::Image,
+    pub width: u32,
+    pub height: u32,
+    pub column: usize,
+    pub row: i32,
+    pub columns: u32,
+    pub rows: u32,
+    pub z: i32,
+    pub placement: u32,
+    /// Visible slice in cell rows, relative to the original image anchor.
+    pub top: f32,
+    pub bottom: f32,
+    pub left: f32,
+    pub right: f32,
+}
+impl Picture {
+    pub fn cell_width(&self) -> f32 {
+        if self.columns > 0 {
+            self.columns as f32
+        } else if self.rows > 0 {
+            self.rows as f32 * 20. * self.width as f32 / self.height as f32 / 9.
+        } else {
+            self.width as f32 / 9.
+        }
+    }
+    pub fn cell_height(&self) -> f32 {
+        if self.rows > 0 {
+            self.rows as f32
+        } else if self.columns > 0 {
+            self.columns as f32 * 9. * self.height as f32 / self.width as f32 / 20.
+        } else {
+            self.height as f32 / 20.
+        }
+    }
+}
+#[derive(Default)]
+pub struct Graphics {
+    pub pictures: Vec<Picture>,
+    images: HashMap<u32, crate::animation::Animation>,
+    pending: Option<(HashMap<String, String>, Vec<u8>)>,
+    next_id: u32,
+    pub errors: usize,
+}
+pub(crate) fn number(p: &HashMap<String, String>, key: &str, default: u32) -> u32 {
+    p.get(key).and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+impl Graphics {
+    pub fn tick(&mut self, now: Instant) {
+        let mut changed = Vec::new();
+        for (&id, im) in &mut self.images {
+            if im.tick(now) {
+                changed.push(id);
+            }
+        }
+        for id in changed {
+            self.refresh(id);
+        }
+    }
+    fn refresh(&mut self, id: u32) {
+        if let Some(image) = self.images.get(&id) {
+            for p in &mut self.pictures {
+                if p.id == id {
+                    p.handle = image.handle();
+                    p.width = image.width;
+                    p.height = image.height;
+                }
+            }
+        }
+    }
+    /// Split at scrolling margins; full main-screen scroll retains history.
+    pub fn scroll(&mut self, start: i32, end: i32, delta: i32, history: bool) {
+        if delta == 0 || start >= end {
+            return;
+        }
+        let mut out = Vec::new();
+        for im in self.pictures.drain(..) {
+            let height = im.cell_height();
+            let top = im.row as f32 + im.top;
+            let bottom = im.row as f32 + im.bottom.min(height);
+            if history && delta < 0 {
+                let mut im = im;
+                im.row += delta;
+                if im.row as f32 + im.bottom.min(height) > -5000. {
+                    out.push(im);
+                }
+                continue;
+            }
+            let lo = top.max(start as f32);
+            let hi = bottom.min(end as f32);
+            if lo >= hi {
+                out.push(im);
+                continue;
+            }
+            if top < lo {
+                let mut part = im.clone();
+                part.bottom = lo - im.row as f32;
+                out.push(part);
+            }
+            if bottom > hi {
+                let mut part = im.clone();
+                part.top = hi - im.row as f32;
+                part.bottom = bottom - im.row as f32;
+                out.push(part);
+            }
+            let mut moved = im;
+            moved.top = lo - moved.row as f32;
+            moved.bottom = hi - moved.row as f32;
+            moved.row += delta;
+            moved.top = moved.top.max(start as f32 - moved.row as f32);
+            moved.bottom = moved.bottom.min(end as f32 - moved.row as f32);
+            if moved.top < moved.bottom {
+                out.push(moved);
+            }
+        }
+        if out.len() > 256 {
+            out.drain(..out.len() - 256);
+        }
+        out.sort_by_key(|im| im.z);
+        self.pictures = out;
+    }
+    pub fn clear(&mut self) {
+        self.pictures.clear();
+        self.images.clear();
+        self.pending = None;
+    }
+    pub fn erase_line(&mut self, row: i32, start: usize, end: usize) {
+        self.erase_rect(
+            start as f32,
+            row as f32,
+            end.saturating_add(1) as f32,
+            row as f32 + 1.,
+        );
+    }
+    /// Subtract a cell rectangle, retaining un-erased slices without stretching.
+    pub fn erase_rect(&mut self, left: f32, top: f32, right: f32, bottom: f32) {
+        let mut out = Vec::new();
+        for im in self.pictures.drain(..) {
+            let x = im.column as f32;
+            let y = im.row as f32;
+            let (l, r) = (x + im.left, x + im.right.min(im.cell_width()));
+            let (t, b) = (y + im.top, y + im.bottom.min(im.cell_height()));
+            let (il, ir, it, ib) = (l.max(left), r.min(right), t.max(top), b.min(bottom));
+            if il >= ir || it >= ib {
+                out.push(im);
+                continue;
+            }
+            for (l, t, r, b) in [
+                (l, t, r, it),
+                (l, ib, r, b),
+                (l, it, il, ib),
+                (ir, it, r, ib),
+            ] {
+                if l < r && t < b {
+                    let mut part = im.clone();
+                    part.left = l - x;
+                    part.right = r - x;
+                    part.top = t - y;
+                    part.bottom = b - y;
+                    out.push(part);
+                }
+            }
+        }
+        if out.len() > 256 {
+            out.drain(..out.len() - 256);
+        }
+        self.pictures = out;
+    }
+    pub fn kitty(&mut self, bytes: &[u8], column: usize, row: i32) -> Option<Vec<u8>> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let (header, payload) = text.split_once(';').unwrap_or((text, ""));
+        let p: HashMap<String, String> = header
+            .split(',')
+            .filter_map(|x| x.split_once('='))
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
+        let action = p.get("a").map(String::as_str).unwrap_or("t").to_owned();
+        let id = number(&p, "i", 0);
+        let quiet = number(&p, "q", 0);
+        if action == "a"
+            || action == "c"
+            || (action == "d" && p.get("d").is_some_and(|s| s == "f" || s == "F"))
+        {
+            let result = (|| -> Result<(), String> {
+                let image = self.images.get_mut(&id).ok_or("ENOENT:image")?;
+                if action == "a" {
+                    image.control(&p, Instant::now())?;
+                } else if action == "c" {
+                    image.compose(&p)?;
+                } else if image.delete_frame(number(&p, "r", 1) as usize)?
+                    && p.get("d").is_some_and(|s| s == "F")
+                {
+                    self.images.remove(&id);
+                    self.pictures.retain(|im| im.id != id);
+                }
+                self.refresh(id);
+                Ok(())
+            })();
+            if result.is_err() {
+                self.errors += 1;
+            }
+            return if quiet >= 2 || (quiet == 1 && result.is_ok()) {
+                None
+            } else {
+                Some(
+                    format!(
+                        "\x1b_Gi={id};{}\x1b\\",
+                        result.err().unwrap_or_else(|| "OK".into())
+                    )
+                    .into_bytes(),
+                )
+            };
+        }
+        if action == "d" {
+            match p.get("d").map(String::as_str).unwrap_or("a") {
+                "a" | "A" => {
+                    self.pictures.clear();
+                    if p.get("d").is_some_and(|d| d == "A") {
+                        self.images.clear();
+                    }
+                }
+                "i" | "I" => {
+                    self.pictures.retain(|im| {
+                        im.id != id
+                            || (number(&p, "p", 0) != 0 && im.placement != number(&p, "p", 0))
+                    });
+                    if p.get("d").is_some_and(|d| d == "I")
+                        && !self.pictures.iter().any(|im| im.id == id)
+                    {
+                        self.images.remove(&id);
+                    }
+                }
+                _ => {
+                    return if quiet < 2 {
+                        Some(format!("\x1b_Gi={id};ENOTSUP:delete selector\x1b\\").into_bytes())
+                    } else {
+                        None
+                    }
+                }
+            }
+            return None;
+        }
+        let mut p = p;
+        let mut data = payload.as_bytes().to_vec();
+        if let Some((original, mut old)) = self.pending.take() {
+            old.extend_from_slice(&data);
+            let more = number(&p, "m", 0);
+            p = original;
+            p.insert("m".into(), more.to_string());
+            data = old;
+        }
+        if data.len() > MAX_SEQUENCE {
+            self.errors += 1;
+            return None;
+        }
+        if number(&p, "m", 0) == 1 {
+            self.pending = Some((p, data));
+            return None;
+        }
+        let action = p.get("a").map(String::as_str).unwrap_or("t");
+        let mut id = number(&p, "i", 0);
+        let quiet = number(&p, "q", 0);
+        let result = (|| -> Result<(), String> {
+            if !matches!(action, "t" | "T" | "q" | "p" | "f") {
+                return Err("ENOTSUP:action".into());
+            }
+            if number(&p, "U", 0) != 0
+                || p.get("o").is_some_and(|s| s != "z")
+                || p.get("t").is_some_and(|v| v != "d")
+            {
+                return Err("ENOTSUP:transport/compression/placeholders".into());
+            }
+            if action != "p" {
+                let mut raw = STANDARD.decode(&data).map_err(|_| "EINVAL:base64")?;
+                if p.get("o").is_some_and(|s| s == "z") {
+                    let mut decoded = Vec::new();
+                    flate2::read::ZlibDecoder::new(raw.as_slice())
+                        .take((MAX_PIXELS * 4 + 1) as u64)
+                        .read_to_end(&mut decoded)
+                        .map_err(|_| "EINVAL:zlib")?;
+                    if decoded.len() > MAX_PIXELS * 4 {
+                        return Err("E2BIG:zlib".into());
+                    }
+                    raw = decoded;
+                }
+                let (w, h, rgba) = match number(&p, "f", 32) {
+                    100 => decode_image(&raw)?,
+                    f @ (24 | 32) => {
+                        let w = number(&p, "s", 0);
+                        let h = number(&p, "v", 0);
+                        let pixels = checked_pixels(w, h)?;
+                        if raw.len() != pixels * (f as usize / 8) {
+                            return Err("EINVAL:pixel count".into());
+                        }
+                        let rgba = if f == 32 {
+                            raw
+                        } else {
+                            raw.chunks_exact(3)
+                                .flat_map(|p| [p[0], p[1], p[2], 255])
+                                .collect()
+                        };
+                        (w, h, rgba)
+                    }
+                    _ => return Err("ENOTSUP:pixel format".into()),
+                };
+                if action == "q" {
+                    return Ok(());
+                }
+                if id == 0 {
+                    if action == "f" {
+                        return Err("ENOENT:frame requires image id".into());
+                    }
+                    loop {
+                        self.next_id = self.next_id.wrapping_add(1).max(1);
+                        if !self.images.contains_key(&self.next_id) {
+                            break;
+                        }
+                    }
+                    id = self.next_id;
+                }
+                let total: usize = self.images.values().map(|im| im.bytes()).sum();
+                if action == "f" {
+                    let image = self.images.get_mut(&id).ok_or("ENOENT:image")?;
+                    if total + image.width as usize * image.height as usize * 8 > MAX_STORE {
+                        return Err("ENOMEM:frame limit".into());
+                    }
+                    image.add(&p, w, h, rgba)?;
+                    self.refresh(id);
+                } else {
+                    let old = self.images.get(&id).map_or(0, |im| im.bytes());
+                    if total - old + rgba.len() * 2 > MAX_STORE
+                        || (!self.images.contains_key(&id) && self.images.len() >= 64)
+                    {
+                        return Err("ENOMEM:image limit".into());
+                    }
+                    self.images
+                        .insert(id, crate::animation::Animation::new(w, h, rgba));
+                    self.refresh(id);
+                }
+            }
+            if matches!(action, "T" | "p") {
+                let image = self.images.get(&id).ok_or("ENOENT:image")?;
+                let (w, h) = (image.width, image.height);
+                self.pictures
+                    .retain(|im| im.id != id || im.placement != number(&p, "p", 0));
+                if self.pictures.len() >= 64 {
+                    return Err("ENOMEM:placement limit".into());
+                }
+                self.pictures.push(Picture {
+                    id,
+                    handle: image.handle(),
+                    width: w,
+                    height: h,
+                    column,
+                    row,
+                    columns: number(&p, "c", 0),
+                    rows: number(&p, "r", 0),
+                    z: p.get("z").and_then(|v| v.parse().ok()).unwrap_or(0),
+                    placement: number(&p, "p", 0),
+                    top: 0.,
+                    bottom: f32::INFINITY,
+                    left: 0.,
+                    right: f32::INFINITY,
+                });
+                self.pictures.sort_by_key(|im| im.z);
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            self.errors += 1;
+        }
+        if quiet >= 2 || (quiet == 1 && result.is_ok()) {
+            return None;
+        }
+        let status = result.err().unwrap_or_else(|| "OK".into());
+        Some(format!("\x1b_Gi={id};{status}\x1b\\").into_bytes())
+    }
+    pub fn sixel(&mut self, bytes: &[u8], column: usize, row: i32) {
+        match decode_sixel(bytes) {
+            Ok((w, h, pixels)) => {
+                // Client-driven SIXEL animation replaces the previous frame at this anchor.
+                self.pictures
+                    .retain(|im| im.id != 0 || im.row != row || im.column != column);
+                if self.pictures.iter().filter(|im| im.id == 0).count() >= 8 {
+                    if let Some(first) = self.pictures.iter().position(|im| im.id == 0) {
+                        self.pictures.remove(first);
+                    }
+                }
+                self.pictures.push(Picture {
+                    id: 0,
+                    handle: crate::raster::Image::from_rgba(w, h, pixels),
+                    width: w,
+                    height: h,
+                    column,
+                    row,
+                    columns: 0,
+                    rows: 0,
+                    z: 0,
+                    placement: 0,
+                    top: 0.,
+                    bottom: f32::INFINITY,
+                    left: 0.,
+                    right: f32::INFINITY,
+                });
+            }
+            Err(_) => self.errors += 1,
+        }
+    }
+}
+fn checked_pixels(w: u32, h: u32) -> Result<usize, String> {
+    let size = (w as usize).checked_mul(h as usize).ok_or("E2BIG:image")?;
+    if w == 0 || h == 0 || w > 4096 || h > 4096 || size > MAX_PIXELS {
+        Err("E2BIG:image".into())
+    } else {
+        Ok(size)
+    }
+}
+fn decode_image(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|e| e.to_string())?;
+    checked_pixels(image.width(), image.height())?;
+    Ok((image.width(), image.height(), image.into_rgba8().into_raw()))
+}
+pub fn decode_sixel(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut palette = [[0u8, 0, 0, 255]; 256];
+    let mut selected = 0usize;
+    let mut i = 0usize;
+    let (mut x, mut y) = (0usize, 0usize);
+    let (mut width, mut height) = (0usize, 0usize);
+    // Sparse scan first, then allocate exact bounded dimensions. Commands carry runs,
+    // not one allocation per pixel; malformed dimensions/repeats are rejected.
+    let mut runs = Vec::new();
+    while i < bytes.len() {
+        let mut repeat = 1usize;
+        let mut b = bytes[i];
+        i += 1;
+        if b == b'!' {
+            repeat = read_number(bytes, &mut i)?.unwrap_or(1);
+            b = *bytes.get(i).ok_or("Truncated repeat")?;
+            i += 1;
+        }
+        match b {
+            b'?'..=b'~' => {
+                if repeat > 4096 || x + repeat > 4096 || y + 6 > 4096 || runs.len() >= 1_000_000 {
+                    return Err("SIXEL allocation limit".into());
+                }
+                runs.push((x, y, repeat, b - 63, palette[selected]));
+                x += repeat;
+                width = width.max(x);
+                height = height.max(y + 6);
+            }
+            b'$' => x = 0,
+            b'-' => {
+                x = 0;
+                y += 6;
+            }
+            b'#' | b'"' => {
+                let mut args = Vec::new();
+                loop {
+                    args.push(read_number(bytes, &mut i)?.unwrap_or(0));
+                    if bytes.get(i) != Some(&b';') {
+                        break;
+                    }
+                    i += 1;
+                }
+                if b == b'#' {
+                    selected = args[0];
+                    if selected >= 256 {
+                        return Err("Palette index".into());
+                    }
+                    if args.len() >= 5 && args[1] == 2 {
+                        for c in 0..3 {
+                            palette[selected][c] = (args[c + 2].min(100) * 255 / 100) as u8;
+                        }
+                    } else if args.len() > 1 {
+                        return Err("Unsupported SIXEL palette mode".into());
+                    }
+                } else if args.len() >= 4 {
+                    width = width.max(args[2]);
+                    height = height.max(args[3]);
+                }
+            }
+            _ => {}
+        }
+    }
+    let pixels = checked_pixels(width as u32, height as u32)?;
+    let mut out = vec![0; pixels * 4];
+    for (x, y, n, bits, color) in runs {
+        for dy in 0..6 {
+            if bits & (1 << dy) != 0 {
+                for dx in 0..n {
+                    let pos = ((y + dy) * width + x + dx) * 4;
+                    out[pos..pos + 4].copy_from_slice(&color);
+                }
+            }
+        }
+    }
+    Ok((width as u32, height as u32, out))
+}
+fn read_number(bytes: &[u8], i: &mut usize) -> Result<Option<usize>, String> {
+    let mut value = 0usize;
+    let start = *i;
+    while let Some(b'0'..=b'9') = bytes.get(*i) {
+        value = value
+            .checked_mul(10)
+            .and_then(|x| x.checked_add((bytes[*i] - b'0') as usize))
+            .ok_or("Integer overflow")?;
+        if value > 1_000_000 {
+            return Err("Parameter limit".into());
+        }
+        *i += 1;
+    }
+    Ok((*i > start).then_some(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chunked_rich_frame_is_not_terminal_text() {
+        let input = b"a\x1b]777;lumen;e30=\x07z";
+        for cut in 0..input.len() {
+            let mut stream = Stream::default();
+            let mut t = stream.feed(&input[..cut]);
+            t.extend(stream.feed(&input[cut..]));
+            assert_eq!(
+                t.iter()
+                    .filter(|v| matches!(v,Token::Rich(v) if v==b"e30="))
+                    .count(),
+                1
+            );
+        }
+    }
+    #[test]
+    fn animated_frames_chunking_control_delete_and_placements() {
+        let mut g = Graphics::default();
+        g.kitty(b"a=T,i=7,f=24,s=1,v=1,c=12,r=6;/wAA", 0, 0);
+        let original = g.pictures[0].handle.clone();
+        g.kitty(b"a=f,i=7,f=24,s=1,v=1,z=50,m=1;AP", 0, 0);
+        g.kitty(b"a=f,m=0;8A", 0, 0);
+        assert_eq!(g.images[&7].frames.len(), 2);
+        g.kitty(b"a=p,i=7,p=2,c=10,r=5", 12, 0);
+        assert_eq!(g.pictures.len(), 2);
+        g.kitty(b"a=a,i=7,s=3,v=2", 0, 0);
+        g.tick(Instant::now());
+        assert_ne!(g.pictures[0].handle, original);
+        assert_eq!(g.pictures[0].handle, g.pictures[1].handle);
+        g.kitty(b"a=d,i=7,d=f,r=2", 0, 0);
+        assert_eq!(g.images[&7].frames.len(), 1);
+        g.kitty(b"a=d,i=7,d=I", 0, 0);
+        assert!(g.pictures.is_empty());
+        assert!(g.images.is_empty());
+    }
+    #[test]
+    fn compressed_rgb_uses_bounded_inflate() {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&[255, 0, 0]).unwrap();
+        let payload = STANDARD.encode(z.finish().unwrap());
+        let mut g = Graphics::default();
+        g.kitty(
+            format!("a=T,i=1,f=24,s=1,v=1,o=z;{payload}").as_bytes(),
+            0,
+            0,
+        );
+        assert_eq!(g.pictures.len(), 1);
+        assert_eq!(g.errors, 0);
+    }
+    #[test]
+    fn every_split_preserves_graphics_and_utf8() {
+        let sample = "中\x1b_Ga=q,i=42,f=24,s=1,v=1;AAAA\x1b\\后".as_bytes();
+        for cut in 0..=sample.len() {
+            let mut s = Stream::default();
+            let mut t = s.feed(&sample[..cut]);
+            t.extend(s.feed(&sample[cut..]));
+            let mut text = Vec::new();
+            let mut count = 0;
+            for token in t {
+                match token {
+                    Token::Ansi(v) => text.extend(v),
+                    Token::Kitty(_) => count += 1,
+                    _ => panic!(),
+                }
+            }
+            assert_eq!(text, "中后".as_bytes());
+            assert_eq!(count, 1);
+        }
+    }
+    #[test]
+    fn kitty_query_and_unsupported_transport() {
+        let mut g = Graphics::default();
+        assert_eq!(
+            g.kitty(b"a=q,i=42,f=24,s=1,v=1;AAAA", 0, 0).unwrap(),
+            b"\x1b_Gi=42;OK\x1b\\"
+        );
+        assert!(
+            String::from_utf8(g.kitty(b"a=q,i=9,t=f;AAAA", 0, 0).unwrap())
+                .unwrap()
+                .contains("ENOTSUP")
+        );
+        assert!(g.pictures.is_empty());
+    }
+    #[test]
+    fn kitty_chunks_and_delete() {
+        let mut g = Graphics::default();
+        assert!(g.kitty(b"a=T,i=3,f=24,s=1,v=1,m=1;AA", 2, 4).is_none());
+        g.kitty(b"m=0;AA", 2, 4);
+        assert_eq!(g.pictures.len(), 1);
+        g.kitty(b"a=d,d=I,i=3", 0, 0);
+        assert!(g.pictures.is_empty());
+        assert!(g.images.is_empty());
+    }
+    #[test]
+    fn sixel_rgb_and_repeat() {
+        let (w, h, p) = decode_sixel(b"#1;2;100;0;0!3~").unwrap();
+        assert_eq!((w, h), (3, 6));
+        assert!(p.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+    }
+    #[test]
+    fn reject_huge_sixel_and_pixels() {
+        assert!(decode_sixel(b"!999999999999999~").is_err());
+        assert!(decode_sixel(b"\"1;1;999999;999999~").is_err());
+        assert!(checked_pixels(0, 1).is_err());
+    }
+}

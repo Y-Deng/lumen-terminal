@@ -24,3 +24,11 @@ runtime/yazi-mime/
 *.bundle
 backups/
 /work/
+/target/
+/native/
+/runtime/
+**/__pycache__/
+legacy/tauri/node_modules/
+legacy/tauri/dist/
+legacy/tauri/runtime/downloads/
+legacy/tauri/src-tauri/gen/

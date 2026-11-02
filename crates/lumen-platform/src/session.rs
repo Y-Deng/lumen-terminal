@@ -1,0 +1,414 @@
+//! GUI-independent PTY ownership. All blocking pipe I/O lives off the UI thread.
+use portable_pty::{native_pty_system, ChildKiller, PtySize};
+use std::{
+    io::{Read, Write},
+    path::Path,
+    sync::{mpsc, Arc, Mutex},
+    thread,
+};
+
+pub enum Output {
+    Bytes(Vec<u8>),
+    Exit(Option<u32>),
+    Error(String),
+}
+enum Input {
+    Bytes(Vec<u8>),
+    Resize(u16, u16),
+}
+pub struct Session {
+    pub media_dir: Arc<tempfile::TempDir>,
+    #[cfg(windows)]
+    _job: crate::windows::process_job::ProcessJob,
+    #[cfg(target_os = "linux")]
+    process_session: Arc<crate::linux::process_session::ProcessSession>,
+    pub pid: Option<u32>,
+    pub output: mpsc::Receiver<Output>,
+    // Normal exit must not queue behind PTY bytes or wait for ConPTY EOF.
+    pub closed: mpsc::Receiver<()>,
+    input: Option<mpsc::SyncSender<Input>>,
+    killer: Arc<Mutex<Box<dyn ChildKiller + Send + Sync>>>,
+}
+impl Session {
+    pub fn spawn(
+        root: &Path,
+        shell: &str,
+        cwd: &Path,
+        cols: u16,
+        rows: u16,
+        testing: bool,
+    ) -> Result<Self, String> {
+        #[cfg(windows)]
+        crate::windows::conpty_runtime::pin(root).map_err(|e| e.to_string())?;
+        if !crate::paths::tool(root, "nvim").is_file()
+            || !crate::paths::tool(root, "yazi").is_file()
+        {
+            return Err(
+                "Bundled nvim/yazi launchers missing. Keep the complete native portable directory."
+                    .into(),
+            );
+        }
+        if !std::fs::read_to_string(root.join("integrations/nvim/bootstrap.lua"))
+            .is_ok_and(|s| s.contains("LumenIced"))
+        {
+            return Err("Native Neovim integration missing. Use a complete matching Iced runtime directory.".into());
+        }
+        let mut cmd = crate::shell::shell_command(shell, testing)?;
+        let media_dir = Arc::new(
+            tempfile::Builder::new()
+                .prefix("lumen-preview-")
+                .tempdir()
+                .map_err(|e| e.to_string())?,
+        );
+        cmd.env("LUMEN_MEDIA_DIR", media_dir.path());
+        cmd.cwd(cwd);
+        if testing {
+            cmd.env("TEMP", cwd.join("temp"));
+            cmd.env("TMP", cwd.join("temp"));
+            cmd.env("TMPDIR", cwd.join("temp"));
+            cmd.env("LUMEN_NVIM_STATE", cwd.join("editor-state"));
+            cmd.env("LUMEN_YAZI_STATE", cwd.join("yazi-state"));
+        }
+        let mut paths = vec![root.join("bin")];
+        if let Some(path) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&path));
+        }
+        cmd.env(
+            "PATH",
+            std::env::join_paths(paths).map_err(|e| e.to_string())?,
+        );
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        // Distinct identity activates only our bundled native Neovim integration.
+        cmd.env("TERM_PROGRAM", "LumenIced");
+        cmd.env("LUMEN_HOME", root);
+        let pair = native_pty_system()
+            .openpty(size(cols, rows))
+            .map_err(|e| e.to_string())?;
+        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+        let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        let job = match child
+            .as_raw_handle()
+            .ok_or_else(|| "Child process handle unavailable".to_string())
+            .and_then(|handle| {
+                crate::windows::process_job::ProcessJob::attach(handle)
+                    .map_err(|e| format!("Cannot contain Shell process tree: {e}"))
+            }) {
+            Ok(job) => job,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(e);
+            }
+        };
+        drop(pair.slave);
+        let pid = child.process_id();
+        #[cfg(target_os = "linux")]
+        let process_session = match pid
+            .ok_or_else(|| "PTY child PID unavailable".to_string())
+            .and_then(|pid| {
+                crate::linux::process_session::ProcessSession::new(pid).map_err(|e| e.to_string())
+            }) {
+            Ok(session) => Arc::new(session),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
+        let mut trace = testing
+            .then(|| std::fs::File::create(cwd.join(format!("pty-{}.bin", pid.unwrap_or(0)))).ok())
+            .flatten();
+        let killer = Arc::new(Mutex::new(child.clone_killer()));
+        // Bounded output provides backpressure and preserves raw bytes across UTF-8/APC splits.
+        let (output_tx, output) = mpsc::sync_channel(16);
+        let (input, input_rx) = mpsc::sync_channel(128);
+        let (drained_tx, drained_rx) = mpsc::channel();
+        let (closed_tx, closed) = mpsc::channel();
+        let error_tx = output_tx.clone();
+        thread::spawn(move || {
+            let mut buf = [0; 16384];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if let Some(file) = &mut trace {
+                            let _ = file.write_all(&buf[..n]);
+                        }
+                        if output_tx.send(Output::Bytes(buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        // Linux PTY masters return EIO when the last slave closes.
+                        let eof = e.kind() == std::io::ErrorKind::BrokenPipe
+                            || (cfg!(unix) && e.raw_os_error() == Some(5));
+                        if !eof {
+                            let _ = output_tx.send(Output::Error(e.to_string()));
+                        }
+                        break;
+                    }
+                }
+            }
+            let _ = drained_tx.send(());
+        });
+        thread::spawn(move || {
+            while let Ok(message) = input_rx.recv() {
+                let result = match message {
+                    Input::Bytes(bytes) => writer.write_all(&bytes).and_then(|_| writer.flush()),
+                    Input::Resize(cols, rows) => pair
+                        .master
+                        .resize(size(cols, rows))
+                        .map_err(std::io::Error::other),
+                };
+                if result.is_err() {
+                    break;
+                }
+            }
+            // ClosePseudoConsole may block while draining: never drop it on the UI thread.
+            drop(writer);
+            drop(pair.master);
+        });
+        #[cfg(target_os = "linux")]
+        let wait_session = process_session.clone();
+        thread::spawn(move || {
+            #[cfg(target_os = "linux")]
+            let code = wait_session.wait(child.as_mut());
+            #[cfg(not(target_os = "linux"))]
+            let code = child.wait().ok().map(|s| s.exit_code());
+            report_exit(code, drained_rx, error_tx, closed_tx);
+        });
+        Ok(Self {
+            media_dir,
+            #[cfg(windows)]
+            _job: job,
+            #[cfg(target_os = "linux")]
+            process_session,
+            pid,
+            output,
+            closed,
+            input: Some(input),
+            killer,
+        })
+    }
+    pub fn write(&self, bytes: Vec<u8>) -> Result<(), String> {
+        if bytes.len() > 65536 {
+            return Err("Input exceeds 64 KiB".into());
+        }
+        self.send(Input::Bytes(bytes))
+    }
+    pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
+        self.send(Input::Resize(cols, rows))
+    }
+    fn send(&self, message: Input) -> Result<(), String> {
+        self.input
+            .as_ref()
+            .ok_or("Session ended")?
+            .try_send(message)
+            .map_err(|e| e.to_string())
+    }
+}
+fn report_exit(
+    code: Option<u32>,
+    drained: mpsc::Receiver<()>,
+    output: mpsc::SyncSender<Output>,
+    closed: mpsc::Sender<()>,
+) {
+    if code == Some(0) {
+        // EOF may require dropping the pseudo-console, which follows pane removal.
+        // Waiting for EOF here created a two-second shutdown dependency cycle.
+        let _ = closed.send(());
+    } else {
+        // Failed sessions remain visible with their final diagnostic output.
+        let _ = drained.recv_timeout(std::time::Duration::from_secs(2));
+        let _ = output.send(Output::Exit(code));
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.input.take();
+        #[cfg(target_os = "linux")]
+        let process_session = self.process_session.clone();
+        let killer = self.killer.clone();
+        thread::spawn(move || {
+            #[cfg(target_os = "linux")]
+            {
+                process_session.stop();
+                // The session guard owns signaling through reap; a numeric
+                // portable-pty killer could now refer to a reused PID.
+                drop(killer);
+            }
+            #[cfg(not(target_os = "linux"))]
+            if let Ok(mut k) = killer.lock() {
+                let _ = k.kill();
+            }
+        });
+    }
+}
+fn size(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        rows: rows.clamp(2, 300),
+        cols: cols.clamp(2, 500),
+        pixel_width: cols.clamp(2, 500) * 9,
+        pixel_height: rows.clamp(2, 300) * 20,
+    }
+}
+
+pub fn test_prompt() -> &'static str {
+    if cfg!(windows) {
+        "PS "
+    } else {
+        "LUMEN$ "
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn successful_exit_bypasses_full_output_queue_and_open_reader() {
+        let (output_tx, output) = mpsc::sync_channel(1);
+        output_tx
+            .send(Output::Bytes(b"pending output".to_vec()))
+            .unwrap();
+        let (_reader_still_open, drained) = mpsc::channel();
+        let (closed_tx, closed) = mpsc::channel();
+        let worker = thread::spawn(move || report_exit(Some(0), drained, output_tx, closed_tx));
+        closed
+            .recv_timeout(Duration::from_millis(250))
+            .expect("Exit waited for output/EOF");
+        assert!(matches!(output.try_recv(), Ok(Output::Bytes(_))));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn failed_exit_preserves_final_output_and_never_signals_auto_close() {
+        for code in [Some(7), None] {
+            let (output_tx, output) = mpsc::sync_channel(1);
+            output_tx
+                .send(Output::Bytes(b"final diagnostic".to_vec()))
+                .unwrap();
+            let (reader, drained) = mpsc::channel();
+            let (closed_tx, closed) = mpsc::channel();
+            reader.send(()).unwrap();
+            let worker = thread::spawn(move || report_exit(code, drained, output_tx, closed_tx));
+            assert!(
+                matches!(output.recv().unwrap(), Output::Bytes(bytes) if bytes == b"final diagnostic")
+            );
+            assert!(
+                matches!(output.recv_timeout(Duration::from_secs(1)).unwrap(), Output::Exit(value) if value == code)
+            );
+            worker.join().unwrap();
+            assert!(closed.try_recv().is_err());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_fixture() -> (tempfile::TempDir, Session) {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["bin/nvim", "bin/yazi", "integrations/nvim/bootstrap.lua"] {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "LumenIced").unwrap();
+        }
+        std::fs::create_dir(dir.path().join("temp")).unwrap();
+        let session = Session::spawn(dir.path(), "default", dir.path(), 80, 24, true).unwrap();
+        wait_output(&session, "LUMEN$ ");
+        (dir, session)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn wait_output(session: &Session, marker: &str) -> Vec<u8> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut bytes = Vec::new();
+        loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "PTY timed out: {:?}",
+                String::from_utf8_lossy(&bytes)
+            );
+            match session.output.recv_timeout(Duration::from_millis(50)) {
+                Ok(Output::Bytes(data)) => bytes.extend(data),
+                Ok(Output::Error(error)) => panic!("{error}"),
+                _ => {}
+            }
+            if String::from_utf8_lossy(&bytes).contains(marker) {
+                return bytes;
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_pty_resize_unicode_protocol_and_interrupt() {
+        let (_dir, session) = linux_fixture();
+        session.resize(100, 37).unwrap();
+        session.write(b"stty size\r".to_vec()).unwrap();
+        wait_output(&session, "37 100");
+        session
+            .write(
+                "printf '\\033_Ga=q;AAAA\\033\\\\'; printf '\\344\\270\\255\\346\\226\\207\\n'\r"
+                    .as_bytes()
+                    .to_vec(),
+            )
+            .unwrap();
+        let bytes = wait_output(&session, "中文");
+        assert!(bytes.windows(13).any(|b| b == b"\x1b_Ga=q;AAAA\x1b\\"));
+        session.write(b"sleep 120\r".to_vec()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        session.write(vec![3]).unwrap();
+        wait_output(&session, "LUMEN$ ");
+        assert!(crate::linux::process_session::running(session.pid.unwrap()));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_close_and_normal_exit_remove_background_jobs_and_private_cache() {
+        for normal in [false, true] {
+            let (dir, session) = linux_fixture();
+            session
+                .write(b"sleep 120 & printf '%s' \"$!\" > child.pid\r".to_vec())
+                .unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let pid = loop {
+                if let Some(pid) = std::fs::read_to_string(dir.path().join("child.pid"))
+                    .ok()
+                    .and_then(|s| s.parse::<u32>().ok())
+                {
+                    break pid;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert!(crate::linux::process_session::running(pid));
+            let mut unrelated = std::process::Command::new("/bin/sleep")
+                .arg("120")
+                .spawn()
+                .unwrap();
+            let cache = session.media_dir.path().to_path_buf();
+            if normal {
+                session.write(b"exit\r".to_vec()).unwrap();
+                session
+                    .closed
+                    .recv_timeout(Duration::from_millis(750))
+                    .unwrap();
+            }
+            drop(session);
+            while crate::linux::process_session::running(pid) || cache.exists() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "Owned job or cache survived close"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let survived = unrelated.try_wait().unwrap().is_none();
+            let _ = unrelated.kill();
+            let _ = unrelated.wait();
+            assert!(survived, "Cleanup affected an unrelated process");
+        }
+    }
+}
