@@ -4,13 +4,13 @@
 
 ## 各平台验证状态
 
-下表记录 2026-11-02 共享工作区的验收范围。Windows 实测对应代码提交 `e3504c4`。[测试记录](EVIDENCE.md) · [后续 CI 运行](https://github.com/Y-Deng/lumen-terminal/actions/workflows/ci.yml)
+下表记录 2026-11-02 共享工作区的验收范围。Windows 桌面实测对应代码提交 `e3504c4`，各平台的 CI 结果见 [PR #2 检查记录](https://github.com/Y-Deng/lumen-terminal/pull/2/checks)。[Windows 测试记录](EVIDENCE.md)
 
 | 平台 | 已验证 | 待验证或实现 |
 | --- | --- | --- |
 | Windows x64 | release 构建、98 项 Rust 测试、129 项 ConPTY/Iced 窗口检查和 Lua/LazyVim 验证通过。已覆盖公式、图片、PDF、浮窗和退出清理。 | 物理键盘和中文输入法仍待人工验收。 |
-| Linux x86_64 | 已核对 Cargo 对 X11 和 Wayland 的依赖选择。旧版 0.7.7 在 WSL2/WSLg 上有[独立验收记录](docs/history/LINUX_0.7.7_SOURCE.md)。 | 共享工作区的目标机编译、打包和桌面运行待验证，重点是 PTY、Poppler PDF 与窗口退出清理。 |
-| macOS（Apple Silicon） | 已核对 Cargo 对 macOS 后端的依赖选择。 | Mac 上的编译和桌面运行待验证。PDF 后端、后台进程清理和 `.app` 打包待完成。 |
+| Linux x86_64 | Ubuntu 24.04 CI 已通过工作区全目标编译检查和 100 项 Rust 测试，覆盖真实 PTY 和 Poppler PDF。旧版 0.7.7 在 WSL2/WSLg 上有[独立验收记录](docs/history/LINUX_0.7.7_SOURCE.md)。 | 共享工作区的发行包及 X11、Wayland 桌面验收待完成。 |
+| macOS（Apple Silicon） | macOS 26 arm64 CI 已通过工作区全目标编译检查和 96 项 Rust 测试。 | 实际桌面交互待验证。PDF 后端、后台进程清理和 `.app` 打包待完成。 |
 
 四个 Cargo 包共享一份核心实现和锁文件：
 

@@ -167,3 +167,16 @@ GIF 动画、PDF 翻页、浮窗和退出清理。未运行可选 OpenCode 探�
 重建出的 ZIP 比对、所有引用的严格 fsck 及恢复目录；
 `../../work/workspace-remote-final.txt` 记录远端分支和旧稳定引用的回读。
 这两个记录都在 Git 仓库外，以免把最终提交的哈希写进它自身。
+
+## E9 — 主线 PR 的目标系统验证
+
+[PR #2](https://github.com/Y-Deng/lumen-terminal/pull/2) 对比 `main` 和共享工作区分支。
+提交 `d8696e6` 仅更新开发入口和验证说明，当时复核源码指纹与 E7 的 Windows 验收记录一致。
+Windows 0.8.1 的远端维护分支、标签对象、标签指向的提交和本地 ZIP/EXE 散列均与 E1/E6 相符。
+
+该 PR [首轮 CI](https://github.com/Y-Deng/lumen-terminal/actions/runs/41404589631)
+在 macOS 26 arm64 和 Ubuntu 24.04 x86_64 上均通过全目标编译检查，
+分别通过 96 项和 100 项 Rust 测试。两端的 Clippy 均因 `let_unit_value` 退出 101。
+Unix 适配层现以零大小的类型表示已设置的进程限制，
+Windows 仍持有原有 Job Object 句柄。后续运行和分平台结果可查
+[PR 检查记录](https://github.com/Y-Deng/lumen-terminal/pull/2/checks)。

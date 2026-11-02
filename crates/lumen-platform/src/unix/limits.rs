@@ -1,4 +1,8 @@
-pub fn memory_limit() -> Result<(), String> {
+/// Unix limits apply for the rest of this worker process. Unlike the Windows
+/// job handle, the limit token does not need to own an OS resource.
+pub struct Limit;
+
+pub fn memory_limit() -> Result<Limit, String> {
     // Inherited by Poppler. Decoder lifetime is also capped by the watchdog above.
     for (resource, soft, hard) in [
         (libc::RLIMIT_AS, 768 * 1024 * 1024, 768 * 1024 * 1024),
@@ -18,5 +22,5 @@ pub fn memory_limit() -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    Ok(Limit)
 }

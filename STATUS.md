@@ -22,7 +22,8 @@
 
 ## 未实现、未验证与阻塞
 
-- 新 workspace 的 Linux/macOS 编译和实机运行未验证；三端 CI 是配置，不是通过记录。
+- PR #2 的 Ubuntu 24.04 和 macOS 26 arm64 CI 已通过工作区全目标编译检查，分别通过 100 和 96 项 Rust 测试。
+  两端的发行包和桌面交互验收仍待完成。[各平台检查记录](https://github.com/Y-Deng/lumen-terminal/pull/2/checks)
 - 本机 `wsl.exe --list --quiet` 返回 `Wsl/E_ACCESSDENIED`，阻塞本次 WSL 验证。
 - Linux 已导入旧分支的 session/pidfd、Poppler、运行时准备/打包代码；历史 0.7.7
   WSL 验收单独保留，不覆盖本次新核心和目录改造。

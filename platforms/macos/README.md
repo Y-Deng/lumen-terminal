@@ -11,8 +11,9 @@ cargo build --workspace --release --locked
 node tools/check-architecture.mjs
 ```
 
-These are validation commands, not evidence of a completed macOS run. A CI job
-is defined for macOS, but its status must be checked after submission.
+The macOS 26 arm64 CI runner passed the workspace compile check and Rust tests.
+Release packaging and interactive desktop validation still require a Mac
+desktop session. See the [PR checks](https://github.com/Y-Deng/lumen-terminal/pull/2/checks).
 
 Implemented foundation: portable PTY shell selection, extensionless tool paths,
 isolated application state under `~/Library/Application Support/LumenIced`,
