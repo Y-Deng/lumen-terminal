@@ -9,6 +9,7 @@ const report=JSON.parse(await readFile(join(evidence,'result.json'),'utf8'));
 if(report.failure!==null||report.passed.length<114||report.exitStatus!==0||report.executableSha256!==hash(await readFile(join(dir,'Lumen-Iced.exe'))))throw Error('Acceptance missing, failed or stale');
 const manifest=JSON.parse(await readFile(join(dir,'manifest.json'),'utf8'));
 const verification=JSON.parse(await readFile(join(evidence,'verification.json'),'utf8'));
+if(!verification.sparseLineHeight||!verification.errorRecovery)throw Error('Sparse layout/error recovery verification missing');
 if(!verification.inlineLineHeight)throw Error('Inline row-height verification missing');
 if(verification.unitTests<93||!['normal','zen','split'].every(mode=>report.passed.some(s=>s.includes(`subscripts remain inline beside a sidebar in ${mode}`))))throw Error('0.7.9 occurrence/compact layout verification missing');
 if(!verification.pdfReload||!verification.whichKeyOcclusion||!verification.workspaceExit||verification.unitTests<92)throw Error('0.7.8 regression verification missing');

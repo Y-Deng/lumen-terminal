@@ -914,7 +914,12 @@ impl Smoke {
                     .join(format!("lineheight-{mode}.json"))
                     .to_string_lossy()
                     .replace('\\', "/");
-                let _ = app.update(Message::Write(1, format!("{command}:lua vim.g.lumen_lineheight_report='{report}';dofile('{script}')\r").into_bytes()));
+                let offset = match mode {
+                    "normal" => 36,
+                    "zen" => 1000,
+                    _ => 10000,
+                };
+                let _ = app.update(Message::Write(1, format!("{command}:lua vim.g.lumen_lineheight_report='{report}';vim.g.lumen_lineheight_offset={offset};dofile('{script}')\r").into_bytes()));
                 self.next();
             }
             202 | 204 | 206 if delay => {
@@ -948,7 +953,7 @@ impl Smoke {
                 {
                     return Task::none();
                 }
-                self.pass(&format!("Inline line height {mode}: all five tall raster formulas remain inline at unchanged em, complete ascent/descent, independent wrap rows and source reveal/restore"));
+                self.pass(&format!("Inline line height {mode}: all five tall raster formulas remain inline at unchanged em, complete ascent/descent, independent wrap rows and source reveal/restore; buffer offset {}, warnings {}",report["offset"],report["previewWarnings"]));
                 self.next();
                 return self.capture(&format!("67-lineheight-{mode}.png"));
             }

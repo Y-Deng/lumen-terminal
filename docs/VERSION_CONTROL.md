@@ -2,6 +2,12 @@
 
 ## Current mainline: Iced
 
+`windows-0.8.1` fixes the 0.8.0 sparse-array cache failure and repeated layout
+notifications. It passed 129 GUI checks, 93 Rust tests, Clippy and Lua/LazyVim,
+including high source row offsets in normal/Zen/split views with zero warnings.
+See [0.8.1 evidence](ICED_0.8.1_RELEASE.md). Old refs/packages remain unchanged;
+this task does not push GitHub or promote the unfinished Linux port.
+
 Windows branch `windows-inline-lineheight` adds actual window-local inline row
 reservations in Iced 0.8.0. It passed 129 GUI checks, 93 Rust tests, Clippy and
 the Lua/LazyVim regressions; see [0.8.0 evidence](ICED_0.8.0_RELEASE.md).

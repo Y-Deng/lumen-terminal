@@ -908,7 +908,7 @@ impl App {
                 ))
                 .width(Length::Fill),
             button("+").padding([2, 8]).on_press(Message::NewTab),
-            text("LUMEN / ICED 0.8.0 PREVIEW").size(11)
+            text("LUMEN / ICED 0.8.1 PREVIEW").size(11)
         ];
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())

@@ -550,7 +550,15 @@ function M.refresh()
     local ok, err = pcall(update)
     if not ok then
       clear_marks(); restore_windows(); emit({}, true)
-      vim.schedule(function() vim.notify("Lumen: " .. tostring(err), vim.log.levels.WARN) end)
+      -- The idle observer may retry after a failed layout. Report the fault
+      -- once until it changes or an update succeeds; keep recovery enabled.
+      local message=tostring(err)
+      if state.last_error~=message then
+        state.last_error=message
+        vim.schedule(function() vim.notify("Lumen: " .. message, vim.log.levels.WARN) end)
+      end
+    else
+      state.last_error=nil
     end
   end, options.debounce)
 end

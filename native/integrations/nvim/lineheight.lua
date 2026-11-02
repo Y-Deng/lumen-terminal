@@ -14,10 +14,15 @@ function M.retain(wins)
   for win,s in pairs(states) do if not wins[win] then clear(s);states[win]=nil end end
 end
 function M.apply(win,buf,blocks,width)
-  local inline,lines,key={},{},{buf,width}
+  local inline,lines,seen,key={},{},{},{buf,width}
   for _,b in ipairs(blocks) do if b.anchor then
     inline[#inline+1]=b
-    lines[b.first]=lines[b.first] or vim.api.nvim_buf_get_lines(buf,b.first-1,b.first,false)[1]
+    -- Absolute buffer rows are identities, not array indices. A lone formula
+    -- on row 38 (or 10001) otherwise creates a JSON-incompatible sparse array.
+    if not seen[b.first] then
+      lines[#lines+1]={b.first,vim.api.nvim_buf_get_lines(buf,b.first-1,b.first,false)[1]}
+      seen[b.first]=true
+    end
     key[#key+1]={b.first,b.start_col,b.end_col,b.anchor,b.columns,b.above or 0,b.extra}
   end end
   for _,option in ipairs({'wrap','linebreak','breakindent','breakindentopt','showbreak','list','listchars','conceallevel'}) do

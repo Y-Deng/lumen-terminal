@@ -1,6 +1,12 @@
 -- Real composed grid, including separate window-local soft-wrap layouts.
 local report=vim.g.lumen_lineheight_report or vim.env.LUMEN_NVIM_PROBE_REPORT
 local buf=vim.api.nvim_get_current_buf()
+local offset=vim.g.lumen_lineheight_offset or 36
+local notify,warnings=vim.notify,0
+vim.notify=function(message,...)
+  if tostring(message):match('^Lumen:') then warnings=warnings+1 end
+  return notify(message,...)
+end
 local layout=dofile(vim.env.LUMEN_HOME..'/integrations/nvim/windows.lua')
 local passed,frames,steps,source,initial={},{},{}
 local send=vim.api.nvim_ui_send
@@ -16,6 +22,7 @@ local function eachwin(f)
 end
 local function check(label,expected)
   expected=expected or 5
+  assert(warnings==0,label..': Lumen emitted '..warnings..' preview warnings')
   vim.cmd('redraw')
   local frame=assert(frames[#frames],label..': no rich frame')
   local anchors={};for _,i in ipairs(frame.items) do if i.anchor then anchors[i.anchor]=i end end
@@ -74,15 +81,21 @@ steps[1]=function()
     '\t中文 LEFTB $\\frac{p+q}{r}$ RIGHTB '..string.rep('中文 words ',8),
     'REPEAT $\\frac{p+q}{r}$ middle '..string.rep('word ',math.floor(width/5))..'$\\frac{p+q}{r}$ LAST',
     'TAIL'}
+  local padded={};for line=1,offset do padded[line]='% earlier paragraph '..line end
+  vim.list_extend(padded,source);source=padded
   vim.api.nvim_buf_set_lines(buf,0,-1,false,source);vim.bo.filetype='tex';vim.bo.modified=false
+  eachwin(function(win)
+    vim.api.nvim_win_set_cursor(win,{offset+1,0})
+    vim.api.nvim_win_call(win,function()vim.cmd('normal! zt')end)
+  end)
 end
 steps[2]=function()initial=check('Tall formulas reserve complete inline rows, including wrap edges, tabs, Chinese and repeated occurrences')end
 steps[3]=function()eachwin(function(win)vim.wo[win].linebreak=false end)end
 steps[4]=function()check('Character wrapping preserves complete inline rasters and blank expanded rows')end
 steps[5]=function()eachwin(function(win)vim.wo[win].linebreak=true;vim.wo[win].showbreak='>> ' end)end
 steps[6]=function()check('Showbreak and continuation indentation preserve row-height reservations')end
-steps[7]=function()eachwin(function(win)vim.wo[win].showbreak='' end);vim.api.nvim_win_set_cursor(0,{2,9})end
-steps[8]=function()check('Entering one formula reveals only that source environment',4);vim.api.nvim_win_set_cursor(0,{1,0})end
+steps[7]=function()eachwin(function(win)vim.wo[win].showbreak='' end);vim.api.nvim_win_set_cursor(0,{offset+2,9})end
+steps[8]=function()check('Entering one formula reveals only that source environment',4);vim.api.nvim_win_set_cursor(0,{offset+1,0})end
 steps[9]=function()
   assert(vim.deep_equal(initial,check('Leaving source restores exact inline grid positions')),'Reveal/collapse moved anchors')
   vim.api.nvim_buf_set_lines(buf,0,-1,false,source);vim.bo.modified=false
@@ -101,7 +114,7 @@ steps[13]=function()
 end
 steps[14]=function()
   assert(vim.deep_equal(source,vim.api.nvim_buf_get_lines(buf,0,-1,false)))
-  eachwin(function(win)vim.api.nvim_win_call(win,function()vim.cmd('normal! ggzt')end)end)
+  eachwin(function(win)vim.api.nvim_win_call(win,function()vim.cmd('normal! '..(offset+1)..'Gzt')end)end)
 end
 steps[15]=function()
   assert(vim.deep_equal(initial,check('Scroll away and back restores exact inline positions and heights')),'Scroll moved anchors')
@@ -110,10 +123,10 @@ local function later(n)
   vim.defer_fn(function()
     local ok,err=pcall(steps[n])
     if ok and n<#steps then later(n+1) else
-      vim.api.nvim_ui_send=send
-      vim.fn.writefile({vim.json.encode({error=not ok and tostring(err) or vim.NIL,passed=passed,frames=#frames})},report)
+      vim.api.nvim_ui_send=send;vim.notify=notify
+      vim.fn.writefile({vim.json.encode({error=not ok and tostring(err) or vim.NIL,passed=passed,frames=#frames,
+        offset=offset,previewWarnings=warnings})},report)
     end
   end,n==2 and 1800 or 450)
 end
 later(1)
-

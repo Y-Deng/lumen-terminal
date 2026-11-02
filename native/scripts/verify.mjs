@@ -26,6 +26,7 @@ for(const mode of ['normal','zen','split']){
 for(const mode of ['normal','zen','split']){
   const lineheight=JSON.parse(await readFile(join(evidence,`lineheight-${mode}.json`),'utf8'));
   if(lineheight.error!==null||lineheight.passed.length!==8||!report.passed.some(s=>s.includes(`Inline line height ${mode}:`)))throw Error(`Inline row-height verification missing: ${mode}`);
+  if(lineheight.offset!==({normal:36,zen:1000,split:10000})[mode]||lineheight.previewWarnings!==0)throw Error(`Sparse row/notification verification missing: ${mode}`);
 }
 for(const mode of ['normal','zen']){
   const popup=JSON.parse(await readFile(join(evidence,`popup-${mode}.json`),'utf8'));
@@ -46,6 +47,8 @@ if(timings.length!==3||timings.some(t=>!Number.isFinite(t.milliseconds)||t.milli
 const lua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_math.lua']);
 if(!lua.includes('PASS: native math scanner'))throw Error('Lua scanner verification missing');
 const layout=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_layout.lua'],{LUMEN_HOME:runtime});
+const sparseLayout=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_lineheight.lua'],{LUMEN_HOME:runtime});
+if(!sparseLayout.includes('PASS: sparse source rows')||!sparseLayout.includes('PASS: repeated layout errors notify once'))throw Error('Sparse layout/error recovery verification missing');
 const position=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','native/tests/nvim_position.lua'],{LUMEN_HOME:runtime});
 if(!position.includes('PASS: idle geometry refresh'))throw Error('Idle geometry unit regression missing');
 if(!layout.includes('PASS: prerendered compact slots'))throw Error('Lua layout verification missing');
@@ -72,9 +75,9 @@ const lazyReport=JSON.parse(await readFile(join(evidence,'lazyvim.json'),'utf8')
 if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyReport.error);
 if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
 const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked','--offline','--manifest-path','native/Cargo.toml','-j','4','isolated_opencode_input','--','--ignored','--nocapture'],{LUMEN_PROBE_RUNTIME:runtime,LUMEN_PROBE_DIR:join(evidence,'opencode')}) : '';
-const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
+const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,sparseLineHeight:true,errorRecovery:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
 if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
-await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+position+'\n'+dense+'\n'+images+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);
+await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+sparseLayout+'\n'+position+'\n'+dense+'\n'+images+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);
 console.log(JSON.stringify(summary,null,2));
