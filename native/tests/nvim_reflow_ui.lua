@@ -62,7 +62,7 @@ steps[2]=function()
   vim.api.nvim_win_set_cursor(0,{2,#prefix+2})
 end
 steps[3]=function()
-  assert(#marks()==1 and detached()==1,"Revealing long source must exercise wrapped fallback")
+  assert(#marks()==1 and detached()==0,"Following formula must remain inline when revealed source wraps")
   passed[#passed+1]="Long revealed source reflows the following preview"
   vim.api.nvim_win_set_cursor(0,{1,0})
 end
@@ -128,19 +128,17 @@ steps[12]=function()
   compact_check('sidebar closed')
   assert(vim.deep_equal(compact_cells,slots()),'Sidebar closing left stale compact formula positions: '..vim.inspect({before=compact_cells,after=slots()}))
   passed[#passed+1]='Sidebar open/close preserves compact previews and restores exact cell coordinates'
-  -- A tall copy on an unwrapped line is safe; another copy in wrapped prose
-  -- must fall back independently, without relocating the first occurrence.
+  -- Both copies stay inline, including the one in a wrapped paragraph.
   compact={'INDEPENDENT-OCCURRENCES','$\\frac{a+b}{c}$',
     '$\\frac{a+b}{c}$ '..string.rep('wrapped following prose ',20),'TAIL'}
   vim.api.nvim_buf_set_lines(buf,0,-1,false,compact);vim.bo[buf].modified=false
 end
 steps[13]=function()
   local current=marks()
-  assert(#current==2 and detached()==1,'One unsafe copy moved the safe occurrence too')
-  assert(current[1][4].virt_text[1][1]~=' [math] ' and current[2][4].virt_text[1][1]==' [math] ',
-    'Fallback belongs to the wrong occurrence')
+  assert(#current==2 and detached()==0,'Tall inline formulas must never become detached previews')
+  assert(current[1][4].virt_text[1][1]~=current[2][4].virt_text[1][1], 'Occurrences lost independent anchors')
   assert(vim.deep_equal(compact,vim.api.nvim_buf_get_lines(buf,0,-1,false)),'Source changed')
-  passed[#passed+1]='Tall wrapped copy does not detach an independent safe copy of the same formula'
+  passed[#passed+1]='Tall repeated formulas stay inline with independent row-height reservations'
   vim.api.nvim_buf_set_lines(buf,0,-1,false,original);vim.bo[buf].modified=false
   vim.api.nvim_win_set_cursor(editor,{1,0})
 end

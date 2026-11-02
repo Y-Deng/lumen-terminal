@@ -11,6 +11,8 @@ mod formula;
 mod graphics;
 mod input;
 mod layout;
+#[cfg(test)]
+mod nvim_probe;
 #[cfg(windows)]
 mod process_job;
 mod smoke;

@@ -3,6 +3,7 @@ local report=assert(vim.g.lumen_popup_report)
 local buf,win=vim.api.nvim_get_current_buf(),vim.api.nvim_get_current_win()
 local namespaces=vim.api.nvim_get_namespaces()
 local ns,rows=namespaces["lumen.rich"],namespaces["lumen.rows"]
+local lineheight=namespaces['lumen.lineheight.'..win]
 local passed,menu,initial,coordinates,source,target={},{},nil,nil,nil,nil
 local original_clear,original_redraw=vim.api.nvim_buf_clear_namespace,vim.api.nvim__redraw
 local changes,redraws=0,0
@@ -15,7 +16,8 @@ vim.api.nvim_ui_send=function(data)
 end
 local function marks()
   return {vim.api.nvim_buf_get_extmarks(buf,ns,0,-1,{details=true}),
-    vim.api.nvim_buf_get_extmarks(buf,rows,0,-1,{details=true})}
+    vim.api.nvim_buf_get_extmarks(buf,rows,0,-1,{details=true}),
+    lineheight and vim.api.nvim_buf_get_extmarks(buf,lineheight,0,-1,{details=true}) or {}}
 end
 local function slots()
   local out={}
@@ -65,7 +67,7 @@ steps[2]=function()
   assert(initial[1][1][4].virt_text[1][1]~=" [math] ","First formula must start inline to test popup-induced fallback")
   target=coordinates[1]
   vim.api.nvim_buf_clear_namespace=function(b,n,...)
-    if b==buf and (n==ns or n==rows) then changes=changes+1 end
+    if b==buf and (n==ns or n==rows or n==lineheight) then changes=changes+1 end
     return original_clear(b,n,...)
   end
   vim.api.nvim__redraw=function(opts)

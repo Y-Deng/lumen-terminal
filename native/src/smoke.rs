@@ -895,6 +895,64 @@ impl Smoke {
                 self.next();
             }
             193 if delay => {
+                self.stage = 201;
+                self.since = Instant::now();
+            }
+            201 | 203 | 205 if delay => {
+                let (command, mode) = match self.stage {
+                    201 => (":only\r:enew\r", "normal"),
+                    203 => (":lua Snacks.zen()\r", "zen"),
+                    _ => (":lua Snacks.zen()\r:vsplit\r:vertical resize 48\r", "split"),
+                };
+                let script = self
+                    .dir
+                    .join("nvim-lineheight-ui.lua")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let report = self
+                    .dir
+                    .join(format!("lineheight-{mode}.json"))
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let _ = app.update(Message::Write(1, format!("{command}:lua vim.g.lumen_lineheight_report='{report}';dofile('{script}')\r").into_bytes()));
+                self.next();
+            }
+            202 | 204 | 206 if delay => {
+                let mode = match self.stage {
+                    202 => "normal",
+                    204 => "zen",
+                    _ => "split",
+                };
+                let path = self.dir.join(format!("lineheight-{mode}.json"));
+                if !path.exists() {
+                    return Task::none();
+                }
+                let report: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                if !report["error"].is_null() {
+                    return self.finish(
+                        app,
+                        Some(format!("Inline line height {mode}: {}", report["error"])),
+                    );
+                }
+                if !Self::uniform_math(app, 5) {
+                    return Task::none();
+                }
+                if mode == "split"
+                    && app.panes[&1]
+                        .core
+                        .formulas
+                        .placements(&app.panes[&1].core.term)
+                        .len()
+                        != 10
+                {
+                    return Task::none();
+                }
+                self.pass(&format!("Inline line height {mode}: all five tall raster formulas remain inline at unchanged em, complete ascent/descent, independent wrap rows and source reveal/restore"));
+                self.next();
+                return self.capture(&format!("67-lineheight-{mode}.png"));
+            }
+            207 if delay => {
                 let _ = app.update(Message::Write(1, b":qa!\r".to_vec()));
                 self.stage = 125;
                 self.since = Instant::now();
@@ -2312,6 +2370,11 @@ fn process_running(pid: u32) -> bool {
 }
 pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir(dir).map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("nvim-lineheight-ui.lua"),
+        include_str!("../tests/nvim_lineheight_ui.lua"),
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::write(
         dir.join("nvim-position-ui.lua"),
         include_str!("../tests/nvim_position_ui.lua"),

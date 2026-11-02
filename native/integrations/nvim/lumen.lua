@@ -5,6 +5,7 @@ local media = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source
 local math_renderer = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "math.lua"))
 local window_layout = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "windows.lua"))
 local tex = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "tex.lua"))
+local lineheight = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "lineheight.lua"))
 local ns = vim.api.nvim_create_namespace("lumen.rich")
 local row_ns = vim.api.nvim_create_namespace("lumen.rows")
 local error_ns = vim.api.nvim_create_namespace("lumen.errors")
@@ -187,6 +188,7 @@ local function restore_windows()
 end
 
 local function clear_marks(keep_rows)
+  lineheight.reset()
   for buf, cached in pairs(state.buffers) do
     if vim.api.nvim_buf_is_valid(buf) then
       vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
@@ -222,26 +224,11 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
       vim.bo[buf].filetype=='plaintex' and 'plaintex' or (vim.bo[buf].filetype=='tex' or vim.api.nvim_buf_get_name(buf):lower():match('%.tex$')) and 'tex' or nil)
     -- Typing before a completion menu changes changedtick, not necessarily the
     -- formula layout. Keep the effective-layout signature and stable extmarks.
-    -- Only changed formula paragraphs lose their old wrap/fallback decision.
-    local old,detached={},{}
-    if cached then for _,block in ipairs(cached.raw) do
-      old[tostring(block.first)..":"..tostring(block.start_col or 0)]=block
-    end end
-    for _,block in ipairs(raw) do
-      local key=tostring(block.first)..":"..tostring(block.start_col or 0)
-      if cached and cached.detached and cached.detached[key] and vim.deep_equal(old[key],block) then
-        local unchanged=true
-        for line=block.first,block.last do
-          if not cached.lines or cached.lines[line]~=lines[line] then unchanged=false;break end
-        end
-        if unchanged then detached[key]=true end
-      end
-    end
     cached = cached or {}
     -- Whole-buffer replacement or typing at a conceal boundary can move marks
     -- even when the parsed math is identical. Never reuse a stale mark range.
     if cached.positions and not vim.deep_equal(cached.positions,mark_positions(buf)) then cached.signature=nil end
-    cached.tick=tick;cached.media=media.generation;cached.raw=raw;cached.lines=lines;cached.detached=detached
+    cached.tick=tick;cached.media=media.generation;cached.raw=raw;cached.lines=lines
     state.buffers[buf] = cached
   end
   local function visible(block)
@@ -256,18 +243,6 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
     return cursor and cursor[1] >= (block.edit_first or block.first) and cursor[1] <= (block.edit_last or block.last)
       and (not block.inline or (cursor[2]+1 >= block.start_col and cursor[2]+1 <= block.end_col))
   end
-  local revealed={}
-  for _,block in ipairs(cached.raw) do if editing(block) then
-    revealed[#revealed+1]=tostring(block.first)..":"..tostring(block.start_col or 0)
-  end end
-  local reveal_signature=table.concat(revealed,"|")
-  -- A revealed source span changes the width/height of the paragraph just as
-  -- resizing a window does. Retry fallback decisions on this TRANSITION, not
-  -- on every cursor move. Keep measured rasters and their private anchors.
-  if cached.revealed~=reveal_signature then
-    cached.revealed=reveal_signature
-    cached.detached={}
-  end
   local available=128
   for _,range in ipairs(ranges) do available=math.min(available,range[3] or 128) end
   local usable, extra_rows, above_rows, signature, image_count, selected, diagnostics = {}, {}, {}, {}, 0, 0, {}
@@ -279,7 +254,6 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
     if visible(raw) then
       local block = vim.deepcopy(raw)
       block.key = tostring(block.first)..":"..tostring(block.start_col or 0)
-      block.detached = cached.detached and cached.detached[block.key]
       local is_editing = editing(block)
       local desired = block.kind == "image" and (block.direct and 1 or math.ceil(options.image_rows * (vim.b[buf].lumen_image_zoom or 1)))
         or (block.inline and math.max(1,options.inline_rows) or options.math_rows)
@@ -310,8 +284,8 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
           desired,columns,block.above = math_renderer.measure(result,block.inline,desired,block.raster_scale)
           block.baseline = block.inline and result.baseline or nil
           block.baseline_offset = block.inline and math_renderer.baseline_offset(result,block.raster_scale) or 0
-          if desired+(block.above or 0) > (block.inline and 8 or 40) then
-            block.asset = nil; problem(block,"Formula is too tall at the readable font size; simplify it or use a separate display.")
+          if desired+(block.above or 0) > 40 then
+            block.asset = nil; problem(block,"Formula exceeds the 40-row preview limit at the readable font size.")
           end
           if block.inline then
             block.columns = columns
@@ -323,12 +297,12 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
       end
       if block.asset then
         block.extra = math.max(0, desired-(block.last-block.first+1))
-        if not block.detached then
+        if not block.anchor then
           extra_rows[block.last] = math.max(extra_rows[block.last] or 0, block.extra)
           above_rows[block.first] = math.max(above_rows[block.first] or 0,block.above or 0)
         end
         usable[#usable+1] = block
-        signature[#signature+1] = table.concat({block.first,block.start_col or 0,block.asset,block.anchor or 0,block.columns or 0,block.extra,block.above or 0,block.detached and 1 or 0},":")
+        signature[#signature+1] = table.concat({block.first,block.start_col or 0,block.asset,block.anchor or 0,block.columns or 0,block.extra,block.above or 0},":")
       end
     end
   end
@@ -344,8 +318,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
     for _, block in ipairs(usable) do
       if block.anchor then
         vim.api.nvim_buf_set_extmark(buf, ns, block.first-1, block.start_col-1, {
-          end_col=block.end_col, conceal="", virt_text=block.detached and {{" [math] ","Comment"}}
-            or {{math_renderer.text(block.anchor,block.columns),"LumenSlot"}},
+          end_col=block.end_col, conceal="", virt_text={{math_renderer.text(block.anchor,block.columns),"LumenSlot"}},
           virt_text_pos="inline", priority=4096, right_gravity=false,
         })
       end
@@ -359,19 +332,6 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
       local virtual={}
       for _=1,count do virtual[#virtual+1]={{string.rep(vim.fn.nr2char(0xf8ff),vim.o.columns),"LumenSlot"}} end
       if count>0 then vim.api.nvim_buf_set_extmark(buf,row_ns,row-1,0,{virt_lines=virtual,virt_lines_above=true,strict=false}) end
-    end
-    -- Wrapped prose cannot provide per-screen-line height in Neovim. Keep a
-    -- complete image in owned virtual rows instead of covering prose/cropping it.
-    local detached = {}
-    for _,block in ipairs(usable) do if block.detached and block.anchor then
-      local virtual=detached[block.last] or {};detached[block.last]=virtual
-      for _=1,block.above or 0 do virtual[#virtual+1]={{string.rep(vim.fn.nr2char(0xf8ff),vim.o.columns),"LumenSlot"}} end
-      virtual[#virtual+1]={{math_renderer.text(block.anchor,block.columns)
-        ..string.rep(vim.fn.nr2char(0xf8ff),math.max(0,vim.o.columns-block.columns)),"LumenSlot"}}
-      for _=1,block.extra do virtual[#virtual+1]={{string.rep(vim.fn.nr2char(0xf8ff),vim.o.columns),"LumenSlot"}} end
-    end end
-    for row,virtual in pairs(detached) do
-      vim.api.nvim_buf_set_extmark(buf,row_ns,row-1,0,{virt_lines=virtual,strict=false})
     end
     cached.signature = current
     cached.positions = mark_positions(buf)
@@ -434,14 +394,14 @@ local function update()
     -- A preceding image can still occupy the viewport through virtual topfill.
     ranges[buf][#ranges[buf]+1] = {info.topline,info.botline,layouts[win].text.width}
   end
-  -- Geometry changes retry true inline layout. Source-reveal transitions are
-  -- handled in blocks_for; unrelated cursor moves keep the settled layout.
+  -- Width changes reconsider formula visibility. Unrelated cursor moves keep
+  -- the settled layout; window-local reservations use the remaining slots.
   for buf,cached in pairs(state.buffers) do
     local widths={}
     for _,win in ipairs(wins) do if vim.api.nvim_win_get_buf(win)==buf then widths[#widths+1]=layouts[win].text.width end end
     table.sort(widths)
     local geometry=table.concat(widths,":")
-    if #widths>0 and cached.geometry~=geometry then cached.geometry=geometry;cached.detached={};cached.signature=nil end
+    if #widths>0 and cached.geometry~=geometry then cached.geometry=geometry;cached.signature=nil end
   end
   local prepared_buffers, remaining, math_requests = {}, MAX_ITEMS, {}
   for _, win in ipairs(wins) do
@@ -483,69 +443,12 @@ local function update()
     end
     state.windows[win]=nil
   end end
+  lineheight.retain(prepared)
+  for win,info in pairs(prepared) do lineheight.apply(win,info.buf,info.blocks,layouts[win].text.width) end
   vim.cmd("redraw")
   -- Extmarks/above-rows can scroll a view during redraw. Never combine current
   -- screenpos() values with a pre-redraw viewport/clip snapshot.
   for _,view in ipairs(window_layout.collect()) do layouts[view.win]=view end
-  if #vim.api.nvim_list_uis()>0 then
-    local retry=false
-    for _,win in ipairs(wins) do
-      local info,view=prepared[win],layouts[win]
-      if info then
-        local by_anchor={}
-        for _,block in ipairs(info.blocks) do if block.anchor and not block.detached then
-          by_anchor[block.anchor]=by_anchor[block.anchor] or {}
-          table.insert(by_anchor[block.anchor],block)
-        end end
-        if next(by_anchor) and #view.clips>0 then
-          local t=view.text
-          for row=t.row+1,t.row+t.height do
-            for col=t.col+1,t.col+t.width do
-              local code=vim.fn.screenchar(row,col)
-              local anchor=code-code%128
-              local matches=by_anchor[anchor]
-              if matches and window_layout.exposed(view,row-1,col-1)
-                and (code==anchor or col==t.col+1 or vim.fn.screenchar(row,col-1)~=code-1) then
-                local block=matches[1]
-                local offset=code-anchor
-                local start=col-offset
-                local safe=start>=t.col+1 and start+block.columns-1<=t.col+t.width
-                if safe then
-                  for x=0,block.columns-1 do
-                    if window_layout.exposed(view,row-1,start+x-1)
-                      and vim.fn.screenchar(row,start+x)~=anchor+x then safe=false;break end
-                  end
-                end
-                if safe then
-                  for dy=-(block.above or 0),block.extra do
-                    -- Viewport edges legitimately clip scrolled content. Never
-                    -- confuse that with a wrap collision inside the window.
-                    if dy~=0 and row+dy>t.row and row+dy<=t.row+t.height then
-                      for x=0,block.columns-1 do
-                        if window_layout.exposed(view,row+dy-1,start+x-1)
-                          and vim.fn.screenchar(row+dy,start+x)~=0xf8ff then safe=false;break end
-                      end
-                    end
-                    if not safe then break end
-                  end
-                end
-                if not safe then
-                  local cached=state.buffers[info.buf]
-                  cached.detached=cached.detached or {}
-                  for _,match in ipairs(matches) do cached.detached[match.key]=true end
-                  cached.signature=nil;retry=true
-                  by_anchor[anchor]=nil
-                end
-                -- Check each run (the same formula can occur more than once),
-                -- not every cell in a contiguous run.
-              end
-            end
-          end
-        end
-      end
-    end
-    if retry then M.refresh();return end
-  end
   local items, budget = {}, 0
   local anchors = {}
   state.probes={}

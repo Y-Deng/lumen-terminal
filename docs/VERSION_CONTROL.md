@@ -2,6 +2,11 @@
 
 ## Current mainline: Iced
 
+Windows branch `windows-inline-lineheight` adds actual window-local inline row
+reservations in Iced 0.8.0. It passed 129 GUI checks, 93 Rust tests, Clippy and
+the Lua/LazyVim regressions; see [0.8.0 evidence](ICED_0.8.0_RELEASE.md).
+The 0.7.9 sources/packages and mainline stay unchanged; no remote push in this task.
+
 Local Windows maintenance branch `windows-0.7.9` fixes compact subscript placement
 and separates repeated-formula layout identities. It passed 126 native GUI checks
 and 93 Rust tests; see [0.7.9 evidence](ICED_0.7.9_RELEASE.md). This task did not

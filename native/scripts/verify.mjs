@@ -23,6 +23,10 @@ for(const mode of ['normal','zen','split']){
   if(reflow.error!==null||reflow.passed.length!==6)throw Error(`Cursor reflow/occurrence verification missing: ${mode}`);
   if(!report.passed.some(s=>s.includes(`subscripts remain inline beside a sidebar in ${mode}`)))throw Error(`Native compact placement evidence missing: ${mode}`);
 }
+for(const mode of ['normal','zen','split']){
+  const lineheight=JSON.parse(await readFile(join(evidence,`lineheight-${mode}.json`),'utf8'));
+  if(lineheight.error!==null||lineheight.passed.length!==8||!report.passed.some(s=>s.includes(`Inline line height ${mode}:`)))throw Error(`Inline row-height verification missing: ${mode}`);
+}
 for(const mode of ['normal','zen']){
   const popup=JSON.parse(await readFile(join(evidence,`popup-${mode}.json`),'utf8'));
   if(popup.error!==null||popup.passed.length!==5||popup.layoutClears!==0||popup.forcedRedraws!==0)throw Error(`Popup layout stability missing: ${mode}`);
@@ -68,7 +72,7 @@ const lazyReport=JSON.parse(await readFile(join(evidence,'lazyvim.json'),'utf8')
 if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyReport.error);
 if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
 const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked','--offline','--manifest-path','native/Cargo.toml','-j','4','isolated_opencode_input','--','--ignored','--nocapture'],{LUMEN_PROBE_RUNTIME:runtime,LUMEN_PROBE_DIR:join(evidence,'opencode')}) : '';
-const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
+const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
 if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
