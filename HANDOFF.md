@@ -1,6 +1,6 @@
 # HANDOFF — 后续 macOS/Linux 开发
 
-从 `refactor/shared-platform-workspace` 继续，先阅读 README、ARCHITECTURE、TASK、STATUS、
+从 `origin/main` 开始新的平台工作，先阅读 README、ARCHITECTURE、TASK、STATUS、
 EVIDENCE。这是 Windows 0.8.1 之后的共享架构开发版本，不要从旧 Linux 分支复制整个核心。
 
 ## 下一步顺序
@@ -19,7 +19,7 @@ EVIDENCE。这是 Windows 0.8.1 之后的共享架构开发版本，不要从旧
 初始架构提交为 `afb8032c49aff750c247509ded43227f8ad86141`；
 含新克隆运行时修复的代码在 GitHub 提交 `e3504c451528834ce8f69e450057b9791f14d88d`。
 在干净克隆中用 `git fetch origin`，再执行
-`git switch -c feature/linux-runtime origin/refactor/shared-platform-workspace`
+`git switch -c feature/linux-runtime origin/main`
 （Mac 任务可改为 `feature/macos-runtime`）。不要从旧 Linux 0.7.7 或 Windows 稳定标签
 重新做一次相同的拆分。之后的证据文档提交不改变这个代码检查点。
 
@@ -42,7 +42,7 @@ work/backups 目录。没有待交接的未提交或未跟踪源码，忽略的�
 
 ## 可直接交给下一位 Agent 的提示词
 
-> 在 lumen-terminal 仓库的 refactor/shared-platform-workspace 分支继续跨平台开发。
+> 在 lumen-terminal 仓库从 origin/main 新建短期功能分支，继续跨平台开发。
 > 先检查实际 Git 状态并阅读 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md 和
 > docs/ARCHITECTURE.md。根 Cargo workspace 中，apps/lumen-desktop 是三端共用 UI，
 > crates/lumen-core 是不依赖 GUI 的终端/图像协议/布局模型，lumen-media 管理公式和媒体，

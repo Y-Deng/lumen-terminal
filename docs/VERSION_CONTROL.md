@@ -2,11 +2,10 @@
 
 ## Shared-workspace refactor
 
-`refactor/shared-platform-workspace` reorganizes the latest Windows baseline
-and selected Linux OS adapters into the root Cargo workspace (`0.9.0-dev.1`).
-It does not move `main`, stable branches, or release tags. Read root STATUS and
-EVIDENCE for current verification, and [architecture](ARCHITECTURE.md) for new
-paths. `native/` references below are historical. New source-only checkpoints
+`main` is the shared development base for the root Cargo workspace (`0.9.0-dev.1`).
+The Windows 0.8.1 release is tagged `iced-v0.8.1` and its maintenance branch is
+`windows-0.8.1`. Read root STATUS and EVIDENCE for platform verification and
+[architecture](ARCHITECTURE.md) for new paths. `native/` references below are historical. New source-only checkpoints
 use `node tools/backup-source.mjs HEAD`; runtime release backups remain separate.
 
 ## Current mainline: Iced

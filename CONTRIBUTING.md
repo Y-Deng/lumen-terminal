@@ -4,12 +4,11 @@ Read [architecture](docs/ARCHITECTURE.md) and [STATUS](STATUS.md) first.
 Work in the root Cargo workspace. `legacy/tauri` is an archive, not a dependency.
 Keep user configurations, generated runtime files and old releases unchanged.
 
-Until the refactor has been merged, fork new platform work from its **same**
-development tip (example below). After merge, branch from `origin/main`.
+Start platform work from `origin/main` so every port uses the same terminal core.
 
 ```sh
 git fetch origin
-git switch -c feature/macos-pdf origin/refactor/shared-platform-workspace
+git switch -c feature/macos-pdf origin/main
 # For a Linux task use a different short-lived branch, e.g. feature/linux-runtime.
 ```
 

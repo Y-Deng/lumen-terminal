@@ -94,11 +94,9 @@ framework switch and no Tauri dependency in the active workspace.
 
 ## Branch and verification policy
 
-Use one shared development branch after this refactor is reviewed/merged.
-New macOS/Linux features use short-lived feature branches; do not maintain a
-second copy of core logic in long-lived OS branches. Existing release refs and
-the historical Linux branch remain recovery/provenance records. This task does
-not move `main` or overwrite any stable tag/package.
+Start new platform features on short-lived branches from `origin/main`.
+The Windows release tags and historical Linux branch provide recovery points
+and document the origins of the platform adapters.
 
 `.github/workflows/ci.yml` defines build/unit/Clippy jobs on Windows, Linux and
 macOS. A defined job is not a completed run, and unit tests are not GUI evidence.
