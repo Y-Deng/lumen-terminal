@@ -1,4 +1,91 @@
-# EVIDENCE — 共享 workspace 重构
+# EVIDENCE — Windows 显示与操作修复
+
+## W1 — 2026-11-16 本轮代码与环境
+
+分支 `fix/windows-editor-interaction`，main 基线 `6f9a1e6`，版本 `0.9.0-dev.2`。
+代码提交 `051dde4c289fa39b91467704b8a7486d717db946`；本轮未推送远端。
+Windows x64，PowerShell，实际工具链 cargo/rustc stable 1.91.1。
+下文路径相对本仓库根目录。
+
+```powershell
+$env:RUSTUP_TOOLCHAIN='stable'
+$env:CARGO_TARGET_DIR=(Resolve-Path native/target).Path
+$env:TEMP=(Resolve-Path ../../work/workspace-test-temp).Path
+$env:TMP=$env:TEMP
+cargo test --workspace --locked --offline -j 4
+cargo build --workspace --release --locked --offline -j 4
+node tools/check-architecture.mjs
+```
+
+- `../../work/editor-interaction-tests4.log`：100 个 Rust 测试通过，退出 0。
+- `../../work/editor-interaction-build3.log`：最终 release 构建退出 0。
+- 架构检查退出 0。旧 0.8.1 EXE SHA-256 仍为
+  `16edb23cd5f90d3b5c5e3e2ff03e2c097c5bc1418b0ac9cac470c6012e47272c`。
+- 实际读取参考项目 `C:/Users/DengYongjie/Documents/Codex/2026-10-10/zai/outputs/VimCanvas/`
+  的显示设置、CSS、Neovim mouse 设置，未修改该项目。
+
+## W2 — 失败与修复过程
+
+- 未设置 stable 时，rustup 尝试下载固定工具链并在 `.rustup/tmp` 写入失败；
+  使用现有同版本 stable 后恢复。初始编译暴露 scale_factor 返回类型以及测试 App 字段缺失，已修复。
+- `editor-interaction-tests2.log` 的 Yazi 配置原子发布测试在 sandbox TEMP 返回拒绝访问；
+  改为上述专用 TEMP/TMP 后同一测试通过，未屏蔽测试。
+- `../../work/editor-interaction-gui-1/result.json`：33 项通过后，侧栏关闭时额外开启行号，
+  公式位置比预期右移 4 列。改为只在初始文档/FileType 时设置，不在 BufEnter 时强制重置。
+- 第一轮 130% 截图有细网格缝隙；背景 Quad 改为像素吸附，最终截图已逐张检查。
+- `../../work/editor-interaction-gui-2/result.json`：133 项通过，failure=null，退出 0。
+  r3 同样通过 133 项窗口检查，但后续 verify 在旧 GIF Space 暂停断言失败。
+  `../../work/editor-interaction-verify.log` 记录失败。新预期是 GIF 用 P 暂停、Space 留给 leader，
+  更新断言后该 Neovim 测试通过，并额外实际执行 GIF 中的 leader 序列。
+  最后将 Markdown 标题/表格限定于 markdown 文件类型，避免覆盖 Python 等源码注释。
+
+## W3 — 最终 Windows 验收
+
+最终包：`../Lumen-Iced-0.9.0-dev.2-windows-x64-r4/`，封包前清单 8584 项。
+EXE SHA-256：`e167fc2390d3d54fe20752cee0a8cc8224026e8097c76d4bcc20f76a4456d832`。
+来源指纹：`73d2b7ec3c731aca8eeb9a7cc16c111655282dce0d0f8e2cc4e25fd44486de17`。
+GUI 证据目录 `../../work/editor-interaction-gui-4/`。
+`result.json`：133 项检查通过，failure=null，exitStatus=0。
+`verification.json`：100 Rust 测试、Clippy、Lua/LazyVim、公式、图片、PDF、退出检查通过。
+`display-regression.log`：PNG/PDF/GIF 操作、leader、关闭返回正文、行号恢复、侧栏不改行号、
+Markdown 表格/标题解析通过。`tests/neovim/nvim_pdf.lua` 额外验证 GIF 的实际 leader 序列。
+已查看最终包的 `80-markdown-native.png`；r3 相同二进制的 `81-markdown-zoom.png`、
+`82-display-settings.png` 也已检查，确认像素吸附消除了网格缝隙。
+`mouse-click.json` 验证实际 Neovim 接受鼠标协议后，目标行为第 10 行、第 5 字节列且行号启用。
+物理键鼠和 IME 未验证；computer-use guidance 禁止自动化终端应用，采用内部事件、真实 PTY 与 wgpu 截图。
+本轮未执行 Linux/macOS 测试；完整 Markdown 嵌套/HTML 并非当前支持范围。
+
+最终执行命令（均退出 0）：
+
+```powershell
+node platforms/windows/smoke.mjs ../Lumen-Iced-0.9.0-dev.2-windows-x64-r4/Lumen-Iced.exe ../Lumen-Iced-0.9.0-dev.2-windows-x64-r4 ../../work/editor-interaction-gui-4
+node platforms/windows/verify.mjs ../Lumen-Iced-0.9.0-dev.2-windows-x64-r4/Lumen-Iced.exe ../Lumen-Iced-0.9.0-dev.2-windows-x64-r4 ../../work/editor-interaction-gui-4
+```
+
+完整外层日志为 `../../work/editor-interaction-smoke4.log`、`editor-interaction-verify4.log`。
+
+## W4 — 封包与本地备份
+
+`node platforms/windows/seal.mjs ../Lumen-Iced-0.9.0-dev.2-windows-x64-r4 ../../work/editor-interaction-gui-4`
+已生成带测试证据的 ZIP；记录见 `../../work/editor-interaction-seal.log`。
+ZIP 为 `../Lumen-Iced-0.9.0-dev.2-windows-x64-r4.zip`，94871212 字节，SHA-256：
+`b4c253b1fc304b28bed07ee27e3223bbde8a9e6cfcc4770c18cca6c7d49114b6`。
+
+`../../work/verify-editor-archive.ps1` 对 ZIP 内清单逐文件重新计算 SHA-256：
+8682 项全部匹配，无额外文件，退出 0。报告 `../../work/editor-interaction-gui-4/archive-verification.json`。
+首次核验脚本退出 1，因为 Windows ZIP 使用反斜杠而清单使用斜杠；核验脚本规范化分隔符后通过，
+没有修改 ZIP 或跳过文件。该脚本及报告在工作目录，未收入源码 Git。
+
+代码备份 `../../work/editor-interaction-code.bundle` 包含全部本地 Git 引用和代码提交 `051dde4`，
+不含随后更新的五份根文档。bundle SHA-256：
+`346e9e08bc73dcef280e9b188bbdae6b6e359d1581a053de4f81db0b2f22f9f5`。
+已用 `git clone --mirror` 恢复到 `../../work/editor-interaction-restore.git`，
+`git fsck --full --strict` 退出 0；恢复分支提交精确等于 W1 的完整提交值。
+源代码备份不包含运行时；完整运行时在上述 ZIP。本轮未推送 GitHub、未移动 main 或稳定标签。
+
+以下为历史证据；旧测试结果不代表本轮重跑。
+
+# 历史：共享 workspace 重构
 
 日期：2026-11-02，Windows x64 / PowerShell。路径相对于实际仓库根目录。
 本轮不重用历史 129/93 作为新代码测试结果；本轮结果如下。

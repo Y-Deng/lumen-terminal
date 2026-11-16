@@ -1,4 +1,33 @@
-# HANDOFF — 后续 macOS/Linux 开发
+# HANDOFF — Windows 显示与操作修复
+
+## 当前交接（2026-11-16）
+
+先阅读 TASK/STATUS/EVIDENCE 的当前段落。最新分支为 `fix/windows-editor-interaction`，
+不要把下方历史 macOS/Linux 计划当作当前任务。旧 0.8.1 包/标签保持原样。
+代码已提交 `051dde4`，本轮未推送远端；先用 `git status --short` 核对已有文件。新增文件是
+`integrations/nvim/display.lua`、`markdown.lua` 和 `tests/neovim/nvim_display.lua`。
+
+直接启动提示词：
+
+> 在 `C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal` 继续 Windows
+> Iced 0.9.0-dev.2 工作。先核查 Git 和 TASK/STATUS/EVIDENCE/HANDOFF 当前段落。
+> 这轮修复 PNG/GIF/PDF 预览关闭与 leader、行号、Markdown 表格/标题、字号缩放、鼠标和设置栏。
+> 最终包是 `../Lumen-Iced-0.9.0-dev.2-windows-x64-r4/`，证据目录是
+> `../../work/editor-interaction-gui-4/`。参考 EVIDENCE W1 设置 stable、CARGO_TARGET_DIR、TEMP/TMP。
+> 核对最终 smoke/verify/seal 的退出码与哈希，不能混用 r2/r3 与 r4 的验收。
+> 使用新证据目录复跑，不覆盖 0.8.1、既有包、用户论文或宿主配置。物理键鼠/IME 尚需人工验收，
+> 本轮 Linux/macOS 未验证。更新四文档时写实际结果，并明确本地提交、推送与产物备份范围。
+
+当前最终包已通过 133 项窗口检查、100 项 Rust 测试、Clippy 和完整 Lua/LazyVim。
+ZIP 内 8682 个清单文件已逐个核验；代码 bundle 已恢复并通过严格 fsck，路径和哈希见 EVIDENCE W4。
+五份根文档随独立文档提交保存；代码 bundle 的恢复范围截止 `051dde4`，勿把它当作文档备份。
+本轮没有未提交的源码；本地包、日志、截图和缓存位于仓库外或忽略目录，未上传远端。
+下一步优先级：用户物理鼠标/键盘/IME 验收；按需扩展 Markdown 嵌套语法；再推进 Linux/macOS。
+再次开发前保留本次运行包。命令使用 EVIDENCE W1 环境，smoke 必须选择新证据目录。
+
+以下为历史跨平台交接。
+
+# 历史：后续 macOS/Linux 开发
 
 从 `origin/main` 开始新的平台工作，先阅读 README、ARCHITECTURE、TASK、STATUS、
 EVIDENCE。这是 Windows 0.8.1 之后的共享架构开发版本，不要从旧 Linux 分支复制整个核心。

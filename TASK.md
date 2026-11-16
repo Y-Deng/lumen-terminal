@@ -1,4 +1,20 @@
-# TASK — 共享核心与三平台仓库结构
+# TASK — Windows 显示与操作修复
+
+## 当前任务（2026-11-16）
+
+分支 `fix/windows-editor-interaction`，版本 `0.9.0-dev.2`，基线 main `6f9a1e6`。
+参考本机 VimCanvas 的 `src/display-settings.cjs` 和 `renderer/app.css`：紧凑工具栏、
+可调显示比例、清晰标题及表格。继续使用共享 Iced/wgpu 架构。
+
+验收：PNG/PDF/GIF 可缩放/复位/关闭且保留 Space leader；返回正文恢复行号；
+Markdown 标题、竖线表格及表格公式原生显示；Ctrl +/−/0 缩放、鼠标设置栏；
+鼠标点击/拖动/释放协议与 Neovim 网格一致。重跑公式普通/Zen/分屏回归和图片清理。
+不修改论文及外部 Neovim 配置，不覆盖 0.8.1 包/标签，不把 Windows 结果视为 Linux/macOS 验证。
+完整 HTML/CSS/Markdown 扩展兼容不在本轮验收范围。
+
+以下为 2026-11-02 历史重构任务。
+
+# 历史：共享核心与三平台仓库结构
 
 日期：2026-11-02。工作分支：`refactor/shared-platform-workspace`。
 

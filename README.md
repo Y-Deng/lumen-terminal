@@ -1,6 +1,6 @@
 # Lumen — shared native terminal workspace
 
-**`main` 是 Windows、macOS 和 Linux 的共同开发起点。** 当前开发版本为 `0.9.0-dev.1`。开发平台功能时，从 `origin/main` 创建短期分支。Windows 0.8.1 稳定版的源码可从标签 [`iced-v0.8.1`](https://github.com/Y-Deng/lumen-terminal/tree/iced-v0.8.1) 获取。
+**`main` 是 Windows、macOS 和 Linux 的共同开发起点。** 本分支为 Windows `0.9.0-dev.2` 显示与操作修复，基于 `0.9.0-dev.1`。新增原生 Markdown 标题/表格、显示缩放、鼠标设置与 Neovim 点击/拖动，统一图片/PDF 预览控制。用法见 [USAGE](docs/USAGE.md)，验证状态见 [STATUS](STATUS.md) 和 [EVIDENCE W1–W4](EVIDENCE.md)。Windows 0.8.1 稳定源码保留在 [`iced-v0.8.1`](https://github.com/Y-Deng/lumen-terminal/tree/iced-v0.8.1)。
 
 ## 各平台验证状态
 

@@ -1,4 +1,20 @@
-# STATUS — 共享 workspace 重构
+# STATUS — Windows 显示与操作修复
+
+## 当前进度（2026-11-16）
+
+- 已实现：统一 PNG/PDF/GIF 预览控制、关闭返回缓冲区、保留 Space leader、默认行号；
+  Markdown 标题和竖线表格原生渲染；界面/内容统一缩放、鼠标设置栏、点击/拖动/释放协议。
+- 已验证：最终 r4 包 133 项真实窗口检查、100 项 Rust 测试、Clippy、完整 Lua/LazyVim、
+  新增 Neovim 显示/预览回归和架构检查全部通过，smoke/verify 均退出 0（EVIDENCE W3）。
+- 已封包：ZIP 内 8682 个清单文件 SHA-256 全部匹配，无额外文件；本地代码 bundle
+  已恢复并通过 `git fsck --full --strict`（EVIDENCE W4）。本轮实现及自动化验收结束。
+- 已修复测试发现的回归：侧栏切换时强制重置行号造成公式位移；非整数缩放背景网格缝隙。
+- 未验证：物理键鼠、中文 IME；本轮 Linux/macOS 运行。Markdown 嵌套样式非完整浏览器实现。
+- 旧 0.8.1 EXE 哈希与历史记录一致。代码已本地提交 `051dde4`，本轮未推送 GitHub。
+
+以下为 2026-11-02 历史重构状态，本轮未重跑其 Linux/macOS CI。
+
+# 历史：共享 workspace 重构
 
 日期：2026-11-02。状态以 [EVIDENCE](EVIDENCE.md) 的真实结果为准。
 
