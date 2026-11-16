@@ -80,6 +80,7 @@ fn main() -> iced::Result {
     .title("Lumen Iced — Native Preview")
     .theme(|_: &app::App| iced::Theme::Dark)
     .subscription(app::App::subscription)
+    .scale_factor(|app: &app::App| app.display_scale as f32)
     .window_size((1440., 920.))
     .exit_on_close_request(false);
     #[cfg(target_os = "linux")]

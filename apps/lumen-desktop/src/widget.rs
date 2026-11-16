@@ -23,10 +23,14 @@ pub struct TerminalView<'a> {
     pub id: Id,
     pub core: &'a Core,
     pub focused: bool,
+    pub workspace_size: Size,
+    pub zoom_shortcuts: bool,
 }
 #[derive(Default)]
 struct State {
     selecting: bool,
+    workspace_size: Option<Size>,
+    pressed: Option<u8>,
     preedit: Option<input_method::Preedit>,
     modifiers: iced::keyboard::Modifiers,
     wheel_remainder: f32,
@@ -62,6 +66,10 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
             event,
             Event::Window(iced::window::Event::RedrawRequested(_))
         ) {
+            if s.workspace_size != Some(self.workspace_size) {
+                s.workspace_size = Some(self.workspace_size);
+                shell.publish(Message::Area(self.workspace_size));
+            }
             let cols = ((bounds.width - 8.) / CELL_W).floor().clamp(2., 500.) as u16;
             let rows = ((bounds.height - 8.) / CELL_H).floor().clamp(2., 300.) as u16;
             if (cols, rows) != (self.core.cols, self.core.rows) {
@@ -110,11 +118,32 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
             Event::InputMethod(input_method::Event::Closed) => {
                 s.preedit = None;
             }
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if cursor.is_over(bounds) =>
-            {
+            Event::Mouse(mouse::Event::ButtonPressed(button)) if cursor.is_over(bounds) => {
                 shell.publish(Message::Focus(self.id));
                 if let Some(p) = cursor.position_in(bounds) {
+                    let code = match button {
+                        mouse::Button::Left => 0,
+                        mouse::Button::Middle => 1,
+                        mouse::Button::Right => 2,
+                        _ => return,
+                    };
+                    if let Some(bytes) = crate::input::pointer(
+                        *self.core.term.mode(),
+                        ((p.x - 4.) / CELL_W).clamp(0., (self.core.cols - 1) as f32) as u16,
+                        ((p.y - 4.) / CELL_H).clamp(0., (self.core.rows - 1) as f32) as u16,
+                        code,
+                        false,
+                        false,
+                        s.modifiers,
+                    ) {
+                        s.pressed = Some(code);
+                        shell.publish(Message::Write(self.id, bytes));
+                        shell.capture_event();
+                        return;
+                    }
+                    if *button != mouse::Button::Left {
+                        return;
+                    }
                     shell.publish(Message::Select(
                         self.id,
                         (p.x - 4.) / CELL_W,
@@ -124,6 +153,24 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     s.selecting = true;
                 }
                 shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if s.pressed.is_some() => {
+                if let Some(p) = cursor.position() {
+                    if let Some(bytes) = crate::input::pointer(
+                        *self.core.term.mode(),
+                        ((p.x - bounds.x - 4.) / CELL_W).clamp(0., (self.core.cols - 1) as f32)
+                            as u16,
+                        ((p.y - bounds.y - 4.) / CELL_H).clamp(0., (self.core.rows - 1) as f32)
+                            as u16,
+                        s.pressed.unwrap(),
+                        false,
+                        true,
+                        s.modifiers,
+                    ) {
+                        shell.publish(Message::Write(self.id, bytes));
+                        shell.capture_event();
+                    }
+                }
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if s.selecting => {
                 if let Some(p) = cursor.position() {
@@ -136,7 +183,24 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     shell.capture_event();
                 }
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            Event::Mouse(mouse::Event::ButtonReleased(_)) => {
+                if let Some(code) = s.pressed.take() {
+                    let p = cursor.position().unwrap_or(bounds.position());
+                    if let Some(bytes) = crate::input::pointer(
+                        *self.core.term.mode(),
+                        ((p.x - bounds.x - 4.) / CELL_W).clamp(0., (self.core.cols - 1) as f32)
+                            as u16,
+                        ((p.y - bounds.y - 4.) / CELL_H).clamp(0., (self.core.rows - 1) as f32)
+                            as u16,
+                        code,
+                        true,
+                        false,
+                        s.modifiers & !iced::keyboard::Modifiers::SHIFT,
+                    ) {
+                        shell.publish(Message::Write(self.id, bytes));
+                        shell.capture_event();
+                    }
+                }
                 s.selecting = false;
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
@@ -146,6 +210,13 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 };
                 let lines = s.wheel_remainder as i32;
                 s.wheel_remainder -= lines as f32;
+                if s.modifiers.control() && self.zoom_shortcuts {
+                    if lines != 0 {
+                        shell.publish(Message::DisplayZoom(lines.signum()));
+                    }
+                    shell.capture_event();
+                    return;
+                }
                 if let Some(p) = cursor.position_in(bounds) {
                     shell.publish(Message::MouseWheel(
                         self.id,
@@ -272,6 +343,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                                 width: CELL_W,
                                 height: CELL_H,
                             },
+                            snap: true,
                             ..Default::default()
                         },
                         bg,
@@ -359,7 +431,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                         });
                         continue;
                     }
-                    let Some(raster_bounds) = measured_preview_bounds(
+                    let Some(mut raster_bounds) = measured_preview_bounds(
                         Rectangle {
                             // A partial row reservation clips the image; it must not
                             // change the font size or vertically re-center the fragment.
@@ -379,6 +451,9 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     ) else {
                         continue;
                     };
+                    if i.align_left {
+                        raster_bounds.x = area.x + 6.;
+                    }
                     renderer.with_layer(math_clip, |renderer| {
                         renderer.fill_quad(
                             renderer::Quad {

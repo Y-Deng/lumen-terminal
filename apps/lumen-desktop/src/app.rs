@@ -197,6 +197,8 @@ mod tests {
             smoke: None,
             cleanup: vec![],
             testing: true,
+            display_scale: 1.,
+            settings_open: false,
         };
         for id in [1, 2] {
             app.panes.insert(
@@ -237,6 +239,8 @@ pub enum Message {
     Float,
     ToggleFloats,
     Zoom,
+    DisplayZoom(i32),
+    Settings,
     Close,
     ConfirmClose(bool),
     Paste(Option<String>),
@@ -269,9 +273,17 @@ pub struct App {
     pub smoke: Option<crate::smoke::Smoke>,
     cleanup: Vec<std::thread::JoinHandle<()>>,
     testing: bool,
+    pub display_scale: f64,
+    settings_open: bool,
 }
 impl App {
     pub fn new(root: PathBuf, cwd: PathBuf, state_file: PathBuf, testing: bool) -> Self {
+        let display_scale = std::fs::read(state_file.with_file_name("display.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<f64>(&bytes).ok())
+            .filter(|n| n.is_finite())
+            .unwrap_or(1.)
+            .clamp(0.75, 2.5);
         let mut app = Self {
             panes: BTreeMap::new(),
             workspaces: vec![],
@@ -291,6 +303,8 @@ impl App {
             smoke: None,
             cleanup: vec![],
             testing,
+            display_scale,
+            settings_open: false,
         };
         if let Err(e) = app.restore_layout() {
             app.status = format!("布局未恢复：{e}");
@@ -448,6 +462,25 @@ impl App {
                 }
             }
             Message::Write(id, bytes) => self.write(id, bytes),
+            Message::Settings => self.settings_open = !self.settings_open,
+            Message::DisplayZoom(delta) => {
+                self.display_scale = if delta == 0 {
+                    1.
+                } else {
+                    ((self.display_scale * 100.).round() + f64::from(delta) * 10.).clamp(75., 250.)
+                        / 100.
+                };
+                let path = self.state_file.with_file_name("display.json");
+                let result = (|| -> std::io::Result<()> {
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(path, self.display_scale.to_string())
+                })();
+                if let Err(e) = result {
+                    self.status = format!("显示缩放已生效，保存失败：{e}");
+                }
+            }
             Message::Resize(id, cols, rows) => {
                 if let Some(p) = self.panes.get_mut(&id) {
                     if (p.core.cols, p.core.rows) != (cols, rows) {
@@ -728,6 +761,21 @@ impl App {
             return Task::none();
         }
         if !self.locked {
+            if modifiers.control() && !modifiers.alt() {
+                match c.as_str() {
+                    "+" | "=" => return self.update(Message::DisplayZoom(1)),
+                    "-" | "_" => return self.update(Message::DisplayZoom(-1)),
+                    "0" => return self.update(Message::DisplayZoom(0)),
+                    "," => return self.update(Message::Settings),
+                    _ => {}
+                }
+            }
+            if self.settings_open {
+                if matches!(key.as_ref(), Key::Named(Named::Escape)) {
+                    self.settings_open = false;
+                }
+                return Task::none();
+            }
             if modifiers.control() && modifiers.shift() {
                 match c.as_str() {
                     "c" => {
@@ -884,9 +932,6 @@ impl App {
                 Event::Window(iced::window::Event::CloseRequested) => {
                     Some(Message::RequestCloseWindow)
                 }
-                Event::Window(iced::window::Event::Resized(size)) => Some(Message::Area(
-                    Size::new(size.width, (size.height - 55.).max(1.)),
-                )),
                 _ => None,
             }),
         ])
@@ -915,7 +960,7 @@ impl App {
                 ))
                 .width(Length::Fill),
             button("+").padding([2, 8]).on_press(Message::NewTab),
-            text(concat!("LUMEN / ICED ", env!("CARGO_PKG_VERSION"), " DEV")).size(11)
+            button("设置").padding([2, 8]).on_press(Message::Settings)
         ];
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
@@ -947,7 +992,7 @@ impl App {
             for (id, r) in rects {
                 if self.panes.contains_key(&id) {
                     layers.push(
-                        pin(self.pane(id, r.w.max(30.), r.h.max(30.), false))
+                        pin(self.pane(id, r.w.max(30.), r.h.max(30.), false, size))
                             .position(Point::new(r.x, r.y))
                             .into(),
                     );
@@ -961,6 +1006,7 @@ impl App {
                             (f.rect.w * size.width).max(30.),
                             (f.rect.h * size.height).max(60.),
                             true,
+                            size,
                         ))
                         .position(Point::new(f.rect.x * size.width, f.rect.y * size.height))
                         .into(),
@@ -1005,22 +1051,46 @@ impl App {
             "{mode}   Ctrl P 窗格 · Ctrl T 标签 · Ctrl N 缩放 · Alt F 浮窗 · Ctrl G 透传  |  {}",
             self.status
         );
-        column![
-            tabs,
-            content,
-            container(text(status).size(11)).padding([4, 6])
-        ]
-        .into()
+        let mut body = column![tabs];
+        if self.settings_open {
+            body=body.push(container(column![
+                row![text("界面和内容字号").size(14),
+                    button("−").on_press(Message::DisplayZoom(-1)),
+                    button(text(format!("{:.0}% · 重置",self.display_scale*100.))).on_press(Message::DisplayZoom(0)),
+                    button("+").on_press(Message::DisplayZoom(1)),
+                    button("完成").on_press(Message::Settings)].spacing(8).wrap(),
+                row![button("左右分屏").on_press(Message::NewPane(Axis::Vertical)),
+                    button("上下分屏").on_press(Message::NewPane(Axis::Horizontal)),
+                    button("浮动 / 平铺").on_press(Message::Float),
+                    button("显示 / 隐藏浮窗").on_press(Message::ToggleFloats),
+                    button("放大窗格").on_press(Message::Zoom),
+                    button("关闭窗格").on_press(Message::Close),
+                    button("保存布局").on_press(Message::Save)].spacing(6).wrap(),
+                text("Ctrl + / − / 0 或 Ctrl + 滚轮缩放 · Ctrl , 设置 · Shift + 拖动选择终端文本").size(12)
+            ].spacing(8)).padding(10).style(container::rounded_box));
+        }
+        body.push(content)
+            .push(container(text(status).size(11)).padding([4, 6]))
+            .into()
     }
-    fn pane(&self, id: Id, width: f32, height: f32, floating: bool) -> Element<'_, Message> {
+    fn pane(
+        &self,
+        id: Id,
+        width: f32,
+        height: f32,
+        floating: bool,
+        workspace_size: Size,
+    ) -> Element<'_, Message> {
         let Some(p) = self.panes.get(&id) else {
             return Space::new().into();
         };
-        let focused = self.focus() == Some(id) && self.confirm.is_none();
+        let focused = self.focus() == Some(id) && self.confirm.is_none() && !self.settings_open;
         let terminal = TerminalView {
             id,
             core: &p.core,
             focused,
+            workspace_size,
+            zoom_shortcuts: !self.locked,
         };
         let mut body = column![];
         if floating {

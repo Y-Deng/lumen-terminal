@@ -57,6 +57,9 @@ if(!layout.includes('PASS: text-only edits retain marks; identical buffer replac
 const dense=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_dense.lua'],{LUMEN_HOME:runtime});
 if(!dense.includes('PASS: 256 formulas'))throw Error('Dense math/diagnostic verification missing');
 const images=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_images.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
+const display=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_display.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
+if(!display.includes('PASS: Markdown heading/table')||!display.includes('PASS: sidebar focus'))throw Error('Viewer/display regression missing');
+await writeFile(join(evidence,'display-regression.log'),display);
 if(!images.includes('PASS: local image reads'))throw Error('Lua local image verification missing');
 const rich=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_rich.lua'],{LUMEN_HOME:runtime});
 if(!rich.includes('PASS: sidebar, popup clipping'))throw Error('Rich window/TeX verification missing');

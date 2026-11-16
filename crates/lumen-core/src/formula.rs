@@ -51,6 +51,8 @@ pub struct Item {
     pub source: String,
     #[serde(default)]
     pub inline: bool,
+    #[serde(default)]
+    pub align_left: bool,
     /// v3 producer-chosen logical pixels per raster pixel. Not a fit-to-row font size.
     #[serde(default)]
     pub raster_scale: Option<f32>,

@@ -324,7 +324,99 @@ impl Smoke {
                     );
                 }
                 self.pass("Real Neovim Normal mode requests a full-cell block cursor");
-                let _ = app.update(Message::Write(1, b"i".to_vec()));
+                let _ = app.update(Message::Write(1, b":edit editor-display.md\rG".to_vec()));
+                self.stage = 220;
+                self.since = Instant::now();
+            }
+            220 if delay && app.panes[&1].core.formulas.overlays.len() == 3 => {
+                self.pass("Markdown headings and table render as three native raster blocks");
+                self.stage = 221;
+                self.since = Instant::now();
+                return self.capture("80-markdown-native.png");
+            }
+            221 if delay => {
+                for _ in 0..3 {
+                    Self::key(app, "=", iced::keyboard::Modifiers::CTRL);
+                }
+                self.stage = 222;
+                self.since = Instant::now();
+            }
+            222 if delay && app.panes[&1].core.formulas.overlays.len() == 3 => {
+                self.pass("Native Markdown layout survives whole-interface 130 percent zoom");
+                self.stage = 223;
+                self.since = Instant::now();
+                return self.capture("81-markdown-zoom.png");
+            }
+            223 if delay => {
+                let _ = app.update(Message::Settings);
+                self.stage = 224;
+                self.since = Instant::now();
+            }
+            224 if delay => {
+                self.pass("Compact mouse settings panel opens above the live terminal");
+                self.stage = 225;
+                self.since = Instant::now();
+                return self.capture("82-display-settings.png");
+            }
+            225 if delay => {
+                let _ = app.update(Message::Settings);
+                Self::key(app, "0", iced::keyboard::Modifiers::CTRL);
+                self.stage = 226;
+                self.since = Instant::now();
+            }
+            226 if delay => {
+                let core = &app.panes[&1].core;
+                let text = core.plain_text();
+                let Some((y, line)) = text
+                    .lines()
+                    .enumerate()
+                    .find(|(_, s)| s.contains("Editable text"))
+                else {
+                    return Task::none();
+                };
+                let x = line.find("Editable text").unwrap() + 5;
+                let mode = *core.term.mode();
+                let Some(mut bytes) = crate::input::pointer(
+                    mode,
+                    x as u16,
+                    y as u16,
+                    0,
+                    false,
+                    false,
+                    iced::keyboard::Modifiers::empty(),
+                ) else {
+                    return self.finish(app, Some("Neovim mouse reporting not enabled".into()));
+                };
+                bytes.extend(
+                    crate::input::pointer(
+                        mode,
+                        x as u16,
+                        y as u16,
+                        0,
+                        true,
+                        false,
+                        iced::keyboard::Modifiers::empty(),
+                    )
+                    .unwrap(),
+                );
+                let _ = app.update(Message::Write(1, bytes));
+                let _=app.update(Message::Write(1,b":lua vim.fn.writefile({vim.json.encode({cursor=vim.api.nvim_win_get_cursor(0),number=vim.wo.number})},'mouse-click.json')\r".to_vec()));
+                self.stage = 227;
+                self.since = Instant::now();
+            }
+            227 if delay && self.dir.join("mouse-click.json").exists() => {
+                let result: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(self.dir.join("mouse-click.json")).unwrap(),
+                )
+                .unwrap();
+                if result["cursor"] != serde_json::json!([10, 5]) || result["number"] != true {
+                    return self.finish(
+                        app,
+                        Some(format!("Pointer click/line numbers mismatch: {result}")),
+                    );
+                }
+                self.pass("Real Neovim receives mouse press/release at the correct cell after zoom reset and retains line numbers");
+                let _ = app.update(Message::Write(1, b":edit probe.txt\ri".to_vec()));
                 self.stage = 114;
                 self.since = Instant::now();
             }
@@ -2435,5 +2527,21 @@ pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     std::fs::write(dir.join("preview.md"), format!("# Native local images\n\n![red](<中文 image.png>)\n\n![green](photos/02-green.jpg)\n\n![remote ignored](https://example.invalid/photo.png)\n![missing ignored](missing.png)\n\n{}", "Plain text for scrolling\n".repeat(80))).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("readable.md"), "# Readable inline operators\n\nFraction $\\frac{a+b}{c}$ and integral $\\int_0^1 x\\,dx$ end\nFollowing text stays below both formulas.\n").map_err(|e| e.to_string())?;
+    // Historical fixtures keep their formula-only overlay counts. Document
+    // blocks have a separate fixture with native screenshot and zoom checks.
+    for file in [
+        "math.md",
+        "inline.md",
+        "layout.md",
+        "dense.md",
+        "preview.md",
+        "readable.md",
+    ] {
+        let path = dir.join(file);
+        let source = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        std::fs::write(path, source.strip_prefix("# ").unwrap_or(&source))
+            .map_err(|e| e.to_string())?;
+    }
+    std::fs::write(dir.join("editor-display.md"),"# Lumen · 原生预览\n\n## Clear headings and tables\n\n| Name 名称 | Value |\n| :--- | ---: |\n| Alpha | $x^2$ |\n| Beta | 123 |\n\nEditable text below the preview.\n").map_err(|e|e.to_string())?;
     Ok(())
 }

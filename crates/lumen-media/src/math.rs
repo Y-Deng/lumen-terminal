@@ -19,9 +19,23 @@ struct Assets {
 fn assets() -> &'static Assets {
     static ASSETS: OnceLock<Assets> = OnceLock::new();
     ASSETS.get_or_init(|| {
-        let fonts: Vec<_> = typst_assets::fonts()
+        let mut fonts: Vec<_> = typst_assets::fonts()
             .flat_map(|f| Font::iter(Bytes::new(f)))
             .collect();
+        // Only known font assets are readable; document input cannot name files.
+        if let Some(root) = std::env::var_os("LUMEN_HOME") {
+            if let Ok(data) =
+                std::fs::read(std::path::Path::new(&root).join("fonts/NotoSansCJKsc-Regular.otf"))
+            {
+                fonts.extend(Font::iter(Bytes::new(data)));
+            }
+        }
+        #[cfg(windows)]
+        if let Some(root) = std::env::var_os("WINDIR") {
+            if let Ok(data) = std::fs::read(std::path::Path::new(&root).join("Fonts/msyh.ttc")) {
+                fonts.extend(Font::iter(Bytes::new(data)));
+            }
+        }
         Assets {
             book: LazyHash::new(FontBook::from_fonts(&fonts)),
             fonts,
@@ -297,6 +311,8 @@ pub fn render_table(source: &str, foreground: &str) -> Result<image::RgbaImage, 
     struct Table {
         align: Vec<String>,
         rows: Vec<Vec<String>>,
+        #[serde(default)]
+        markdown: bool,
     }
     if source.len() > 4096 || color(foreground).is_none() {
         return Err("Table input limit".into());
@@ -322,6 +338,13 @@ pub fn render_table(source: &str, foreground: &str) -> Result<image::RgbaImage, 
         .collect::<Result<Vec<_>, _>>()?
         .join(",");
     let mut cells = String::new();
+    let plain = |s: &str| {
+        if table.markdown {
+            Ok(s.to_string())
+        } else {
+            table_text(s)
+        }
+    };
     for row in table.rows {
         for cell in row {
             if cell.len() > 512 {
@@ -343,7 +366,7 @@ pub fn render_table(source: &str, foreground: &str) -> Result<image::RgbaImage, 
                 } else {
                     content.push_str(&format!(
                         "#text({})",
-                        serde_json::to_string(&table_text(part)?).map_err(|e| e.to_string())?
+                        serde_json::to_string(&plain(part)?).map_err(|e| e.to_string())?
                     ));
                 }
                 math = !math;
@@ -354,12 +377,35 @@ pub fn render_table(source: &str, foreground: &str) -> Result<image::RgbaImage, 
             }
             content.push_str(&format!(
                 "#text({})",
-                serde_json::to_string(&table_text(&cell[start..])?).map_err(|e| e.to_string())?
+                serde_json::to_string(&plain(&cell[start..])?).map_err(|e| e.to_string())?
             ));
             cells.push_str(&format!("[{content}],"));
         }
     }
-    rasterize(format!("#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text(size: 16pt, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n#table(columns: {}, align: ({align},), inset: 5pt, stroke: 0.5pt + rgb(\"{foreground}\"), {cells})",table.align.len()))
+    let style = if table.markdown {
+        "font: (\"DejaVu Sans\", \"Noto Sans CJK SC\", \"Microsoft YaHei\"), size: 12pt"
+    } else {
+        "size: 16pt"
+    };
+    rasterize(format!("#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text({style}, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n#table(columns: {}, align: ({align},), inset: 5pt, stroke: 0.5pt + rgb(\"{foreground}\"), {cells})",table.align.len()))
+}
+
+pub fn render_heading(source: &str, foreground: &str) -> Result<image::RgbaImage, String> {
+    #[derive(serde::Deserialize)]
+    struct Heading {
+        level: usize,
+        text: String,
+    }
+    if source.len() > 4096 || color(foreground).is_none() {
+        return Err("Heading input limit".into());
+    }
+    let h: Heading = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    if !(1..=6).contains(&h.level) {
+        return Err("Invalid heading level".into());
+    }
+    let size = [24, 21, 18, 16, 15, 14][h.level - 1];
+    let text = serde_json::to_string(&h.text).map_err(|e| e.to_string())?;
+    rasterize(format!("#set page(width: auto, height: auto, margin: 3pt, fill: none)\n#set text(font: (\"DejaVu Sans\", \"Noto Sans CJK SC\", \"Microsoft YaHei\"), size: {size}pt, weight: \"bold\", fill: rgb(\"{foreground}\"))\n#text({text})"))
 }
 
 fn table_text(source: &str) -> Result<String, String> {
@@ -491,6 +537,29 @@ mod tests {
         let malicious = serde_json::json!({"align":["l"],"rows":[["#read(\"secret\")"]]});
         assert!(render_table(&malicious.to_string(), "#ffffff").is_ok()); // literal text, never a file read
         assert!(render_table(r#"{"align":["eval"],"rows":[["x"]]}"#, "#ffffff").is_err());
+    }
+    #[test]
+    fn markdown_headers_and_tables_render_without_executing_text() {
+        let h1 = render_heading(
+            r##"{"level":1,"text":"Heading #read(\"private\")"}"##,
+            "#ffffff",
+        )
+        .unwrap();
+        let h6 = render_heading(
+            r##"{"level":6,"text":"Heading #read(\"private\")"}"##,
+            "#ffffff",
+        )
+        .unwrap();
+        assert!(h1.height() > h6.height());
+        assert!(h1.pixels().any(|p| p.0[3] > 0));
+        assert!(render_heading(r#"{"level":7,"text":"bad"}"#, "#ffffff").is_err());
+        let table = serde_json::json!({"align":["l","r"],"markdown":true,"rows":[["Name","Value"],["C:\\path\\file","$x^2$"]]});
+        assert!(
+            render_table(&table.to_string(), "#ffffff")
+                .unwrap()
+                .height()
+                > 20
+        );
     }
     #[test]
     fn numbered_equations_and_starred_text_tags_render() {

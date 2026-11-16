@@ -72,7 +72,7 @@ function M.check_files()
 end
 local function label(v, message)
   local pages=v.pages or "?"
-  local keys=v.pdf and "n/p PgDn/PgUp:page  gp:jump  +/-:zoom  0:fit" or "+/-:zoom  hjkl:pan  0:fit  Space:pause"
+  local keys=v.pdf and "n/p PgDn/PgUp:page  gp:jump  +/-:zoom  0:fit  q:close" or "+/-:zoom  hjkl/wheel:pan  0:fit  P:pause  q:close"
   return "Page "..v.page.."/"..pages.." | "..math.floor(v.zoom*100).."% | "..(message or keys)
 end
 local function set_status(buf,v,message)
@@ -198,8 +198,8 @@ function M.install(callback)
     map("0",function() adjust("zoom",1) end)
     for key,delta in pairs({h={-0.1,0},l={0.1,0},["<Left>"]={-0.1,0},["<Right>"]={0.1,0}}) do map(key,function() adjust("pan",delta) end) end
     for key,delta in pairs({j=0.1,k=-0.1,["<Down>"]=0.1,["<Up>"]=-0.1,["<ScrollWheelDown>"]=0.1,["<ScrollWheelUp>"]=-0.1}) do map(key,function() navigate(delta) end) end
-    -- Leave Space entirely to the user's leader mappings in PDF buffers.
-    if not viewers[args.buf].pdf then map("<Space>",function() adjust("pause") end) end
+    -- Space remains the leader in every viewer, including PNG and GIF.
+    if not viewers[args.buf].pdf then map("P",function() adjust("pause") end) end
     map("]",function() adjust("page","next") end);map("[",function() adjust("page","prev") end)
     if viewers[args.buf].pdf then
       for _,key in ipairs({"n","<PageDown>","<C-f>"}) do map(key,function() adjust("page","next") end) end
@@ -213,7 +213,15 @@ function M.install(callback)
         end)
       end)
     end
-    map("q",function() vim.cmd("quit") end)
+    map("q",function()
+      -- Close the preview buffer, preserving the editor and its current split.
+      local previous=vim.fn.bufnr('#')
+      if previous>0 and previous~=args.buf and vim.api.nvim_buf_is_valid(previous) then
+        vim.api.nvim_set_current_buf(previous)
+      else vim.cmd('enew') end
+      vim.api.nvim_buf_delete(args.buf,{force=true})
+      changed()
+    end)
     changed()
   end})
   vim.api.nvim_create_autocmd("BufWinEnter",{group=group,callback=function(a)

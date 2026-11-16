@@ -2367,7 +2367,7 @@ checksum = "7f66e8d5d03f609abc3a39e6f08e4164ebf1447a732906d39eb9b99b7919ef39"
 
 [[package]]
 name = "lumen-core"
-version = "0.9.0-dev.1"
+version = "0.9.0-dev.2"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -2384,7 +2384,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-iced"
-version = "0.9.0-dev.1"
+version = "0.9.0-dev.2"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -2402,7 +2402,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-media"
-version = "0.9.0-dev.1"
+version = "0.9.0-dev.2"
 dependencies = [
  "base64 0.22.1",
  "comemo",
@@ -2419,7 +2419,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-platform"
-version = "0.9.0-dev.1"
+version = "0.9.0-dev.2"
 dependencies = [
  "image",
  "libc",

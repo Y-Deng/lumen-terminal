@@ -6,6 +6,7 @@ local math_renderer = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S"
 local window_layout = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "windows.lua"))
 local tex = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "tex.lua"))
 local lineheight = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "lineheight.lua"))
+local markdown = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "markdown.lua"))
 local ns = vim.api.nvim_create_namespace("lumen.rich")
 local row_ns = vim.api.nvim_create_namespace("lumen.rows")
 local error_ns = vim.api.nvim_create_namespace("lumen.errors")
@@ -148,10 +149,16 @@ function M.scan_lines(lines,filetype)
     local single = line:match("^%s*%$%$(.-)%$%$%s*$")
     local opener = vim.trim(line)
     local marker = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
+    local md_table = not fence and filetype=='markdown' and markdown.table_at(lines,i)
+    local md_heading = not fence and filetype=='markdown' and markdown.heading(line,i)
     if fence then
       if marker and marker:sub(1, 1) == fence:sub(1, 1) and #marker >= #fence and vim.trim(line) == marker then fence = nil end
     elseif marker then
       fence = marker
+    elseif md_table then
+      blocks[#blocks+1]=md_table;i=md_table.last
+    elseif md_heading then
+      blocks[#blocks+1]=md_heading
     elseif single and #single > 0 and #single <= 4096 then
       blocks[#blocks + 1] = { first = i, last = i, kind = "math", source = single }
     elseif opener == "$$" or opener == "\\[" then
@@ -221,7 +228,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
     end
     local lines=vim.api.nvim_buf_get_lines(buf,0,-1,false)
     local raw=media.viewer(buf) and {media.block(buf)} or M.scan_lines(lines,
-      vim.bo[buf].filetype=='plaintex' and 'plaintex' or (vim.bo[buf].filetype=='tex' or vim.api.nvim_buf_get_name(buf):lower():match('%.tex$')) and 'tex' or nil)
+      vim.bo[buf].filetype=='plaintex' and 'plaintex' or (vim.bo[buf].filetype=='tex' or vim.api.nvim_buf_get_name(buf):lower():match('%.tex$')) and 'tex' or vim.bo[buf].filetype)
     -- Typing before a completion menu changes changedtick, not necessarily the
     -- formula layout. Keep the effective-layout signature and stable extmarks.
     cached = cached or {}
@@ -255,7 +262,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
       local block = vim.deepcopy(raw)
       block.key = tostring(block.first)..":"..tostring(block.start_col or 0)
       local is_editing = editing(block)
-      local desired = block.kind == "image" and (block.direct and 1 or math.ceil(options.image_rows * (vim.b[buf].lumen_image_zoom or 1)))
+      local desired = block.format and 1 or block.kind == "image" and (block.direct and 1 or math.ceil(options.image_rows * (vim.b[buf].lumen_image_zoom or 1)))
         or (block.inline and math.max(1,options.inline_rows) or options.math_rows)
       if block.error then problem(block,block.error)
       elseif block.kind == "image" and block.path and image_count < 8 then
@@ -528,6 +535,7 @@ local function update()
               row = first.row - 1, col = col, width = item_width, height = height,
               source = block.asset, inline = block.inline or false, clips = view.clips,
               raster_scale = block.raster_scale,
+              align_left = block.format=='heading' or block.format=='table',
               content_rows = block.kind == "image" and content_rows or 0, clip_top = clip_top,
               viewer = viewer ~= nil, zoom = viewer and viewer.zoom or 1,
               pan_x = viewer and viewer.x or 0, pan_y = viewer and viewer.y or 0, paused = viewer and viewer.paused or false }
@@ -577,6 +585,7 @@ function M.setup(opts)
   options.debounce = math.max(16, math.min(1000, tonumber(options.debounce) or 16))
   if vim.env.TERM_PROGRAM ~= "LumenIced" then return M end
   M.configure_syntax()
+  dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,'S').source:sub(2)),'display.lua')).setup()
   state.enabled = true
   -- Virtual diagnostics do not edit the buffer or open disruptive floating popups.
   vim.diagnostic.config({signs=false,underline=false,update_in_insert=false,

@@ -120,6 +120,61 @@ pub fn paste(text: &str, bracketed: bool) -> Vec<u8> {
     }
 }
 
+/// Terminal pointer protocol. Shift deliberately keeps local text selection.
+pub fn pointer(
+    mode: alacritty_terminal::term::TermMode,
+    x: u16,
+    y: u16,
+    button: u8,
+    release: bool,
+    motion: bool,
+    modifiers: Modifiers,
+) -> Option<Vec<u8>> {
+    use alacritty_terminal::term::TermMode;
+    if !mode.intersects(TermMode::MOUSE_MODE)
+        || modifiers.shift()
+        || (motion && !mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION))
+    {
+        return None;
+    }
+    let code = u32::from(button)
+        + if motion { 32 } else { 0 }
+        + if modifiers.alt() { 8 } else { 0 }
+        + if modifiers.control() { 16 } else { 0 };
+    if mode.contains(TermMode::SGR_MOUSE) {
+        return Some(
+            format!(
+                "\x1b[<{code};{};{}{}",
+                u32::from(x) + 1,
+                u32::from(y) + 1,
+                if release { 'm' } else { 'M' }
+            )
+            .into_bytes(),
+        );
+    }
+    let code = if release { 3 } else { code };
+    if mode.contains(TermMode::UTF8_MOUSE) {
+        Some(
+            format!(
+                "\x1b[M{}{}{}",
+                char::from_u32(code + 32)?,
+                char::from_u32(u32::from(x) + 33)?,
+                char::from_u32(u32::from(y) + 33)?
+            )
+            .into_bytes(),
+        )
+    } else {
+        Some(vec![
+            27,
+            b'[',
+            b'M',
+            (code + 32) as u8,
+            (x.min(222) + 33) as u8,
+            (y.min(222) + 33) as u8,
+        ])
+    }
+}
+
 pub fn wheel(
     mode: alacritty_terminal::term::TermMode,
     x: u16,
@@ -157,6 +212,47 @@ pub fn wheel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pointer_press_drag_release_and_shift_selection() {
+        use alacritty_terminal::term::TermMode;
+        let mode = TermMode::SGR_MOUSE | TermMode::MOUSE_DRAG;
+        assert_eq!(
+            pointer(mode, 10, 20, 0, false, false, Modifiers::empty()).unwrap(),
+            b"\x1b[<0;11;21M"
+        );
+        assert_eq!(
+            pointer(mode, 11, 20, 0, false, true, Modifiers::empty()).unwrap(),
+            b"\x1b[<32;12;21M"
+        );
+        assert_eq!(
+            pointer(mode, 11, 20, 0, true, false, Modifiers::empty()).unwrap(),
+            b"\x1b[<0;12;21m"
+        );
+        assert_eq!(
+            pointer(
+                TermMode::MOUSE_REPORT_CLICK,
+                0,
+                0,
+                2,
+                true,
+                false,
+                Modifiers::empty()
+            )
+            .unwrap(),
+            b"\x1b[M#!!"
+        );
+        assert!(pointer(mode, 0, 0, 0, false, false, Modifiers::SHIFT).is_none());
+        assert!(pointer(
+            TermMode::MOUSE_REPORT_CLICK,
+            0,
+            0,
+            0,
+            false,
+            true,
+            Modifiers::empty()
+        )
+        .is_none());
+    }
     #[test]
     fn modified_enter_and_pointer_wheel_are_not_plain_enter_or_arrows() {
         use alacritty_terminal::term::TermMode;

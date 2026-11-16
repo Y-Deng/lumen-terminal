@@ -34,11 +34,13 @@ assert(vim.fn.sha256(table.concat(vim.fn.readfile(file,'b'),'\n'))==before,'PDF 
 vim.cmd('enew');assert(vim.wo.wrap,'Viewer window options leaked into document')
 vim.cmd('edit '..vim.fn.fnameescape(vim.fs.joinpath(root,'animation.gif')))
 local gif=media.viewer(vim.api.nvim_get_current_buf())
-key('<Space>');assert(gif.paused,'GIF pause mapping regressed')
-key('<Space>');assert(not gif.paused)
+key('P');assert(gif.paused,'GIF pause mapping regressed')
+key('P');assert(not gif.paused)
+vim.api.nvim_feedkeys(' zz','xt',false)
+assert(leader_hits==2 and not gif.paused,'GIF consumed the Space leader')
 vim.cmd('buffer '..buf)
 vim.api.nvim_feedkeys(' zz','xt',false)
-assert(leader_hits==2 and v.page==2,'Returning from GIF restored a PDF Space override')
+assert(leader_hits==3 and v.page==2,'Returning from GIF restored a PDF Space override')
 vim.cmd('enew')
 -- Only a disposable copy is modified. Preserve byte count and exercise the
 -- automatic watcher, page caches, and a hidden/reopened viewer buffer.
@@ -88,4 +90,4 @@ assert(#vim.fn.glob(cache..'/*.lmp',false,true)==0,'PDF cache leaked')
 for _,path in ipairs(copies) do assert(vim.uv.fs_unlink(path)) end
 vim.fn.delete(cache,'d')
 print('PASS: PDF immediate paging keys, jump, latest-request wins, loading fallback, window option restoration, bounded hidden-viewer cache; source unchanged')
-print('PASS: PDF preserves Space leader mappings across buffer switches; GIF Space pause unchanged')
+print('PASS: PDF preserves Space leader mappings across buffer switches; GIF uses P for pause and preserves leader')

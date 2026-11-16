@@ -75,6 +75,10 @@ fn render_math(root: &std::path::Path, input: &[u8]) -> Result<serde_json::Value
                         )?;
                         (m.rgba, Some(m.baseline))
                     }
+                    Some("heading") => (
+                        lumen_media::math::render_heading(&r.source, &r.foreground)?,
+                        None,
+                    ),
                     Some("table") => (
                         lumen_media::math::render_table(&r.source, &r.foreground)?,
                         None,
