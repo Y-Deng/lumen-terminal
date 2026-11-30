@@ -152,11 +152,13 @@ impl Smoke {
                 let _ = app.update(Message::DisplayZoom(10));
                 self.next();
             }
-            29 if self.since.elapsed() > Duration::from_secs(3) && images > 0 => {
+            29 if self.since.elapsed()
+                > Duration::from_millis(if self.cursor_steps == 0 { 3000 } else { 500 })
+                && images > 0 =>
+            {
                 if app.display_scale != 2. || app.panes[&1].core.graphics.errors != 0 {
                     return self.finish(app, Some("High-density 200% zoom failed".into()));
                 }
-                self.pass("200% display zoom keeps rich reply pictures and decodes without errors");
                 if !app.panes[&1]
                     .core
                     .graphics
@@ -164,11 +166,21 @@ impl Smoke {
                     .iter()
                     .any(|p| p.crop.is_some() && p.source_rect()[3] < p.height && p.width > 1000)
                 {
+                    // The chrome can change the number of visible rows. Move the real
+                    // reply viewport until a block crosses its edge, rather than
+                    // depending on one exact initial terminal height.
+                    if self.cursor_steps < 20 {
+                        let _ = app.update(Message::Write(1, b"\x1b[<64;10;5M".to_vec()));
+                        self.cursor_steps += 1;
+                        self.since = Instant::now();
+                        return Task::none();
+                    }
                     return self.finish(
                         app,
                         Some("200% fixture did not exercise source-cropped rich text".into()),
                     );
                 }
+                self.pass("200% display zoom keeps rich reply pictures and decodes without errors");
                 self.pass("200% viewport exercises a source-cropped table without squeezing the complete texture into one row");
                 self.next();
                 return self.capture("lcode-200-percent.png");
@@ -258,9 +270,48 @@ impl Smoke {
                 self.pass(
                     "Alt F restores the same Lcode float, shell PID and rich images after hiding",
                 );
-                self.stage = 14;
+                self.stage = 54;
                 self.since = Instant::now();
                 return self.capture("lcode-altf-restored.png");
+            }
+            54 if delay => {
+                let core = &app.panes[&1].core;
+                self.frame = format!("{}:{}", core.cols, core.rows);
+                let _ = app.update(Message::Settings);
+                self.next();
+            }
+            55 if self.since.elapsed() > Duration::from_secs(3) => {
+                let core = &app.panes[&1].core;
+                if self.frame != format!("{}:{}", core.cols, core.rows) {
+                    return self
+                        .finish(app, Some("Settings overlay resized the running TUI".into()));
+                }
+                self.pass("Settings overlays the running TUI without changing its rows or columns");
+                self.next();
+                return self.capture("lcode-settings.png");
+            }
+            56 if delay => {
+                use iced::keyboard::{key, Event, Key, Location, Modifiers};
+                let _ = app.update(Message::Key(Event::KeyPressed {
+                    key: Key::Named(key::Named::Escape),
+                    modified_key: Key::Named(key::Named::Escape),
+                    physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+                    location: Location::Standard,
+                    modifiers: Modifiers::empty(),
+                    text: None,
+                    repeat: false,
+                }));
+                if app.settings_open_for_test() {
+                    return self.finish(
+                        app,
+                        Some("Settings retained Escape while Lcode owns keys".into()),
+                    );
+                }
+                self.pass(
+                    "Escape dismisses settings while OpenCode keeps its application shortcuts",
+                );
+                self.stage = 14;
+                self.since = Instant::now();
             }
             14 if delay => {
                 let _ = app.update(Message::DisplayZoom(1));

@@ -4,7 +4,8 @@ import {readFile,writeFile,mkdir,stat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-const [exe,runtime,evidence]=process.argv.slice(2).map(x=>resolve(x));
+import {configParity} from '../../tests/opencode/config-parity.mjs';
+const [exe,runtime,evidence,official]=process.argv.slice(2).map(x=>resolve(x));
 if(!evidence)throw Error('Usage: lcode-smoke.mjs EXE RUNTIME NEW_EVIDENCE');
 if(await stat(evidence).then(()=>true,()=>false))throw Error('Use a new evidence directory');
 const service=evidence+'-fixture';
@@ -16,7 +17,7 @@ const body=await readFile(reply,'utf8');
 const photo='![preview](photos/01-red.png)';
 await writeFile(reply,body.replace(photo,'').replace('中文字体',photo+'\n\n中文字体'));
 const provider=spawn(process.execPath,['tests/opencode/provider.mjs','0',join(service,'provider.jsonl'),reply],{windowsHide:true,stdio:['ignore','pipe','pipe']});
-let app;
+let app,parity;
 try {
   const port=await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(Error('Provider startup timed out')),10000);
@@ -24,7 +25,12 @@ try {
     provider.stdout.on('data',chunk=>{const match=chunk.toString().match(/ready (\d+)/);if(match){clearTimeout(timer);resolve(Number(match[1]))}});
   });
   await writeFile(join(service,'config/opencode/opencode.json'),JSON.stringify({model:'lumen-fixture/fixture',update:'disable',share:'disabled',snapshots:false,lsp:false,formatter:false,providers:{'lumen-fixture':{name:'Local fixture',env:['LUMEN_FIXTURE_KEY'],package:'@opencode/ai/providers/openai-compatible',settings:{baseURL:`http://127.0.0.1:${port}/v1`,encoding:'none'},models:{fixture:{name:'Fixture',limit:{context:32000,output:4000}}}}}},null,2));
-  app=spawn(exe,['--runtime-dir',runtime,'--self-test',evidence],{windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,LUMEN_LCODE_FIXTURE:service,LUMEN_FIXTURE_KEY:'local-fixture-only',XDG_CONFIG_HOME:join(service,'config'),XDG_DATA_HOME:join(service,'data'),XDG_CACHE_HOME:join(service,'cache'),XDG_STATE_HOME:join(service,'state'),TEMP:join(service,'temp'),TMP:join(service,'temp'),NO_PROXY:'localhost,127.0.0.1'}});
+  // Put the fixture credential only in service.env to exercise saved environment inheritance.
+  await writeFile(join(service,'config/opencode/service.json'),JSON.stringify({env:{LUMEN_FIXTURE_KEY:'local-fixture-only'}}));
+  const env={...process.env,LUMEN_LCODE_FIXTURE:service,XDG_CONFIG_HOME:join(service,'config'),XDG_DATA_HOME:join(service,'data'),XDG_CACHE_HOME:join(service,'cache'),XDG_STATE_HOME:join(service,'state'),TEMP:join(service,'temp'),TMP:join(service,'temp'),NO_PROXY:'localhost,127.0.0.1',OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_CLAUDE_CODE:'1'};
+  for(const key of ['OPENCODE_CONFIG','OPENCODE_CONFIG_DIR','OPENCODE_CONFIG_CONTENT','OPENCODE_DB','OPENCODE_TUI_CHANNEL','OPENCODE_PASSWORD','OPENCODE_SERVER_PASSWORD','LUMEN_FIXTURE_KEY'])delete env[key];
+  if(official)parity=await configParity({official,skin:join(runtime,'opencode/opencode.exe'),fixture:service,env});
+  app=spawn(exe,['--runtime-dir',runtime,'--self-test',evidence],{windowsHide:true,stdio:['ignore','pipe','pipe'],env});
   let logs='';app.stdout.on('data',b=>logs+=b);app.stderr.on('data',b=>logs+=b);
   const timeout=setTimeout(()=>app.kill(),240000);
   const [exitStatus]=await once(app,'exit');clearTimeout(timeout);
@@ -36,7 +42,18 @@ try {
   report.runtimeHashes={};
   for(const file of ['bin/lcode.exe','bin/lumen-rich.exe','opencode/opencode.exe'])report.runtimeHashes[file]=await hash(join(runtime,file));
   report.providerRequests=(await readFile(join(service,'provider.jsonl'),'utf8').catch(()=>'' )).trim().split('\n').filter(Boolean).map(JSON.parse);
+  if(exitStatus===0&&report.failure===null){
+    const requests=report.providerRequests.filter(r=>r.event==='request');
+    if(!requests.length||requests.some(r=>!r.authorized))throw Error('Saved service.env did not reach the local provider');
+    report.savedServiceEnv=true;
+    if(!official){
+      const exists=p=>stat(p).then(()=>true,()=>false);
+      if(!await exists(join(service,'data/opencode/opencode.db'))||await exists(join(service,'data/opencode/opencode-lumen.db'))||!await exists(join(service,'state/opencode/latest/tui'))||await exists(join(service,'state/opencode/service.json')))throw Error('Owned fallback used a separate channel or created a persistent daemon');
+      report.canonicalOwnedFallback=true;
+    }
+  }
   await writeFile(join(evidence,'result.json'),JSON.stringify(report,null,2));
+  if(exitStatus===0&&report.failure===null&&parity)await parity.finish(evidence);
   console.log(JSON.stringify({evidence,checks:report.passed.length,failure:report.failure,exitStatus}));
   if(exitStatus!==0||report.failure!==null)process.exitCode=1;
-} finally {app?.kill();provider.kill();}
+} finally {app?.kill();provider.kill();parity?.stop();}

@@ -1,6 +1,6 @@
 # Lumen Iced — 原生版使用说明
 
-## 0.9.0-dev.5：在当前窗格运行 OpenCode 富媒体 TUI
+## 0.9.0-dev.8：共用 OpenCode 配置的富媒体 TUI
 
 双击 `Lumen-Iced.exe`，仍然进入终端。在任意平铺或浮动窗格输入：
 
@@ -14,8 +14,18 @@ lcode
 无需另开预览栏。`opencode` 命令仍按系统 PATH 运行你安装的版本。
 退出用原版 `/exit`（等待命令建议后 Enter）或其配置的退出键，返回同一个 Shell。
 Windows 下界面完成退出后，剩余后台清理最多等待 1.5 秒，再清理该次启动拥有的进程树。
-该包不会自动启动或替换宿主 OpenCode 的后台服务；显式 `lcode --server URL` 可连接指定服务。
+优先连接 OpenCode 已有的后台服务，退出 Lcode 不停止该服务；没有服务时启动自有后端，
+仍使用相同配置和数据库。显式 `lcode --server URL`、`--standalone` 保留上游含义。
 模型认证和用户配置沿用 OpenCode；没有预装 API Key，不改写你的模型配置。
+默认共用官方 stable/latest 通道的 `opencode.db`、`service.json`、`latest/tui` 状态，
+也尊重上游 XDG、`OPENCODE_CONFIG_DIR`、`OPENCODE_CONFIG`、`OPENCODE_DB` 等覆盖。
+旧版 Lcode 的 `opencode-lumen.db` 和 `lumen/tui` 数据保留，不会自动合并到官方历史中。
+随包程序由 Lumen 升级，禁止其自更新覆盖富媒体适配；模型、代理、权限和快捷键仍由 OpenCode 配置。
+已验证与官方 OpenCode 2.4.3 共用服务；不能保证任意未来服务版本的 API 兼容。
+
+界面采用低饱和深色、紧凑标签栏和柔和绿色焦点边框。浮窗保留可拖动标题栏与底部缩放把手，
+“收起”或 Alt+F 隐藏浮窗组。设置以居中面板覆盖终端，打开/关闭不改变底层终端行列数；
+点击右上角“设置”或底部缩放百分比进入，Esc 关闭。TUI 内 Ctrl+, 默认仍交给应用。
 
 - `Ctrl + P` 打开原版命令菜单；其他 OpenCode 快捷键继续传入 TUI。
 - `Ctrl + G` 暂时切换到 Lumen 窗格快捷键，再按一次返回 TUI。

@@ -44,6 +44,31 @@ if(!server.includes('// Lumen: close ownership lease')) {
   server=server.replace(marker,'    // Lumen: close ownership lease before cancelling the stdout reader.\n    yield* Effect.addFinalizer(() => Stream.empty.pipe(Stream.run(proc.stdin), Effect.timeoutOption("1 second"), Effect.asVoid))\n'+marker);
   await writeFile(standalone,server);
 }
+// A skin reuses the canonical service, never restarts it just because the
+// presentation build has a suffix. Without a running service keep the owned
+// fallback (and its cleanup), using the same database and service environment.
+const handler=join(upstream,'packages/cli/src/commands/handlers/default.ts');
+let handlerText=await readFile(handler,'utf8');
+if(!handlerText.includes('// Lumen: reuse the configured service')){
+  const marker='      mismatch: "replace",';
+  if(!handlerText.includes(marker))throw Error('Upstream service selection changed');
+  handlerText=handlerText.replace(marker,'      // Lumen: reuse the configured service without replacing it.\n      mismatch: process.env.LUMEN_RICH_RENDERER ? "ignore" : "replace",\n      autostart: process.env.LUMEN_RICH_RENDERER ? false : undefined,');
+  await writeFile(handler,handlerText);
+}
+const connection=join(upstream,'packages/cli/src/services/server-connection.ts');
+let connectionText=await readFile(connection,'utf8');
+if(!connectionText.includes('start({ env: ServiceConfig.processEnv')){
+  const marker='if (!endpoint) return { endpoint: yield* start(), standalone: true } satisfies Resolved';
+  if(!connectionText.includes(marker))throw Error('Upstream fallback selection changed');
+  connectionText=connectionText.replace(marker,'if (!endpoint) return { endpoint: yield* start({ env: ServiceConfig.processEnv((yield* ServiceConfig.read()).env) }), standalone: true } satisfies Resolved');
+  await writeFile(connection,connectionText);
+}
+server=await readFile(standalone,'utf8');
+if(!server.includes('readonly env?:')){
+  server=server.replace('readonly command?: ReadonlyArray<string>','readonly command?: ReadonlyArray<string>\n  readonly env?: Record<string, string>');
+  server=server.replace('env: { OPENCODE_PASSWORD: password }','env: { ...options.env, OPENCODE_PASSWORD: password }');
+  await writeFile(standalone,server);
+}
 for(const name of ['pnpm-lock.yaml','pnpm-workspace.yaml','lumen.tsconfig.json','lumen-adapter.tsconfig.json'])
   await copyFile(join(root,'integrations/opencode/build',name),join(upstream,name));
 const build=join(upstream,'packages/cli/script/build.ts');

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
+mod chrome;
 mod display;
 mod input;
 #[cfg(all(test, windows))]
@@ -78,8 +79,8 @@ fn main() -> iced::Result {
         app::App::update,
         app::App::view,
     )
-    .title("Lumen Iced — Native Preview")
-    .theme(|_: &app::App| iced::Theme::Dark)
+    .title("Lumen")
+    .theme(|_: &app::App| chrome::theme())
     .subscription(app::App::subscription)
     .scale_factor(|app: &app::App| app.display_scale as f32)
     .window_size((1440., 920.))

@@ -1,4 +1,44 @@
-# EVIDENCE — Alt+F 修复（A 系列）
+# EVIDENCE — OpenCode 配置共享与深色界面（S 系列）
+
+2026-11-30，Windows x64，Rust stable 1.91.1、Bun 1.4.4、Node 24.19.0。
+路径相对仓库。起点 dacfe37a8064af77d30febf2a345b911b2446026 / iced-v0.9.0-dev.7。
+下方 A/Q 系列为保留的历史记录，不替代本轮证明。
+
+## S1 — 实现与构建
+
+- 旧通道 lumen 使 database-path.ts、service-config.ts 和 TUI storage.tsx 使用分开的数据路径；启动器还强制 standalone。
+- 新版本通道 latest，共用官方路径；已有服务不因皮肤版本后缀替换，无服务时自有后端继承保存的 service.env。
+- 修改位于 tools/prepare-opencode.mjs、crates/lumen-platform/src/bin/lumen-opencode.rs；界面位于 apps/lumen-desktop/src/chrome.rs 和 app.rs。
+- cargo build --release --locked --offline --workspace -j4 初次通过；最终界面调整后 cargo build --release --locked --offline -p lumen-iced -j4 退出 0。
+  日志 ../../work/shared-ui-build.log、shared-ui-build-r3.log。最终候选 EXE SHA256 2ae83614e1de032a519c8e0167e8ae1bd09130f45b7ef75344a14288a04bfba2。
+- 上游实际生成 2.4.3-lumen.3 / latest 二进制，实际 --version 已验证；SHA256 356d1b752f3450ea67459340bf08afdf473c3b14e6fd8f7fc264ac8eb5c8882d。
+  构建日志 shared-ui-opencode-build.log；来源、脚本、依赖锁与许可哈希见 shared-ui-notices/build.json。
+- Cargo.lock 仅四个工作区包由 dev.7 改为 dev.8，未变更第三方 Rust 依赖。
+
+## S2 — 实际测试
+
+- node platforms/windows/lcode-smoke.mjs native/target/release/lumen-iced.exe ../Lumen-Iced-0.9.0-dev.8-windows-x64 ../../work/shared-ui-lcode-r2：退出 0，22 项通过，failure=null。
+  无服务路径使用 canonicalOwnedFallback=true，保存 service.env 的测试凭据确实到达本地模型；无持久守护服务和 lumen 数据库。
+- 同一命令的证据目录改为 shared-ui-shared-r3，并附加本机官方 @opencode/cli/bin/opencode.exe：退出 0，22 项通过，配置共享另 6 项通过。
+  config-parity.json 证明官方 2.4.3/皮肤的配置和显式覆盖路径相同、官方会话可读、官方 CLI 读到 Lcode 回复、原服务 PID/注册 ID 未变且退出后存活、TUI 状态在 latest/tui。
+- 两条路径均使用隔离 XDG、本地假模型、实际 ConPTY/wgpu 与内部按键事件；不接触个人模型账户，不代表物理键鼠/IME 验收。
+- 已查看 shared-ui-shared-r3/lcode-settings.png、lcode-05-floating.png；设置和浮窗内容完整，低饱和深色与边界正确。设置不改变终端行列数、Esc 在 Lcode 内关闭设置通过。
+- shared-ui-adapter/result.json：70 次真实 OpenTUI Markdown/ImageRenderable 组件测试与适配器限定类型检查通过，退出 0。
+- shared-ui-corpus/result.json：36/36 公式语料通过，退出 0，最终 helper SHA256 0a493893a345e3668bd3428d453c73f279b8587be2a8db44ee114e7633c55a0a。
+- 最终全量 GUI、verify、封包和源码备份仍进行中；以稍后记录为准。
+
+## S3 — 失败与边界
+
+- shared-ui-check.log：首次 cargo check 退出 101，footer 借用局部 mode 字符串；改为拥有文本后 shared-ui-check-r2.log 退出 0。
+- shared-ui-package.log：首次封包遗漏 RUSTUP_TOOLCHAIN=stable，rustup 临时目录拒绝访问，退出 1；失败新目录保存在 shared-ui-package-incomplete。
+  正确环境重试退出 0；初版包作测试运行时，最终新候选为 shared-ui-final-package。
+- shared-ui-shared-run.log、shared-ui-shared-r2-run.log：新测试误认为 --version 无前缀、session API 无 data 包装，分别退出 1；修正断言后 shared-ui-shared-r3 完整通过。
+- shared-ui-lcode/result.json：200% 固定窗口高度未产生预期裁剪，测试失败；改为主动滚动到源裁剪边界，最终两条路径通过，未删减裁剪断言。
+- shared-ui-upstream-check.log：bun run check 退出 1，缺 @opencode/plugin、@opencode/script/pack、@cloudflare/workers-types 等工作区依赖；全上游检查未通过。
+- 最初直接执行 --version 被用户日志目录权限阻止；后续 CLI 全部在隔离 XDG 环境验证，不申请访问个人日志。
+- macOS/Linux、真实模型、物理键鼠、任意未来 OpenCode 服务 API 本轮未验证；旧 lumen 数据不自动合并，已有 LaTeX/Markdown/退出 finalizer 限制保持。
+
+## 历史记录：Alt+F 修复（A 系列）
 
 2026-11-30，Windows x64，Rust stable 1.91.1；本轮从 dev.6 的 f6cafd9 开始。
 路径相对本仓库根目录。下方 Q 系列为 dev.6 历史结果，本轮未据此宣称新程序通过。

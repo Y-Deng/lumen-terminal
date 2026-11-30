@@ -80,12 +80,8 @@ fn run() -> Result<i32, String> {
         .ok_or("Launcher must be in package/bin")?;
     let mut cmd = command(root)?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if !args.iter().any(|a| {
-        a == "--server" || a.to_string_lossy().starts_with("--server=") || a == "--standalone"
-    }) {
-        // Use an owned backend: starting this fork must not replace a running host service.
-        cmd.arg("--standalone");
-    }
+    // The presentation fork discovers the normal OpenCode service and shares
+    // its data. Only an explicit --standalone requests a separate backend.
     cmd.args(args);
     marker(true);
     #[cfg(windows)]

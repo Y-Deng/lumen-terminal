@@ -13,6 +13,7 @@ const verification=JSON.parse(await readFile(join(evidence,'verification.json'),
 if(manifest.version==='0.9.0-dev.5'&&(!verification.startupHandshake||!verification.opencodePane||verification.opencodeChecks<12||verification.opencodeAdapterTests<60||verification.unitTests<110||report.passed.length<134))throw Error('Current-pane OpenCode acceptance missing');
 if(manifest.version==='0.9.0-dev.6'&&(!verification.startupHandshake||!verification.opencodePane||verification.opencodeChecks<18||verification.opencodeAdapterTests<70||verification.opencodeMathCases!==36||verification.unitTests<118||report.passed.length<134))throw Error('Lcode font, density and math compatibility acceptance missing');
 if(manifest.version==='0.9.0-dev.7'&&(!verification.startupHandshake||!verification.opencodePane||verification.opencodeChecks<20||verification.opencodeAdapterTests<70||verification.opencodeMathCases!==36||verification.unitTests<120||report.passed.length<134))throw Error('Alt F float toggle and Lcode regression acceptance missing');
+if(manifest.version==='0.9.0-dev.8'&&(!verification.startupHandshake||!verification.opencodePane||verification.opencodeChecks<22||verification.opencodeAdapterTests<70||verification.opencodeMathCases!==36||verification.unitTests<120||report.passed.length<134||!verification.opencodeSharedService||verification.opencodeSharedConfigChecks!==6))throw Error('Shared OpenCode configuration and refined desktop acceptance missing');
 if(manifest.version==='0.9.0-dev.3'&&(!verification.startupHandshake||!verification.opencodeCompanion||verification.unitTests<104||report.passed.length<136))throw Error('Font/preview/startup acceptance missing');
 if(manifest.version==='0.9.0-dev.4'&&(!verification.startupHandshake||!verification.opencodeNative||verification.unitTests<110||report.passed.length<136||!report.passed.some(s=>s.includes('full-width native client'))))throw Error('Native OpenCode acceptance missing');
 if(!verification.sparseLineHeight||!verification.errorRecovery)throw Error('Sparse layout/error recovery verification missing');
@@ -32,6 +33,7 @@ if(verification.opencodeMathCases)await cp(join(evidence,'math-corpus'),join(dir
 if(verification.opencodePane){
   for(const name of ['lcode','lcode-adapter'])await cp(join(evidence,name),join(dir,'test-evidence',name),{recursive:true,errorOnExist:true,force:false});
 }
+if(verification.opencodeSharedService)await cp(join(evidence,'lcode-shared'),join(dir,'test-evidence/lcode-shared'),{recursive:true,errorOnExist:true,force:false});
 if(verification.opencodeNative)await cp(join(evidence,'opencode-native.log'),join(dir,'test-evidence/opencode-native.log'),{force:false,errorOnExist:true});
 if(verification.startupHandshake)await cp(join(evidence,'startup-stress.log'),join(dir,'test-evidence/startup-stress.log'),{force:false,errorOnExist:true});
 if(verification.opencodeCompanion){

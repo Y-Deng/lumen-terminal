@@ -105,6 +105,16 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
   summary.opencodePane=true;
   summary.opencodeChecks=lcode.passed.length;
   summary.opencodeAdapterTests=adapter.count;
+  if(process.env.LUMEN_LCODE_SHARED_EVIDENCE){
+    const sharedDir=resolve(process.env.LUMEN_LCODE_SHARED_EVIDENCE);
+    const shared=JSON.parse(await readFile(join(sharedDir,'result.json'),'utf8'));
+    const parity=JSON.parse(await readFile(join(sharedDir,'config-parity.json'),'utf8'));
+    if(shared.failure!==null||shared.exitStatus!==0||shared.passed.length<22||shared.executableSha256!==executableSha256||parity.passed.length!==6||!parity.serviceSurvived||!shared.savedServiceEnv||!lcode.savedServiceEnv||!lcode.canonicalOwnedFallback||parity.skinSha256!==lcode.runtimeHashes['opencode/opencode.exe'])throw Error('Shared OpenCode config/service acceptance failed or stale');
+    for(const [file,expected] of Object.entries(shared.runtimeHashes))if(sha256(await readFile(join(runtime,file)))!==expected)throw Error('Shared OpenCode runtime changed: '+file);
+    await cp(sharedDir,join(evidence,'lcode-shared'),{recursive:true,filter:p=>!p.endsWith('.bin')&&!p.includes('temp')&&!p.includes('photos')});
+    summary.opencodeSharedConfigChecks=parity.passed.length;
+    summary.opencodeSharedService=true;
+  }
   if(process.env.LUMEN_RICH_EVIDENCE){
     const qualityDir=resolve(process.env.LUMEN_RICH_EVIDENCE);
     const quality=JSON.parse(await readFile(join(qualityDir,'result.json'),'utf8'));

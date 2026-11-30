@@ -1,38 +1,31 @@
-# HANDOFF — Windows Alt+F 修复
+# HANDOFF — OpenCode 配置共享与深色界面
 
-2026-11-30，0.9.0-dev.7，feature/pane-opencode-tui。
-当前：120 项 Rust、134 项 GUI、20 项 Lcode、70 次组件检查及 36 组公式语料通过；dev.7 ZIP 的 9466 个载荷逐项核验通过。
-源码实现已提交并独立恢复验证；最终文档、版本标签、完整备份与干净 Git 状态索引见 ../../work/altf-final-identity.json。
-不要使用下方保留的 dev.6 Q 系列历史结果代替 dev.7 验收。
+2026-11-30，feature/pane-opencode-tui，Windows 0.9.0-dev.8。
+配置共享和两条 Lcode 路径已通过；全量验收、封包与版本备份状态以 STATUS/EVIDENCE 的 S 系列为准。
 
-## 实现和遗留项
+## 实现与遗留
 
-- apps/lumen-desktop/src/app.rs：Alt+F 在 application_keys/locked 分支之前分发，仅保留 Alt（可带 Shift），
-  排除 Ctrl/Logo，关闭确认框和设置优先；Alt+F 重置临时 mode。ToggleFloats 清除 zoom，避免隐藏后仍显示最大化浮窗。
-- Alt+F 是保留键，包括透传模式；只隐藏/恢复，不终止应用。Ctrl+P 仍由 Lcode 使用，Ctrl+G 切换其他窗格快捷键。
-- apps/lumen-desktop/src/acceptance/lcode.rs 新增 50–53 阶段：真实 Lcode 浮窗最大化、Alt+F 收起、恢复，记录两张截图。
-- 保持现有 Lcode 当前窗格 TUI 交互，不恢复独立侧栏或顶层聊天模式。
-- 完整 LaTeX 宏包、array 列样式、嵌套 Markdown、部分图片/文本选择、上游退出 finalizer、真实输入/多屏 DPI 等仍是既有缺口。
-- Linux/macOS 必须独立测试；本轮只验证 Windows。
+- crates/lumen-platform/src/bin/lumen-opencode.rs 传递原始参数，不再强制 standalone。
+- tools/prepare-opencode.mjs：发现已有服务、不因皮肤版本后缀替换；无服务时自有后端继承 service.env。
+- 通道 latest、版本 2.4.3-lumen.3，共用 opencode.db、service.json 和 latest/tui；旧 lumen 数据不改写。
+- apps/lumen-desktop/src/chrome.rs / app.rs 实现深色界面与覆盖式设置；Esc 在应用透传前处理设置。
+- tests/opencode/config-parity.mjs 对实际编译 CLI、官方服务和会话验证；所有测试使用隔离 XDG 与本地模型。
+- 仍有完整 LaTeX 宏包、嵌套 Markdown、图片文本拖选、上游退出 finalizer 和跨平台/物理输入验收等既有缺口。
 
-## 下一步和可直接执行的提示词
+## 下一位 Agent 可直接执行的提示词
 
-> 在 C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal 继续。
-> 先读 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md，检查 git status、分支和标签；按 A 系列和 final-identity.json 核对 dev.7 交付。当前任务已完成，后续新改动须重新选择相应验证。
-> 用户反馈 Alt+F 无法收起浮窗；App::key 和 ToggleFloats 已修复，按上述行为维护，不把收起变成终止进程。
-> 本轮程序目录 ../Lumen-Iced-0.9.0-dev.7-windows-x64，GUI 证据 ../../work/altf-lcode 和 ../../work/altf-regression，
-> 适配器 ../../work/altf-adapter，公式语料 ../../work/altf-corpus；查看实际 result.json/verification.json，不以进程启动当作通过。
-> PowerShell 设置 RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_TARGET_DIR=(Resolve-Path native/target).Path，
-> TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path，CARGO_INCREMENTAL=0。
-> 平台入口 platforms/windows/package.mjs、smoke.mjs、lcode-smoke.mjs、verify.mjs、seal.mjs；verify 指定
-> LUMEN_LCODE_EVIDENCE、LUMEN_LCODE_ADAPTER_EVIDENCE、LUMEN_RICH_EVIDENCE 为上述绝对目录。
-> 测试上游必须隔离 XDG，使用本地 fixture，不能动个人账户或会话。上游仍固定 commit 4e517ca4987fd57daffef1b47dd16c31c165b114，
-> Bun 1.4.4 路径 ../../work/bun144/bun-windows-x64；本轮未修改/重建上游 OpenCode，只更新本仓库原生程序。
-> 所有验收通过后 seal，使用 ../../work/verify-editor-archive.ps1 核验 ZIP；本地 Git 提交和源码 bundle 独立记录。
-> 保留 dev.6 r5 和 Windows 0.8.1 所有文件/标签，不覆盖用户配置和论文。本轮没有 GitHub 推送要求。
-> 版本和备份记录见 A4 与 ../../work/altf-final-identity.json；若出现新的未提交文件，先确认来源，不执行 reset/clean。
+> 在 C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal 继续。先读四份根文档、git status、分支和标签，核对 S 系列实际日志，不沿用旧结果。
+> 用户要 Lcode 共用 OpenCode 配置，界面为低饱和深色、紧凑标签和清晰浮窗边界；不要恢复侧栏/独立聊天页。
+> 起点 dev.7/dacfe37a8064af77d30febf2a345b911b2446026；保留 Windows 0.8.1/dev.7 与用户数据，不做 reset/clean。
+> PowerShell 设置 RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_TARGET_DIR=(Resolve-Path native/target).Path、TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path、CARGO_INCREMENTAL=0。
+> 上游 ../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114；Bun 1.4.4 在 ../../work/bun144/bun-windows-x64。构建 OPENCODE_CHANNEL=latest、OPENCODE_VERSION=2.4.3-lumen.3。不要重装已有上游依赖。
+> 查看 ../../work/shared-ui-lcode-r2、shared-ui-shared-r3、shared-ui-regression-r2 的 result.json 和共享路径的 config-parity.json。
+> verify 设置 LUMEN_LCODE_EVIDENCE、LUMEN_LCODE_SHARED_EVIDENCE、LUMEN_LCODE_ADAPTER_EVIDENCE、LUMEN_RICH_EVIDENCE 为实际通过目录；适配器 shared-ui-adapter，公式 shared-ui-corpus。
+> 未通过先修复对应检查；源指纹和二进制变化要重新核验。全部通过才 seal，并运行 ../../work/verify-editor-archive.ps1。
+> 更新四文档，独立记录 commit/tag、bundle 恢复和运行 ZIP。此次未要求 GitHub 推送。用户账户和日志不得用于测试或输出秘密。
+> 新的未提交文件先确认来源；已有浮窗 Alt+F 为收起/恢复，不终止进程。其他系统必须独立测试。
 
 ## 仓库外资产
 
-../../work 包含本轮日志、隔离 GUI 数据、上游源与依赖；../ 下是各版本便携目录/ZIP，../backups 是源码备份。
-Git bundle 不含运行资产；运行包单独逐文件校验。物理键鼠/IME、真实模型账户和非 Windows 桌面不属于内部事件测试。
+../../work 为测试和日志，../ 为各版本运行包，../backups 为源码备份；Git bundle 不包含运行资产。
+当前源码未提交，最终身份记录将在 ../../work/shared-ui-final-identity.json 建立。

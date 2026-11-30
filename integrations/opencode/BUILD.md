@@ -13,6 +13,12 @@ completion receipt, owned-server stdin lease closure, and console-stream shutdow
 (pipe output still drains before exit). The Windows launcher has a bounded
 owned-job cleanup fallback; see NOTICE.md. The deeper upstream global finalizer
 hang remains unresolved, so do not describe it as fixed within upstream Effect/Bun.
+The skin uses channel `latest` to share OpenCode's database, service registration
+and TUI preferences. It discovers an existing service without replacing it for
+the `-lumen.3` version suffix; otherwise its owned backend inherits saved service
+environment settings. The launcher passes user CLI arguments through unchanged.
+Test both paths with `platforms/windows/lcode-smoke.mjs`: the optional fourth
+argument is the official 2.4.3 executable, used with isolated fixture directories.
 
 Install dependencies inside the extracted tree. The normal upstream command is
 `bun install --frozen-lockfile`. In this restricted Windows environment that
@@ -29,8 +35,8 @@ dependency installation or the whole upstream monorepo typecheck as passed.
 From the prepared upstream root, with Bun 1.4.4 first in PATH:
 
 ```powershell
-$env:OPENCODE_VERSION='2.4.3-lumen.2'
-$env:OPENCODE_CHANNEL='lumen'
+$env:OPENCODE_VERSION='2.4.3-lumen.3'
+$env:OPENCODE_CHANNEL='latest'
 $env:OPENCODE_TARGET='windows-x64'
 bun --tsconfig-override ./lumen.tsconfig.json packages/cli/script/build.ts --single --skip-install --skip-web-ui --outdir=lumen-dist
 ```

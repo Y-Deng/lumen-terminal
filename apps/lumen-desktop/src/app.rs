@@ -1,5 +1,6 @@
 use crate::{
     backend::{Output, Session},
+    chrome,
     core::Core,
     input,
     layout::{Axis, Id, Rect, Snapshot, Workspace, MAX_PANES, MAX_WORKSPACES},
@@ -14,10 +15,10 @@ use alacritty_terminal::{
 use iced::{
     keyboard::{self, key::Named, Key},
     widget::{
-        button, column, container, mouse_area, pick_list, pin, responsive, row, scrollable, stack,
-        text, Space,
+        button, column, container, mouse_area, opaque, pick_list, pin, responsive, row, scrollable,
+        stack, text, Space,
     },
-    Border, Color, Element, Event, Length, Point, Size, Subscription, Task,
+    Color, Element, Event, Length, Point, Size, Subscription, Task,
 };
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
@@ -468,7 +469,7 @@ impl App {
             pointer: Point::ORIGIN,
             drag: None,
             area: Size::new(1200., 700.),
-            status: "Native preview: inline math · Kitty/SIXEL · isolated LazyVim".into(),
+            status: String::new(),
             state_file,
             smoke: None,
             cleanup: vec![],
@@ -948,6 +949,12 @@ impl App {
                 _ => Task::none(),
             };
         }
+        if self.settings_open {
+            if matches!(key.as_ref(), Key::Named(Named::Escape)) {
+                self.settings_open = false;
+            }
+            return Task::none();
+        }
         let c = match key.as_ref() {
             Key::Character(c) => c.to_ascii_lowercase(),
             _ => String::new(),
@@ -981,12 +988,6 @@ impl App {
                     "," => return self.update(Message::Settings),
                     _ => {}
                 }
-            }
-            if self.settings_open {
-                if matches!(key.as_ref(), Key::Named(Named::Escape)) {
-                    self.settings_open = false;
-                }
-                return Task::none();
             }
             if modifiers.control() && modifiers.shift() {
                 match c.as_str() {
@@ -1151,28 +1152,50 @@ impl App {
         if self.workspaces.is_empty() {
             return Space::new().into();
         }
-        let mut tabs = row![].spacing(2);
+        let mut tabs = row![].spacing(5).align_y(iced::Alignment::Center);
         for (i, w) in self.workspaces.iter().enumerate() {
+            let active = i == self.active;
             tabs = tabs.push(
-                button(text(&w.name).size(13))
-                    .padding([3, 9])
-                    .style(if i == self.active {
-                        button::primary
-                    } else {
-                        button::text
-                    })
-                    .on_press(Message::Tab(i)),
+                button(
+                    row![
+                        text(format!("{:02}", i + 1)).size(10).color(if active {
+                            chrome::ACCENT
+                        } else {
+                            chrome::MUTED
+                        }),
+                        text(&w.name).size(12),
+                    ]
+                    .spacing(9)
+                    .align_y(iced::Alignment::Center),
+                )
+                .padding([5, 12])
+                .style(move |theme, status| chrome::tab(theme, status, active))
+                .on_press(Message::Tab(i)),
             );
         }
-        let tabs = row![
-            scrollable(tabs)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new()
-                ))
-                .width(Length::Fill),
-            button("+").padding([2, 8]).on_press(Message::NewTab),
-            button("设置").padding([2, 8]).on_press(Message::Settings)
-        ];
+        let tabs = container(
+            row![
+                text("LUMEN").size(11).color(chrome::ACCENT),
+                text("/").size(16).color(chrome::LINE),
+                scrollable(tabs)
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::new()
+                    ))
+                    .width(Length::Fill),
+                button(text("+").size(17))
+                    .padding([2, 10])
+                    .style(chrome::quiet)
+                    .on_press(Message::NewTab),
+                button(text("设置").size(12))
+                    .padding([5, 12])
+                    .style(chrome::quiet)
+                    .on_press(Message::Settings),
+            ]
+            .spacing(12)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding([5, 14])
+        .style(chrome::bar);
         let content = responsive(|size| {
             let mut layers = vec![container(Space::new())
                 .width(Length::Fill)
@@ -1224,25 +1247,51 @@ impl App {
                     );
                 }
             }
+            if self.settings_open {
+                layers.push(opaque(
+                    container(self.settings_panel())
+                        .padding(16)
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill)
+                        .style(|_| container::Style {
+                            background: Some(Color::from_rgba(0., 0., 0., 0.42).into()),
+                            ..Default::default()
+                        }),
+                ));
+            }
             if self.confirm.is_some() {
-                layers.push(
+                layers.push(opaque(
                     container(
-                        column![
-                            text("关闭将终止该窗口中的进程，未保存内容可能丢失。"),
-                            row![
-                                button("确认 / Enter").on_press(Message::ConfirmClose(true)),
-                                button("取消 / Esc").on_press(Message::ConfirmClose(false))
+                        container(
+                            column![
+                                text("关闭窗口").size(20),
+                                text("这会终止窗口中的进程，未保存内容可能丢失。").size(13),
+                                row![
+                                    button(text("取消 / Esc").size(12))
+                                        .padding([8, 14])
+                                        .style(chrome::quiet)
+                                        .on_press(Message::ConfirmClose(false)),
+                                    button(text("确认关闭 / Enter").size(12))
+                                        .padding([8, 14])
+                                        .style(chrome::control)
+                                        .on_press(Message::ConfirmClose(true))
+                                ]
+                                .spacing(12)
                             ]
-                            .spacing(12)
-                        ]
-                        .spacing(16),
+                            .spacing(18),
+                        )
+                        .padding(24)
+                        .max_width(480)
+                        .style(chrome::card),
                     )
-                    .padding(20)
-                    .style(container::rounded_box)
+                    .padding(16)
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
-                    .into(),
-                );
+                    .style(|_| container::Style {
+                        background: Some(Color::from_rgba(0., 0., 0., 0.42).into()),
+                        ..Default::default()
+                    }),
+                ));
             }
             stack(layers).into()
         });
@@ -1262,42 +1311,160 @@ impl App {
             }
             .to_string()
         };
-        let status = if application_keys && !self.locked {
-            "OpenCode · Ctrl P 命令菜单 · Alt F 收起 / 显示浮窗 · Ctrl G 切换 Lumen 窗格快捷键"
-                .into()
+        let label = if application_keys && !self.locked {
+            "OpenCode"
         } else {
-            format!("{mode}   Ctrl P 窗格 · Ctrl T 标签 · Ctrl N 缩放 · Alt F 浮窗 · Ctrl G 透传  |  {}",self.status)
+            &mode
         };
-        let mut body = column![tabs];
-        if self.settings_open {
-            body=body.push(container(column![
-                row![text("界面和内容字号").size(14),
-                    button("−").on_press(Message::DisplayZoom(-1)),
-                    button(text(format!("{:.0}% · 重置",self.display_scale*100.))).on_press(Message::DisplayZoom(0)),
-                    button("+").on_press(Message::DisplayZoom(1)),
-                    button("完成").on_press(Message::Settings)].spacing(8).wrap(),
-                row![text("中文字体").size(14),
-                    pick_list(lumen_platform::fonts::chinese_families(), self.chinese_font,
-                        |name| Message::ChineseFont(name.to_string())).placeholder("自动选择"),
-                    button("恢复默认字体").on_press(Message::ChineseFont(String::new())),
-                    text("中文预览：公式与表格").font(iced::Font {
-                        family: self.chinese_font.map(iced::font::Family::Name).unwrap_or(iced::font::Family::SansSerif),
+        let hint = if application_keys && !self.locked {
+            "Ctrl P  命令菜单    Alt F  浮窗    Ctrl G  窗格操作"
+        } else {
+            "Ctrl P  窗格    Alt F  浮窗    Ctrl ,  设置"
+        };
+        let badge = container(text(label.to_owned()).size(10).color(chrome::ACCENT))
+            .padding([2, 7])
+            .style(|_| container::Style {
+                background: Some(chrome::RAISED.into()),
+                border: iced::Border {
+                    radius: 4.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        let footer = container(
+            row![
+                badge,
+                text(hint).size(11).color(chrome::MUTED),
+                Space::new().width(Length::Fill),
+                text(&self.status).size(10).color(chrome::MUTED),
+                button(text(format!("{:.0}%", self.display_scale * 100.)).size(10))
+                    .padding([1, 6])
+                    .style(chrome::quiet)
+                    .on_press(Message::Settings),
+            ]
+            .spacing(12)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding([3, 12])
+        .style(chrome::bar);
+        column![tabs, content, footer].into()
+    }
+    fn settings_panel(&self) -> Element<'_, Message> {
+        let secondary = chrome::control;
+        let header = row![
+            column![
+                text("设置").size(22).color(chrome::TEXT),
+                text("让终端适合你的工作方式").size(12).color(chrome::MUTED)
+            ]
+            .spacing(5),
+            Space::new().width(Length::Fill),
+            button(text("完成").size(12))
+                .padding([7, 14])
+                .style(chrome::quiet)
+                .on_press(Message::Settings)
+        ]
+        .align_y(iced::Alignment::Center);
+        let zoom = row![
+            text("显示缩放").size(13).width(Length::Fill),
+            button("−")
+                .style(secondary)
+                .on_press(Message::DisplayZoom(-1)),
+            button(text(format!("{:.0}%", self.display_scale * 100.)).size(12))
+                .style(chrome::quiet)
+                .on_press(Message::DisplayZoom(0)),
+            button("+")
+                .style(secondary)
+                .on_press(Message::DisplayZoom(1))
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        let font = row![
+            text("中文字体").size(13).width(100),
+            pick_list(
+                lumen_platform::fonts::chinese_families(),
+                self.chinese_font,
+                |name| Message::ChineseFont(name.to_string())
+            )
+            .placeholder("自动选择")
+            .width(Length::Fill),
+            button(text("默认").size(12))
+                .style(chrome::quiet)
+                .on_press(Message::ChineseFont(String::new()))
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+        let sample = container(
+            column![
+                text("中文排版 · 数学公式 · 终端")
+                    .size(18)
+                    .font(iced::Font {
+                        family: self
+                            .chinese_font
+                            .map(iced::font::Family::Name)
+                            .unwrap_or(iced::font::Family::SansSerif),
                         ..iced::Font::DEFAULT
-                    })].spacing(8).wrap(),
-                row![button("左右分屏").on_press(Message::NewPane(Axis::Vertical)),
-                    button("上下分屏").on_press(Message::NewPane(Axis::Horizontal)),
-                    button("浮动 / 平铺").on_press(Message::Float),
-                    button("显示 / 隐藏浮窗").on_press(Message::ToggleFloats),
-                    button("放大窗格").on_press(Message::Zoom),
-                    button("关闭窗格").on_press(Message::Close),
-                    button("保存布局").on_press(Message::Save)].spacing(6).wrap(),
-                text("Ctrl + / − / 0 或 Ctrl + 滚轮缩放 · Ctrl , 设置 · Shift + 拖动选择终端文本").size(12)
-            ].spacing(8)).padding(10).style(container::rounded_box));
-        }
-        let content: Element<'_, Message> = content.into();
-        body.push(content)
-            .push(container(text(status).size(11)).padding([4, 6]))
-            .into()
+                    }),
+                text("Aa  0123456789    /    Lumen")
+                    .size(12)
+                    .color(chrome::MUTED)
+            ]
+            .spacing(8),
+        )
+        .padding(16)
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(chrome::BASE.into()),
+            border: iced::Border {
+                radius: 7.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let panes = row![
+            button(text("左右分屏").size(12))
+                .style(secondary)
+                .on_press(Message::NewPane(Axis::Vertical)),
+            button(text("上下分屏").size(12))
+                .style(secondary)
+                .on_press(Message::NewPane(Axis::Horizontal)),
+            button(text("浮动 / 平铺").size(12))
+                .style(secondary)
+                .on_press(Message::Float),
+            button(text("显示 / 隐藏浮窗").size(12))
+                .style(secondary)
+                .on_press(Message::ToggleFloats),
+            button(text("放大窗格").size(12))
+                .style(secondary)
+                .on_press(Message::Zoom),
+            button(text("关闭窗格").size(12))
+                .style(secondary)
+                .on_press(Message::Close),
+            button(text("保存布局").size(12))
+                .style(secondary)
+                .on_press(Message::Save),
+        ]
+        .spacing(8)
+        .wrap();
+        container(scrollable(
+            column![
+                header,
+                text("外观").size(12).color(chrome::ACCENT),
+                zoom,
+                font,
+                sample,
+                text("窗口与布局").size(12).color(chrome::ACCENT),
+                panes,
+                text("Ctrl + / − 调整缩放 · Ctrl 0 重置 · Esc 关闭设置")
+                    .size(11)
+                    .color(chrome::MUTED),
+            ]
+            .spacing(18),
+        ))
+        .padding(24)
+        .max_width(640)
+        .max_height(560)
+        .style(chrome::card)
+        .into()
     }
     fn pane(
         &self,
@@ -1321,17 +1488,44 @@ impl App {
         };
         let mut body = column![];
         if floating {
-            let title = format!(
-                "PowerShell {id} · PID {}",
-                p.session.as_ref().and_then(|s| s.pid).unwrap_or(0)
-            );
-            body = body.push(
-                mouse_area(
-                    container(text(title).size(12))
-                        .padding([3, 6])
-                        .width(Length::Fill),
+            let title = if p.core.application_keys {
+                "OpenCode".to_owned()
+            } else if !p.core.title.trim().is_empty() {
+                p.core.title.clone()
+            } else {
+                "终端".to_owned()
+            };
+            let title: String = title.chars().take(55).collect();
+            let drag = mouse_area(
+                container(
+                    row![
+                        text("•").size(13).color(if focused {
+                            chrome::ACCENT
+                        } else {
+                            chrome::MUTED
+                        }),
+                        text(title).size(12),
+                        text(format!("/ {id:02}")).size(10).color(chrome::MUTED),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Alignment::Center),
                 )
-                .on_press(Message::Drag(id, false)),
+                .width(Length::Fill)
+                .padding([6, 12]),
+            )
+            .on_press(Message::Drag(id, false));
+            body = body.push(
+                container(
+                    row![
+                        drag,
+                        button(text("收起").size(10))
+                            .padding([4, 10])
+                            .style(chrome::quiet)
+                            .on_press(Message::ToggleFloats)
+                    ]
+                    .align_y(iced::Alignment::Center),
+                )
+                .style(chrome::bar),
             );
         }
         body = body.push(terminal);
@@ -1339,25 +1533,25 @@ impl App {
             body = body.push(text(error).size(12).color(Color::from_rgb8(240, 150, 140)));
         }
         if floating {
-            body = body
-                .push(mouse_area(text("拖动此处缩放").size(10)).on_press(Message::Drag(id, true)));
+            body = body.push(
+                mouse_area(
+                    container(row![
+                        Space::new().width(Length::Fill),
+                        text("···").size(10).color(chrome::MUTED)
+                    ])
+                    .padding([0, 10])
+                    .height(10)
+                    .style(chrome::bar),
+                )
+                .on_press(Message::Drag(id, true)),
+            );
         }
         container(body)
             .width(width)
             .height(height)
-            .style(move |_| container::Style {
-                background: Some(Color::from_rgb8(20, 24, 27).into()),
-                border: Border {
-                    color: if focused {
-                        Color::from_rgb8(125, 177, 146)
-                    } else {
-                        Color::from_rgb8(48, 63, 57)
-                    },
-                    width: 1.,
-                    ..Default::default()
-                },
-                ..Default::default()
-            })
+            .padding(1)
+            .clip(true)
+            .style(move |_| chrome::pane(floating, focused))
             .into()
     }
     fn save_layout(&self) -> Result<(), String> {
@@ -1402,6 +1596,11 @@ impl App {
         self.active = saved.active;
         self.status = "已恢复原生布局；Shell 为新进程，编辑内容需自行保存".into();
         Ok(())
+    }
+    #[cfg(windows)]
+    pub fn settings_open_for_test(&self) -> bool {
+        assert!(self.testing);
+        self.settings_open
     }
     #[cfg(windows)]
     pub fn restart_for_test(&self) -> Self {

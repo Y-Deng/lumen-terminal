@@ -9,7 +9,7 @@ const server=http.createServer(async(req,res)=>{
   let data;try{data=JSON.parse(bytes)}catch{res.writeHead(400);res.end();return;}
   const user=data.messages?.filter(m=>m.role==='user').at(-1);
   const slow=JSON.stringify(user??{}).includes('__LUMEN_SLOW__');
-  await appendFile(log,JSON.stringify({event:'request',stream:data.stream===true,slow})+'\n');
+  await appendFile(log,JSON.stringify({event:'request',stream:data.stream===true,slow,authorized:req.headers.authorization==='Bearer local-fixture-only'})+'\n');
   if(!data.stream){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({id:'fixture',object:'chat.completion',model:'fixture',choices:[{index:0,message:{role:'assistant',content:reply},finish_reason:'stop'}],usage:{prompt_tokens:12,completion_tokens:30,total_tokens:42}}));return;}
   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
   let ended=false;res.on('close',()=>{ended=true});
