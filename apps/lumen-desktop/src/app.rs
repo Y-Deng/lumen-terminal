@@ -300,6 +300,7 @@ pub enum Message {
     DisplayZoom(i32),
     ChineseFont(String),
     TogglePreview,
+    Native(crate::preview::Event),
     PreviewSession(lumen_platform::opencode::Session),
     RefreshPreview,
     CopyPreview,
@@ -474,9 +475,10 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         self.cleanup.retain(|task| !task.is_finished());
         // Iced can deliver queued pointer/key events before the exit task runs.
-        if self.workspaces.is_empty()
-            && !matches!(message, Message::NewTab)
-            && !(matches!(message, Message::Tick) && self.smoke.is_some())
+        if !(self.preview.open
+            || !self.workspaces.is_empty()
+            || matches!(message, Message::NewTab)
+            || (matches!(message, Message::Tick) && self.smoke.is_some()))
         {
             return self.exit_when_clean();
         }
@@ -490,9 +492,12 @@ impl App {
         }
         match message {
             Message::Tick => {
-                if !self.testing || std::env::var_os("LUMEN_OPENCODE_TEST_SESSION").is_some() {
-                    self.preview.tick(&self.cwd, self.chinese_font);
-                }
+                let native_task =
+                    if !self.testing || std::env::var_os("LUMEN_OPENCODE_TEST_SESSION").is_some() {
+                        self.preview.tick(&self.cwd, self.chinese_font)
+                    } else {
+                        Task::none()
+                    };
                 let mut closed = vec![];
                 for (&id, pane) in &mut self.panes {
                     if pane
@@ -544,10 +549,28 @@ impl App {
                     self.smoke = Some(smoke);
                     return task;
                 }
+                if !self.workspaces.is_empty() || self.preview.open {
+                    return native_task;
+                }
             }
             Message::Write(id, bytes) => self.write(id, bytes),
             Message::Settings => self.settings_open = !self.settings_open,
-            Message::TogglePreview => self.preview.toggle(),
+            Message::TogglePreview => {
+                self.preview.toggle();
+                if self.preview.open {
+                    return iced::widget::operation::focus("opencode-input");
+                }
+                if self.workspaces.is_empty() {
+                    return self.update(Message::NewTab);
+                }
+            }
+            Message::Native(event) => {
+                let task = self.preview.update(event);
+                if !self.preview.open && self.workspaces.is_empty() {
+                    return Task::batch([task, self.update(Message::NewTab)]);
+                }
+                return task;
+            }
             Message::PreviewSession(session) => self.preview.select(session),
             Message::RefreshPreview => self.preview.invalidate(),
             Message::CopyPreview => return iced::clipboard::write(self.preview.source.clone()),
@@ -783,7 +806,7 @@ impl App {
             Message::Area(size) => {
                 self.area = size;
                 if self.preview.open {
-                    self.preview.width(size.width * 45. / 55. - 30.);
+                    self.preview.width(size.width - 60.);
                 }
             }
             Message::Save => match self.save_layout() {
@@ -823,7 +846,7 @@ impl App {
                 }
             }
         }
-        if self.workspaces.is_empty() {
+        if self.workspaces.is_empty() && !self.preview.open {
             self.exit_when_clean()
         } else {
             Task::none()
@@ -839,6 +862,7 @@ impl App {
         }
     }
     fn key(&mut self, event: keyboard::Event) -> Task<Message> {
+        let native_event = event.clone();
         let keyboard::Event::KeyPressed {
             key,
             modifiers,
@@ -859,12 +883,12 @@ impl App {
             Key::Character(c) => c.to_ascii_lowercase(),
             _ => String::new(),
         };
-        if modifiers.control() && c == "g" {
+        if !self.preview.open && modifiers.control() && c == "g" {
             self.locked = !self.locked;
             self.mode = ' ';
             return Task::none();
         }
-        if !self.locked {
+        if !self.locked || self.preview.open {
             if modifiers.control() && !modifiers.alt() {
                 match c.as_str() {
                     "+" | "=" => return self.update(Message::DisplayZoom(1)),
@@ -880,6 +904,9 @@ impl App {
                     self.settings_open = false;
                 }
                 return Task::none();
+            }
+            if self.preview.open {
+                return self.preview.key(native_event);
             }
             if modifiers.control() && modifiers.shift() {
                 match c.as_str() {
@@ -1042,7 +1069,7 @@ impl App {
         ])
     }
     pub fn view(&self) -> Element<'_, Message> {
-        if self.workspaces.is_empty() {
+        if self.workspaces.is_empty() && !self.preview.open {
             return Space::new().into();
         }
         let mut tabs = row![].spacing(2);
@@ -1065,9 +1092,13 @@ impl App {
                 ))
                 .width(Length::Fill),
             button("+").padding([2, 8]).on_press(Message::NewTab),
-            button("回复预览")
-                .padding([2, 8])
-                .on_press(Message::TogglePreview),
+            button(if self.preview.open {
+                "终端"
+            } else {
+                "OpenCode"
+            })
+            .padding([2, 8])
+            .on_press(Message::TogglePreview),
             button("设置").padding([2, 8]).on_press(Message::Settings)
         ];
         let content = responsive(|size| {
@@ -1155,10 +1186,14 @@ impl App {
             }
             .to_string()
         };
-        let status = format!(
+        let status = if self.preview.open {
+            "OPENCODE   /help 命令 · Ctrl Shift R 返回终端 · Ctrl , 设置 · Ctrl + / − 缩放".into()
+        } else {
+            format!(
             "{mode}   Ctrl P 窗格 · Ctrl T 标签 · Ctrl N 缩放 · Alt F 浮窗 · Ctrl G 透传  |  {}",
             self.status
-        );
+        )
+        };
         let mut body = column![tabs];
         if self.settings_open {
             body=body.push(container(column![
@@ -1185,14 +1220,25 @@ impl App {
                 text("Ctrl + / − / 0 或 Ctrl + 滚轮缩放 · Ctrl , 设置 · Shift + 拖动选择终端文本").size(12)
             ].spacing(8)).padding(10).style(container::rounded_box));
         }
-        let content: Element<'_, Message> = if self.preview.open {
-            row![
-                container(content).width(Length::FillPortion(55)),
-                container(self.preview.view()).width(Length::FillPortion(45))
-            ]
-            .spacing(4)
-            .height(Length::Fill)
+        let content: Element<'_, Message> = if self.preview.open && self.confirm.is_some() {
+            container(
+                column![
+                    text("关闭 Lumen 将结束终端进程。OpenCode 会话保留在服务中。"),
+                    row![
+                        button("关闭 / Enter").on_press(Message::ConfirmClose(true)),
+                        button("取消 / Esc").on_press(Message::ConfirmClose(false))
+                    ]
+                    .spacing(12)
+                ]
+                .spacing(16),
+            )
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
             .into()
+        } else if self.preview.open {
+            iced::widget::sensor(self.preview.view())
+                .on_resize(|size| Message::Native(crate::preview::Event::Width(size.width - 64.)))
+                .into()
         } else {
             content.into()
         };

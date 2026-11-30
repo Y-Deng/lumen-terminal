@@ -1,4 +1,69 @@
-# EVIDENCE — 标题公式、字体选择与 OpenCode 富文本预览
+# EVIDENCE — 全宽原生 OpenCode 客户端
+
+所有 N 系列路径相对本仓库根目录，日期 2026-11-30，Windows x64 / PowerShell / Rust stable 1.91.1。
+
+## N1 — 基线、构建与失败记录
+
+基线 `1256df9fe6ee6dada4efba1980cf45f7065d6a24`，分支 `feature/native-opencode`，版本 `0.9.0-dev.4`。
+使用 `RUSTUP_TOOLCHAIN=stable`、`CARGO_TARGET_DIR=native/target`、
+`TEMP/TMP=../../work/workspace-test-temp`、`CARGO_INCREMENTAL=0`。
+
+- `cargo check --workspace --locked --offline -j4`：check1/2/3 日志退出 0；文件为 `../../work/native-opencode-check*.log`。
+- `cargo test --workspace --offline --locked -j4`：110 项普通测试通过，`../../work/native-opencode-unit.log`，退出 0；之后小修改由 N3 verify 重跑。
+- 严格 `cargo clippy --workspace --all-targets --offline --locked -j4 -- -D warnings`：
+  `native-opencode-clippy.log`、`clippy2.log` 失败（退出 1，布尔条件和测试默认初始化警告），
+  修复后 `../../work/native-opencode-clippy3.log` 退出 0。
+- `cargo build --workspace --release --offline --locked -j4`：`../../work/native-opencode-build.log` 退出 0。
+- 最初大补丁的同路径删除/新增被工具原子拒绝，拆分后成功；首次 fmt 的缺括号语法错误已修复。
+- 一次未设置隔离 XDG 的 CLI help 因宿主日志写入权限失败；后续命令均使用测试目录，未更改宿主配置。
+
+## N2 — 实际 OpenCode API 与原生输入链路
+
+测试 CLI：本机 `@opencode/cli` 的 OpenCode 2.4.3。实际服务监听 `127.0.0.1:41966`；
+模型 `lumen-fixture/fixture` 指向 `127.0.0.1:41967/v1`，由 `tests/opencode/provider.mjs` 返回固定消息。
+测试 XDG、项目、数据库均在 `../../work/native-opencode-test`；不调用真实模型、不修改真实会话。
+配置与服务日志留在该本地工作目录。服务日志包含临时认证信息，不复制进仓库或发行包。
+
+命令：`cargo test --offline --locked -p lumen-platform live_native_client -- --ignored --nocapture`。
+
+- api1：退出 101，新会话尚未显式选模型导致断言失败；改为先选择并读取确认 fixture 模型。
+- api2：退出 101，测试未设置 ask 权限规则，未产生待确认请求；后续在隔离会话显式设置。
+- api3：退出 101，`partial_observed=false`。证据说明 list 接口未给出逐字增量，不能宣称流式 GUI 已完成。
+- api4：退出 101，测试误将创建权限请求的返回 `ask` 当作最终 `deny`；改为检查显式回复后待确认项消失。
+- api5：退出 0，完整通过新建、模型/代理、幂等发送（用户消息仅一条）、最终回复匹配、表单回答、权限拒绝、中断。
+  `../../work/native-opencode-api5.log`。`../../work/native-opencode-provider.jsonl` 记录 slow 请求 cancelled；
+  中断后 time.idle >= time.busy。随后完成一条用于 GUI 的回复。
+- `cargo test --offline --locked -p lumen-iced live_native_composer_to_reply -- --ignored --nocapture`：退出 0，
+  `../../work/native-opencode-composer1.log`。验证原生事件分发、带换行输入、输入清空和历史恢复、实际 API 消息和富文本纹理。
+  这是界面状态/渲染链路测试，不等于物理键盘或 IME 验收。
+
+## N3 — Windows 最终验收
+
+- r1：`../../work/native-opencode-smoke1.log`，wrapper 退出 1，应用退出码 0，但 result.failure 非空，
+  仅 42 项通过。popup-normal 在公式准备阶段失败（Expected two real math slots）；加入最多 8 秒的实际就绪等待，
+  不改变后续弹窗稳定性断言。r1 不可作为最终交付。
+- r2：`../../work/native-opencode-smoke2.log`，wrapper 退出 1，应用退出码 0，113 项通过后 stage 95 超时。
+  PDF page1 截图空白（coloredPixels=0），最终状态有 1 个公式图像、0 渲染错误。不得据此宣称 PDF 通过。
+  普通/Zen popup 报告已通过，均 layoutClears=0、forcedRedraws=0。verify 因 GUI 失败主动拒绝运行，退出 1。
+  为 PDF 首帧加入最多 8 秒的后续截图检查，保留原始红/绿像素阈值和总超时。r2 不可作为最终交付。
+- build2/build3 均退出 0；对应日志 `../../work/native-opencode-build2.log`、`native-opencode-build3.log`。
+  r3 的窗口/verify 验收进行中；不得将已启动的命令视为通过。
+
+## N4 — 运行包
+
+`node platforms/windows/package.mjs ../Lumen-Iced-0.9.0-dev.3-windows-x64-r5 ../Lumen-Iced-0.9.0-dev.4-windows-x64-r1 native/target/release/lumen-iced.exe`
+退出 0，`../../work/native-opencode-package.log`；8586 个初始清单文件。
+EXE SHA-256 `e82effa09a4e9bf6df0b31fb9488bd8ee23d95bf0e2954fb62bee768f6c56d2a`。
+上述 r1 包未通过完整 GUI 验收，不是最终交付。r2 EXE 为 `074fb7f8de71223c3628360146ff4afed96b96b702bfdfb8c1520d4627f90005`，
+同样保留为失败测试候选。封包和 ZIP 内文件哈希核验尚未完成。
+
+## N5 — 版本与备份
+
+分支已创建，源码提交、bundle/ZIP 和恢复核验进行中。本轮没有 GitHub 推送。
+
+---
+
+# 历史证据 — dev.3 及之前版本（本轮不重复声称这些旧结果）
 
 ## R1 — 环境、基线和构建（2026-11-30）
 

@@ -1,4 +1,4 @@
-# 原生回复预览 $E=mc^2$
+# 原生对话 $E=mc^2$
 
 保留终端键盘操作，使用 GUI 排版。English words keep their spaces.
 行内公式 $\frac{a+b}{c}$ 和 \(\alpha+\beta\) 可以直接阅读。
@@ -17,4 +17,4 @@ $$
 println!("Hello, Lumen!");
 ```
 
-输入、历史和审批仍在左侧 OpenCode 中完成。
+输入、历史和审批都在本界面中完成。

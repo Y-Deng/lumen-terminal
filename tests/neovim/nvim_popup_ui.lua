@@ -8,6 +8,7 @@ local passed,menu,initial,coordinates,source,target={},{},nil,nil,nil,nil
 local original_clear,original_redraw=vim.api.nvim_buf_clear_namespace,vim.api.nvim__redraw
 local changes,redraws=0,0
 local last_frame,frame_count=nil,0
+local ready_deadline
 local original_send=vim.api.nvim_ui_send
 vim.api.nvim_ui_send=function(data)
   local encoded=data:match('777;lumen;(.-)\7')
@@ -44,6 +45,11 @@ end
 local steps={}
 local function later(n)
   vim.defer_fn(function()
+    -- Rendering is asynchronous. Only the setup stage may wait; all popup
+    -- stability assertions retain their original fixed-step behavior.
+    if n==2 and ready_deadline and vim.uv.hrtime()<ready_deadline then
+      if #marks()[1]~=2 or #slots()<=10 then later(n);return end
+    end
     local ok,err=pcall(steps[n])
     if not ok then finish(tostring(err)) elseif n<#steps then later(n+1) else finish() end
   end,450)
@@ -60,10 +66,11 @@ steps[1]=function()
   vim.api.nvim_buf_set_lines(buf,0,-1,false,source)
   vim.bo[buf].filetype="tex";vim.bo[buf].modified=false
   vim.api.nvim_win_set_cursor(win,{1,0})
+  ready_deadline=vim.uv.hrtime()+8e9
 end
 steps[2]=function()
   initial=marks();coordinates=slots()
-  assert(#initial[1]==2 and #coordinates>10,"Expected two real math slots")
+  assert(#initial[1]==2 and #coordinates>10,"Expected two real math slots; marks="..#initial[1]..", cells="..#coordinates)
   assert(initial[1][1][4].virt_text[1][1]~=" [math] ","First formula must start inline to test popup-induced fallback")
   target=coordinates[1]
   vim.api.nvim_buf_clear_namespace=function(b,n,...)

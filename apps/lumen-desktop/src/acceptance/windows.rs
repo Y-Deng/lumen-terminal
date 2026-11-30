@@ -465,7 +465,7 @@ impl Smoke {
                 {
                     return self.finish(app, Some("Wrong OpenCode source".into()));
                 }
-                self.pass(if std::env::var_os("LUMEN_OPENCODE_TEST_SESSION").is_some(){"Actual OpenCode v2 API reply renders heading math, inline math, table and code beside the live terminal"}else{"Fixture reply renders heading math, inline math, table and code beside the live terminal"});
+                self.pass(if std::env::var_os("LUMEN_OPENCODE_TEST_SESSION").is_some(){"Actual OpenCode v2 API reply renders heading math, inline math, table and code in the full-width native client"}else{"Fixture reply renders heading math, inline math, table and code in the full-width native client"});
                 self.stage = 233;
                 self.since = Instant::now();
             }
@@ -478,7 +478,9 @@ impl Smoke {
             234 if delay => {
                 let _ = app.update(Message::TogglePreview);
                 let _ = app.update(Message::ChineseFont(String::new()));
-                self.pass("Closing the companion preview leaves Neovim and its process running");
+                self.pass(
+                    "Leaving the full-width native client leaves Neovim and its process running",
+                );
                 let _ = app.update(Message::Write(1, b":edit probe.txt\ri".to_vec()));
                 self.stage = 114;
                 self.since = Instant::now();
@@ -2031,6 +2033,18 @@ impl Smoke {
                 );
                 let _ = app.update(Message::Write(1, b"\x1b[6~".to_vec()));
                 self.next();
+            }
+            95 if delay
+                && self.since.elapsed() < Duration::from_secs(8)
+                && self
+                    .last_png_capture
+                    .is_none_or(|t| t.elapsed() > Duration::from_millis(500)) =>
+            {
+                // Decoding a 2048 px PDF does not guarantee its texture has
+                // reached the next presented frame. Recheck actual pixels,
+                // retaining both the color thresholds and stage timeout.
+                self.last_png_capture = Some(Instant::now());
+                return self.capture("32-neovim-pdf-page1.png");
             }
             96 if self.since.elapsed() > Duration::from_secs(2)
                 && text.contains("Page 2/2")

@@ -1,4 +1,41 @@
-# HANDOFF — 标题公式、字体选择与 OpenCode 富文本预览
+# HANDOFF — 全宽原生 OpenCode 客户端
+
+## 当前启动提示词（2026-11-30）
+
+> 在 `C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal` 继续 Lumen。
+> 当前分支 `feature/native-opencode`，版本 `0.9.0-dev.4`，起点 `1256df9`。先读 Git 状态及四份文档 N 系列。
+> 用户已取消 dev.3 侧栏：必须保留全宽原生对话和终端式键盘输入；不要恢复终端加侧栏。
+> 入口 `apps/lumen-desktop/src/preview.rs`（名字保留但已是原生客户端）、app.rs/main.rs，
+> `crates/lumen-platform/src/opencode.rs`、`crates/lumen-media/src/document.rs`。
+> `Lumen-OpenCode.cmd` 或 `--opencode` 打开，Enter 发送、Shift+Enter 换行、/new、/sessions、/model、/agent、/stop。
+> 保留旧版 0.8.1/dev.2/dev.3、论文和宿主配置；不要测试真实用户会话或使用真实模型账户。
+> 当前接口轮询只在文本块完成后得到正文，逐字 SSE 未实现。优先实现独立事件订阅、正确重连/去重与最终消息校准，
+> 再处理完整工具详情、历史分页、附件和条件表单。保留权限请求显式确认，禁止默认自动允许。
+> 启动前检查 N3–N5：若有未完成项，先完成当前发行验证和本地备份；没有新的推送授权不要上传。
+> Windows 候选运行包位于 `../Lumen-Iced-0.9.0-dev.4-windows-x64-r3`；r1/r2 失败记录已保留，不能交付。
+> 实际交付是否通过以 EVIDENCE N3–N5 为准。
+> 当前测试是内部事件、真实 PTY/Iced/wgpu 和隔离模拟模型；不能声称物理键盘、IME、真实模型、Linux/macOS 都通过。
+
+### 恢复测试环境
+
+构建环境见 N1。现有本地测试项目 `../../work/native-opencode-test/project`。
+隔离环境设置 XDG_DATA_HOME/CACHE_HOME/CONFIG_HOME/STATE_HOME 为 `../../work/native-opencode-test` 下的
+data/cache/config/state。配置文件为 `config/opencode/opencode.json`，模型固定 lumen-fixture/fixture，
+package `@opencode/ai/providers/openai-compatible`，baseURL `http://127.0.0.1:41967/v1`，encoding `none`，
+env 名称 `LUMEN_FIXTURE_KEY`；它仅为本地假模型占位，不是凭证。
+
+1. 设置 `$env:LUMEN_FIXTURE_KEY='local-fixture-only'`（仅本地占位），运行 `node tests/opencode/provider.mjs 41967 ../../work/native-opencode-provider.jsonl`。
+2. 在隔离 XDG 环境运行 `opencode serve --hostname 127.0.0.1 --port 41966`，服务日志仅保留本地；从本地日志读取临时认证值到环境变量，不输出/提交该值。
+3. 设置 `LUMEN_OPENCODE_SERVER=http://127.0.0.1:41966` 和 `LUMEN_NATIVE_TEST_DIR` 为上述绝对项目目录。
+4. 先运行 N2 的平台 API 测试，生成 project/acceptance-session.txt；再运行 GUI composer 测试。
+5. `LUMEN_OPENCODE_TEST_SESSION` 从 acceptance-session.txt 读取，使用 smoke/verify/seal 脚本验收新包。
+
+新建包和证据目录，不能覆盖旧发行物。备份脚本 `node tools/backup-source.mjs HEAD` 要求工作区干净；
+恢复到新的镜像目录后检查 fsck、当前分支提交和 iced-v0.8.1。不要将带认证信息的 server 日志打入包。
+
+---
+
+# 历史交接 — dev.3（以下旧启动提示词已失效，不执行其侧栏要求）
 
 ## 当前交接（2026-11-30）
 

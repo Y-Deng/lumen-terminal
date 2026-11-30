@@ -1,12 +1,12 @@
 # Lumen — shared native terminal workspace
 
-**`main` 是 Windows、macOS 和 Linux 的共同开发起点。** 本分支 `feature/rich-preview-fonts` 为 Windows `0.9.0-dev.3`：增加 Markdown 标题公式、可切换的安装中文字体，以及保留 TUI 操作的 OpenCode 原生回复预览栏。OpenCode 适配本机 v2 API，本轮实测版本为 2.4.3；不宣称任意 CLI 自动 GUI 化。用法见 [USAGE](docs/USAGE.md)，当前验收见 [STATUS](STATUS.md) 和 [EVIDENCE R1 起](EVIDENCE.md)。Windows 0.8.1 稳定源码保留在 [`iced-v0.8.1`](https://github.com/Y-Deng/lumen-terminal/tree/iced-v0.8.1)，0.9.0-dev.2 运行包也独立保留。本轮没有推送此分支。
+**`main` 是 Windows、macOS 和 Linux 的共同开发起点。** 本分支 `feature/native-opencode` 为 Windows `0.9.0-dev.4`：OpenCode 使用全宽原生对话界面，提供终端式输入和命令，公式、表格、标题和代码直接显示在消息中。双击 `Lumen-OpenCode.cmd` 进入，`Ctrl + Shift + R` 切回原有终端。用法和边界见 [USAGE](docs/USAGE.md)，实际验收见 [STATUS](STATUS.md) 与 [EVIDENCE](EVIDENCE.md)。Windows 0.8.1 稳定源码及 dev.2/dev.3 包继续保留。本轮没有推送此分支。
 
 ## 各平台验证状态
 
-2026-11-30 本分支 Windows r5 已通过 136 项窗口检查、104 项 Rust 测试、Clippy、
-Lua/LazyVim、OpenCode 2.4.3 只读回复接口，以及 5 轮共 60 个终端启动/退出回归。
-物理键鼠、中文 IME、真实模型流式以及本轮 Linux/macOS 尚未验证。
+当前原生客户端适配 OpenCode 2.4.3 的 v2 API；发送、模型/代理选择、中断、权限确认和基本问题回答
+已通过隔离服务及本地模拟模型测试。回复在文本块完成后更新，尚未接入逐字 SSE 流式。
+Windows 最终打包验收进度见四份任务文档。物理键鼠、中文 IME、真实模型账户及本轮 Linux/macOS 未验证。
 
 下表记录 2026-11-02 共享工作区的验收范围。Windows 桌面实测对应代码提交 `e3504c4`，各平台的 CI 结果见 [PR #2 检查记录](https://github.com/Y-Deng/lumen-terminal/pull/2/checks)。[Windows 测试记录](EVIDENCE.md)
 

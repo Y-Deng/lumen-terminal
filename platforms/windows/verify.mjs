@@ -85,9 +85,12 @@ if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during v
 const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked','--offline','--workspace','-j','4','isolated_opencode_input','--','--ignored','--nocapture'],{LUMEN_PROBE_RUNTIME:runtime,LUMEN_PROBE_DIR:join(evidence,'opencode')}) : '';
 const companion=process.env.LUMEN_OPENCODE_TEST_SESSION ? run('cargo',['test','--locked','--offline','-p','lumen-platform','live_v2_read_only_preview','--','--ignored','--nocapture']) : '';
 if(companion)await writeFile(join(evidence,'opencode-companion.log'),companion);
+const native=process.env.LUMEN_NATIVE_TEST_DIR ? run('cargo',['test','--locked','--offline','--workspace','-j','4','live_native_','--','--ignored','--nocapture','--test-threads=1']) : '';
+if(native)await writeFile(join(evidence,'opencode-native.log'),native);
 const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,sparseLineHeight:true,errorRecovery:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
 if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
 summary.opencodeCompanion=!!companion;
+summary.opencodeNative=!!native;
 summary.startupHandshake=true;
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));

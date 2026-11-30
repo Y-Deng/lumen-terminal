@@ -25,6 +25,7 @@ const pluginInventory=JSON.parse(await readFile(join(plugins,'inventory.json'),'
 if(pluginInventory.length!==34)throw Error('Run prepare-lazy.mjs before packaging');
 await mkdir(destination); // no recursive overwrite
 await cp(exe,join(destination,'Lumen-Iced.exe'),{errorOnExist:true,force:false});
+await writeFile(join(destination,'Lumen-OpenCode.cmd'),'@echo off\r\nstart "" "%~dp0Lumen-Iced.exe" --opencode %*\r\n');
 for(const folder of ['bin','conpty','nvim','yazi','integrations','third-party'])await cp(join(source,folder),join(destination,folder),{recursive:true,errorOnExist:true,force:false});
 // Only the NEW native package receives the isolated native math integration.
 await cp(join(root,'integrations/nvim'),join(destination,'integrations/nvim'),{recursive:true,force:true});
