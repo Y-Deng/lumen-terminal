@@ -1,3 +1,45 @@
+# EVIDENCE — Alt+F 修复（A 系列）
+
+2026-11-30，Windows x64，Rust stable 1.91.1；本轮从 dev.6 的 f6cafd9 开始。
+路径相对本仓库根目录。下方 Q 系列为 dev.6 历史结果，本轮未据此宣称新程序通过。
+
+## A1 — 定位与回归
+
+- App::key 的 application_keys/locked 分支使 Alt+F 被转发给 Lcode；ToggleFloats 未清除 zoom，
+  而 view 优先展示 zoom 窗格。修复位于 apps/lumen-desktop/src/app.rs。
+- 新增两项测试，修复前命令 cargo test --locked --offline -p lumen-iced alt_f_ -j4 退出 101，
+  两项失败；日志 ../../work/altf-before.log。分别暴露最大化残留和窗格按键模式残留。
+- 首次修复构建因 GUI 测试读取 App 私有成员而编译失败（退出 101，../../work/altf-after.log）；
+  改用现有公开工作区状态，未扩大生产 API。
+- 最终同一测试命令退出 0，2 pass/0 fail；../../work/altf-after-final.log。
+  包含 Shell/应用/透传组合、最大化、仅剩浮窗、关闭框、设置、Ctrl/Logo 修饰键、Ctrl+P 交接。
+- Cargo.lock 仅四个工作区包由 dev.6 更新为 dev.7；第三方依赖未变。
+
+## A2 — 构建和运行
+
+- cargo build --workspace --release --offline --locked -j4 退出 0，../../work/altf-build.log。
+- node platforms/windows/lcode-smoke.mjs ../Lumen-Iced-0.9.0-dev.7-windows-x64/Lumen-Iced.exe ../Lumen-Iced-0.9.0-dev.7-windows-x64 ../../work/altf-lcode
+  退出 0，20 项通过，failure=null；包含真实 OpenCode TUI/ConPTY/wgpu，使用本地假模型和内部按键事件。
+- 已查看 ../../work/altf-lcode/lcode-altf-hidden.png：浮窗收起，Shell 露出；lcode-altf-restored.png：同一 PID 的 Lcode
+  恢复，公式、表格、图片仍显示。测试还验证 Ctrl+P 菜单、缩放、滚动及退出清理；不是物理键盘验收。
+- ../../work/altf-adapter/result.json：真实 OpenTUI 组件 70 pass/0 fail、限定类型检查通过；工具进程
+  SHA256 a721ece73ddc82319437af6eb8dd5f95d1744e21af5aafac1fe4b744db72e247。
+- ../../work/altf-corpus/result.json：最终 helper 的 36/36 公式语料通过（重新运行，未沿用旧 helper 的结果）。
+- 既有 GUI 和统一 verify 待最终结果。
+
+## A3 — 发行物和旧版
+
+- ../../work/altf-preserved.json 核对 dev.6 标签、EXE 和 ZIP 与上一轮 final-identity 相同，0.8.1 标签未变。
+- 新发行物与逐项 ZIP 核验待完成。
+
+## A4 — 源码版本和备份
+
+待本地提交与独立恢复验证；未推送 GitHub。
+
+---
+
+# 历史记录：dev.6 清晰度与公式（本轮修改之前）
+
 # EVIDENCE — Lcode 渲染质量（Q 系列）
 
 日期 2026-11-30（Asia/Shanghai），本机 Windows x64，Rust stable 1.91.1，Bun 1.4.4，Iced/wgpu + ConPTY。

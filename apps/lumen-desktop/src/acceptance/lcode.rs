@@ -218,8 +218,49 @@ impl Smoke {
             }
             13 if self.since.elapsed() > Duration::from_secs(3) && images > 0 => {
                 self.pass("Moving the running TUI to a floating pane preserves images and process");
-                self.next();
+                self.stage = 50;
+                self.since = Instant::now();
                 return self.capture("lcode-05-floating.png");
+            }
+            50 if delay => {
+                let _ = app.update(Message::Zoom);
+                self.next();
+            }
+            51 if self.since.elapsed() > Duration::from_secs(3) && images > 0 => {
+                Self::key(app, "f", iced::keyboard::Modifiers::ALT);
+                if app.workspaces[app.active].show_floats
+                    || app.workspaces[app.active].focus == Some(1)
+                {
+                    return self.finish(
+                        app,
+                        Some("Alt F did not hide the maximized Lcode float".into()),
+                    );
+                }
+                self.pass("Alt F hides the maximized running Lcode float without Ctrl G and focuses the tiled shell");
+                self.next();
+                return self.capture("lcode-altf-hidden.png");
+            }
+            52 if delay => {
+                Self::key(app, "f", iced::keyboard::Modifiers::ALT);
+                self.next();
+            }
+            53 if self.since.elapsed() > Duration::from_secs(3) && images > 0 => {
+                if !app.workspaces[app.active].show_floats
+                    || app.workspaces[app.active].focus != Some(1)
+                    || app.panes[&1].session.as_ref().and_then(|s| s.pid) != self.pid
+                    || !app.panes[&1].core.application_keys
+                {
+                    return self.finish(
+                        app,
+                        Some("Alt F failed to restore the same live Lcode float".into()),
+                    );
+                }
+                self.pass(
+                    "Alt F restores the same Lcode float, shell PID and rich images after hiding",
+                );
+                self.stage = 14;
+                self.since = Instant::now();
+                return self.capture("lcode-altf-restored.png");
             }
             14 if delay => {
                 let _ = app.update(Message::DisplayZoom(1));

@@ -30,6 +30,109 @@ pub struct Pane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn key(app: &mut App, character: &str, modifiers: keyboard::Modifiers) {
+        let _ = app.key(keyboard::Event::KeyPressed {
+            key: Key::Character(character.into()),
+            modified_key: Key::Character(character.into()),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        });
+    }
+    #[test]
+    fn alt_f_toggles_floats_in_application_and_passthrough_modes_without_losing_panes() {
+        for application in [false, true] {
+            for locked in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = App::new(
+                    dir.path().into(),
+                    dir.path().into(),
+                    dir.path().join("layout.json"),
+                    true,
+                );
+                app.locked = locked;
+                app.panes.get_mut(&1).unwrap().core.application_keys = application;
+                app.zoom = Some(1);
+                key(&mut app, "f", keyboard::Modifiers::ALT);
+                assert!(
+                    app.workspace().focused_float(),
+                    "application={application}, locked={locked}"
+                );
+                assert!(app.zoom.is_none());
+                let float = app.focus().unwrap();
+                let core = &mut app.panes.get_mut(&float).unwrap().core;
+                core.application_keys = application;
+                core.feed(b"SAVED_FLOAT");
+                app.zoom = Some(float);
+                key(&mut app, "f", keyboard::Modifiers::ALT);
+                assert!(!app.workspace().show_floats);
+                assert_eq!(app.focus(), Some(1));
+                assert!(
+                    app.zoom.is_none(),
+                    "Hidden float must not remain in the zoom layer"
+                );
+                key(
+                    &mut app,
+                    "F",
+                    keyboard::Modifiers::ALT | keyboard::Modifiers::SHIFT,
+                );
+                assert!(app.workspace().focused_float());
+                assert_eq!(app.focus(), Some(float));
+                assert_eq!(app.panes.len(), 2);
+                assert!(app.panes[&float].core.plain_text().contains("SAVED_FLOAT"));
+                // The menu action must also dismiss zoom, independently of key dispatch.
+                app.zoom = Some(float);
+                let _ = app.update(Message::ToggleFloats);
+                assert!(app.zoom.is_none());
+                app.remove(1);
+                key(&mut app, "f", keyboard::Modifiers::ALT);
+                assert_eq!(app.focus(), Some(float));
+                key(&mut app, "f", keyboard::Modifiers::ALT);
+                assert!(app.focus().is_none());
+                key(&mut app, "f", keyboard::Modifiers::ALT);
+                assert_eq!(app.focus(), Some(float));
+                assert_eq!(app.panes.len(), 1);
+            }
+        }
+    }
+    #[test]
+    fn alt_f_respects_dialogs_settings_and_extra_modifiers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            dir.path().into(),
+            dir.path().into(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        app.panes.get_mut(&1).unwrap().core.application_keys = true;
+        for modifier in [keyboard::Modifiers::CTRL, keyboard::Modifiers::LOGO] {
+            key(&mut app, "f", keyboard::Modifiers::ALT | modifier);
+            assert!(app.workspace().floats.is_empty());
+        }
+        app.confirm = Some(CloseTarget::Pane(1));
+        key(&mut app, "f", keyboard::Modifiers::ALT);
+        assert!(app.workspace().floats.is_empty());
+        app.confirm = None;
+        app.settings_open = true;
+        key(&mut app, "f", keyboard::Modifiers::ALT);
+        assert!(app.workspace().floats.is_empty());
+        app.settings_open = false;
+        key(&mut app, "p", keyboard::Modifiers::CTRL);
+        assert_eq!(app.mode, ' ', "OpenCode retains Ctrl P");
+        key(&mut app, "g", keyboard::Modifiers::CTRL);
+        key(&mut app, "p", keyboard::Modifiers::CTRL);
+        assert_eq!(app.mode, 'p', "Explicit Lumen mode still works");
+        key(&mut app, "f", keyboard::Modifiers::ALT);
+        assert!(app.workspace().focused_float());
+        assert_eq!(
+            app.mode, ' ',
+            "Pane modes must not leak across a float toggle"
+        );
+    }
     #[test]
     fn empty_tabs_are_removed_without_retargeting_focus_or_confirmation() {
         let dir = tempfile::tempdir().unwrap();
@@ -678,6 +781,8 @@ impl App {
                 }
             }
             Message::ToggleFloats => {
+                // A zoomed pane otherwise bypasses the floating visibility layer.
+                self.zoom = None;
                 let w = &mut self.workspaces[self.active];
                 if w.floats.is_empty() {
                     if self.panes.len() < MAX_PANES {
@@ -852,6 +957,17 @@ impl App {
             self.mode = ' ';
             return Task::none();
         }
+        // Keep a direct way back to the shell even when a floating application
+        // owns the other shortcuts, or no tiled pane remains underneath it.
+        if !self.settings_open
+            && modifiers.alt()
+            && !modifiers.control()
+            && !modifiers.logo()
+            && c == "f"
+        {
+            self.mode = ' ';
+            return self.update(Message::ToggleFloats);
+        }
         let application_keys = self
             .focus()
             .and_then(|id| self.panes.get(&id))
@@ -911,7 +1027,6 @@ impl App {
                 };
                 match direction {
                     "n" => return self.update(Message::NewPane(Axis::Vertical)),
-                    "f" => return self.update(Message::ToggleFloats),
                     "h" | "j" | "k" | "l" => {
                         return self
                             .focus()
@@ -1148,7 +1263,8 @@ impl App {
             .to_string()
         };
         let status = if application_keys && !self.locked {
-            "OpenCode · Ctrl P 命令菜单 · Ctrl G 切换 Lumen 窗格快捷键".into()
+            "OpenCode · Ctrl P 命令菜单 · Alt F 收起 / 显示浮窗 · Ctrl G 切换 Lumen 窗格快捷键"
+                .into()
         } else {
             format!("{mode}   Ctrl P 窗格 · Ctrl T 标签 · Ctrl N 缩放 · Alt F 浮窗 · Ctrl G 透传  |  {}",self.status)
         };
