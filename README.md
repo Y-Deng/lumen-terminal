@@ -6,7 +6,8 @@
 
 当前原生客户端适配 OpenCode 2.4.3 的 v2 API；发送、模型/代理选择、中断、权限确认和基本问题回答
 已通过隔离服务及本地模拟模型测试。回复在文本块完成后更新，尚未接入逐字 SSE 流式。
-Windows 最终打包验收进度见四份任务文档。物理键鼠、中文 IME、真实模型账户及本轮 Linux/macOS 未验证。
+Windows r3 已通过 136 项真实窗口检查、110 项 Rust 测试、Clippy、Lua/LazyVim 和 60 个终端启动/退出回归。
+最终包及哈希见四份任务文档。物理键鼠、中文 IME、真实模型账户及本轮 Linux/macOS 未验证。
 
 下表记录 2026-11-02 共享工作区的验收范围。Windows 桌面实测对应代码提交 `e3504c4`，各平台的 CI 结果见 [PR #2 检查记录](https://github.com/Y-Deng/lumen-terminal/pull/2/checks)。[Windows 测试记录](EVIDENCE.md)
 

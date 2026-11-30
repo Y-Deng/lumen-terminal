@@ -47,7 +47,28 @@
   普通/Zen popup 报告已通过，均 layoutClears=0、forcedRedraws=0。verify 因 GUI 失败主动拒绝运行，退出 1。
   为 PDF 首帧加入最多 8 秒的后续截图检查，保留原始红/绿像素阈值和总超时。r2 不可作为最终交付。
 - build2/build3 均退出 0；对应日志 `../../work/native-opencode-build2.log`、`native-opencode-build3.log`。
-  r3 的窗口/verify 验收进行中；不得将已启动的命令视为通过。
+  r3 最终验收如下，不把前两次失败候选视为通过。
+
+最终对象 `../Lumen-Iced-0.9.0-dev.4-windows-x64-r3`：
+
+```powershell
+node platforms/windows/smoke.mjs ../Lumen-Iced-0.9.0-dev.4-windows-x64-r3/Lumen-Iced.exe ../Lumen-Iced-0.9.0-dev.4-windows-x64-r3 ../../work/native-opencode-gui-r3
+node platforms/windows/verify.mjs ../Lumen-Iced-0.9.0-dev.4-windows-x64-r3/Lumen-Iced.exe ../Lumen-Iced-0.9.0-dev.4-windows-x64-r3 ../../work/native-opencode-gui-r3
+```
+
+- 两条命令均退出 0，日志 `../../work/native-opencode-smoke3.log`、`native-opencode-verify3.log`。
+- result.json：136 项真实 PTY/Iced/wgpu 窗口检查通过，failure=null，退出 0。
+  实际检查截图 `84-opencode-preview.png` 为全宽原生客户端，`32-neovim-pdf-page1.png` 有完整红色第一页。
+  GIF/PDF/公式/菜单/分屏/浮窗/退出断言全部通过。GUI split/media-pane 退出耗时 79/59 ms。
+- verification.json：110 项 Rust 普通测试、严格 Clippy、Lua/LazyVim、5 轮共 60 个终端首命令和清理均通过。
+  独立实际 shell split/float/last 退出约 49.64/49.33/27.03 ms，均小于 750 ms。
+- opencode-native.log：原生 composer 与平台 API 两项 ignored 集成测试通过；opencode-companion.log
+  是沿用名称的 v2 只读接口测试，不表示仍有侧栏。opencodeTui=false：本轮没有重跑原 TUI 输入探针。
+- `node tools/check-architecture.mjs` 退出 0，`../../work/native-opencode-architecture.log`。
+- 已测源码指纹 `45f72cd1f5d5c63980e1795a96ce10d0328ecddf5d696255febb4417bb24f284`，
+  EXE SHA-256 `da5ce1e6edf5b43873c02871b40de1d1ff70fb4ac2d220f240131ce85dcdc550`，与 r3 清单一致。
+
+边界：窗口输入使用内部事件，API 使用本地模拟模型；不是物理键鼠/IME、真实模型账户或 Linux/macOS 验收。
 
 ## N4 — 运行包
 
@@ -55,11 +76,42 @@
 退出 0，`../../work/native-opencode-package.log`；8586 个初始清单文件。
 EXE SHA-256 `e82effa09a4e9bf6df0b31fb9488bd8ee23d95bf0e2954fb62bee768f6c56d2a`。
 上述 r1 包未通过完整 GUI 验收，不是最终交付。r2 EXE 为 `074fb7f8de71223c3628360146ff4afed96b96b702bfdfb8c1520d4627f90005`，
-同样保留为失败测试候选。封包和 ZIP 内文件哈希核验尚未完成。
+同样保留为失败测试候选。
+
+最终交付：`../Lumen-Iced-0.9.0-dev.4-windows-x64-r3/`，直接启动 `Lumen-OpenCode.cmd`；
+`Lumen-Iced.exe` 默认进入终端，`--opencode` 进入新界面。启动脚本内容及参数入口已检查；
+GUI 本身由窗口测试切换进入，未宣称物理双击/OS 输入测试。
+
+`node platforms/windows/seal.mjs ../Lumen-Iced-0.9.0-dev.4-windows-x64-r3 ../../work/native-opencode-gui-r3`
+退出 0，日志 `../../work/native-opencode-seal.log`。
+`../../work/verify-editor-archive.ps1` 校验 ZIP 中全部 8690 个清单文件，额外文件 0，退出 0；
+报告 `../../work/native-opencode-archive-verification.json`。
+
+- ZIP：`../Lumen-Iced-0.9.0-dev.4-windows-x64-r3.zip`，95564306 字节。
+- ZIP SHA-256：`da0176821d9a5aad524f5d2e502ded6237798084d64cb50b5284c2931a5f039e`。
+- EXE SHA-256：`da5ce1e6edf5b43873c02871b40de1d1ff70fb4ac2d220f240131ce85dcdc550`。
+- 包含 test-evidence、使用说明和第三方运行时；没有模型、OpenCode 程序或用户账户凭证。
 
 ## N5 — 版本与备份
 
-分支已创建，源码提交、bundle/ZIP 和恢复核验进行中。本轮没有 GitHub 推送。
+代码提交 `a34d5c9519400f7fb2da6cad0623b787acad3436`，分支 `feature/native-opencode`。
+`node tools/backup-source.mjs HEAD` 退出 0；代码恢复点目录：
+`../backups/Lumen-source-a34d5c951940-2026-11-30T06-49-58-043Z`。
+
+- Git bundle SHA-256 `a1b66b83c72e2577522b9de1e77b683a5754c93f441af72a4fbfabe5da680c96`。
+- 源码 ZIP SHA-256 `d0e7e8925e7420ca9d63f409811589baec468d7067e0e59c8d2f410b13f50466`。
+- `../../work/verify-native-opencode-backup.ps1` 校验两份哈希，恢复新镜像到
+  `../../work/native-opencode-source-restore.git`，`git fsck --full --strict` 退出 0，
+  分支提交与稳定标签均匹配。报告 `../../work/native-opencode-backup-verification.json`。
+- 稳定标签 `iced-v0.8.1` 仍为 `a0b15efe5b1ae86e584fa762beb252d87bb86067`；
+  本轮实测旧 0.8.1 EXE SHA-256 `16edb23cd5f90d3b5c5e3e2ff03e2c097c5bc1418b0ac9cac470c6012e47272c`，
+  dev.3 r5 EXE SHA-256 `7cd7d7bc0b90933506276a3ee9b56b33ba31abb80d637641e73ffcfec3a12735`，与此前记录一致。
+
+此恢复点包含代码及当时文档（当时窗口验证仍在进行）；不包含运行时资产。最终包、最终文档备份另记。
+本轮没有 GitHub 推送，也不把本地 Git bundle 当作远程备份。
+最终文档提交/本地标签以 `../../work/native-opencode-final-identity.json` 为准；
+该提交的独立备份与恢复结果分别见 `../../work/native-opencode-final-backup.json`、
+`../../work/native-opencode-final-backup-verification.json`。用外部收尾报告避免本文自引用自身提交哈希。
 
 ---
 
