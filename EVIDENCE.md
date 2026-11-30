@@ -102,9 +102,44 @@ GUI 退出延迟：split 77 ms、media-pane 47 ms，均低于 750 ms 预算。
   `startup-stress.log` 为最终实现 5 轮、60 Shell 检查；`opencode-companion.log`
   为真实只读 API 的 1 项忽略测试显式运行通过。`opencodeTui=false`，未执行全 TUI 交互探针。
 - `exit-latency.json` 真实 ConPTY：split 49.34 ms、float 49.16 ms、last 32.55 ms。
-- 封包、Git 检查点和备份仍在进行；以下历史结果不替代这些未完成项。
+- 封包、Git 检查点和备份的实际结果见 R5。
 - 验收使用内部事件、真实 PTY、实际只读 API 和 GPU 截图；不等于物理键鼠/IME、
   真实模型流式或 OpenCode 全流程输入测试。零尺寸截图保护已编译，未故意最小化重测分支。
+
+## R5 — 发行物、Git 和本地备份
+
+最终目录 `../Lumen-Iced-0.9.0-dev.3-windows-x64-r5/`，完整解压/保留目录后运行
+`Lumen-Iced.exe`。`rich-preview-seal.log`：seal 退出 0，生成独立 ZIP 和 `.sha256`。
+ZIP SHA-256：`15f5e70aca77d6ce68548132d3f5a8533a1c8089eb1a6e8a7c3f48dda4c2f999`。
+`rich-preview-gui-6/archive-verification.json`：逐文件核验 8,688 项、extraFiles=0，退出 0。
+测试证据随运行包保存在 `test-evidence/`；API 服务临时认证、原始 PTY 输入日志不入包。
+
+关键命令（在 R1 环境下；smoke 使用新证据目录，seal 不能重复覆盖）：
+
+```powershell
+node platforms/windows/smoke.mjs ../Lumen-Iced-0.9.0-dev.3-windows-x64-r5/Lumen-Iced.exe ../Lumen-Iced-0.9.0-dev.3-windows-x64-r5 ../../work/rich-preview-gui-6
+node platforms/windows/verify.mjs ../Lumen-Iced-0.9.0-dev.3-windows-x64-r5/Lumen-Iced.exe ../Lumen-Iced-0.9.0-dev.3-windows-x64-r5 ../../work/rich-preview-gui-6
+node platforms/windows/seal.mjs ../Lumen-Iced-0.9.0-dev.3-windows-x64-r5 ../../work/rich-preview-gui-6
+```
+
+前两条命令本轮设置了独立 XDG 目录、`LUMEN_OPENCODE_SERVER=http://127.0.0.1:41964`、
+`LUMEN_OPENCODE_TEST_SESSION=ses_lumenpreview_withuser`，认证仅由测试进程环境传入。
+重新运行必须先建立独立测试服务并导入示例，不能假设该临时服务仍在线，也不能写真实会话。
+
+代码提交 `1f20edf62314f298231cf0b7ea3475482ce6d7c5`，分支 `feature/rich-preview-fonts`。
+`node tools/backup-source.mjs HEAD` 退出 0，备份目录：
+`../backups/Lumen-source-1f20edf62314-2026-11-30T03-28-13-133Z/`。
+
+- `source.zip` SHA-256：`70730178316cb22a4675cb9fd62204f4c6e573252c4e8ef7a1dc8f75f38c34cc`。
+- `lumen-terminal.bundle` SHA-256：`d23939e934a0d4feaa7f3fd2e01b39144a88f8ee726317c1f75afccdcb3d6cfa`。
+- `../../work/verify-rich-preview-backup.ps1` 校验备份哈希，从 bundle 新克隆到
+  `../../work/rich-preview-source-restore1.git`，执行 `git fsck --full --strict`，退出 0；
+  恢复的开发分支与代码提交相同，`iced-v0.8.1` 仍指向 `a0b15efe5b1ae86e584fa762beb252d87bb86067`。
+  报告：`../../work/rich-preview-backup1-verification.json`。
+
+这份备份覆盖代码检查点及完整 Git 引用，不含后续的证据文档提交或运行时二进制。
+最终文档提交的独立全量备份/恢复结果以 `../../work/rich-preview-backup-final-verification.json`
+为准。运行包单独保存在上述目录和 ZIP；本轮未推送分支、未上传发行物，也没有修改 main 或稳定标签。
 
 以下为历史证据，本轮结果以上方 R 编号为准。
 

@@ -12,7 +12,8 @@
 > desktop/preview.rs（均位于 crates 或 apps 各自 src 下）；Neovim 字体通知走私有媒体目录。
 > OpenCode 通过 CLI 的只读 v2 API 获取所选会话最新 text。回复内容不做屏幕猜测、不执行。
 > `../../work/rich-preview-*` 保存本轮日志；r1 包无效，r2 截图等待不充分，不得作为最终交付。
-> 当前候选是 `../Lumen-Iced-0.9.0-dev.3-windows-x64-r5/`，最终复测目录 `rich-preview-gui-6`。
+> 最终包是 `../Lumen-Iced-0.9.0-dev.3-windows-x64-r5/`，已通过 136 项窗口和 104 项 Rust
+> 检查、Clippy、Lua/LazyVim、真实只读 API；最终证据目录 `../../work/rich-preview-gui-6`。
 > 使用 EVIDENCE R1 环境构建；运行包必须新目录，smoke/verify 必须新证据目录。
 > live_v2_read_only_preview 是显式忽略测试，仅在独立 OpenCode 服务准备好样例后运行，
 > 不允许用真实会话做写入测试。测试服务需本机网络权限；临时认证信息不得抄入文档。
@@ -21,8 +22,13 @@
 > 图形自测窗口需要保持展开；可以被其他窗口遮挡，最小化会产生零尺寸截图。
 > 依据实际产物更新四文档，区分本地提交、推送和发行物备份，不自动合并 main。
 
-后续优先：完成本轮最终验收和封包；再按实际反馈验证流式长回复/宽表；
-完整 Markdown 及跨平台不属于本轮已完成范围。Git 未提交/未跟踪状态最终以当前记录和命令为准。
+本轮功能、回归、封包已结束。代码提交 `1f20edf`，本地源码备份已从 bundle 恢复并严格 fsck；
+最终文档提交的全量备份记录见 `../../work/rich-preview-backup-final-verification.json`。
+交付收尾会提交本次文档；继续前用 `git status --short` 核对是否出现新的用户改动。
+运行包、截图、日志、恢复目录和缓存位于仓库外或忽略目录，不在源码 ZIP 中，也未上传 GitHub。
+
+下一步优先：用户物理键鼠/IME 验收；真实模型流式长回复、表格横滚与会话切换；
+再按反馈扩展 Markdown。完整 Markdown 及跨平台不属于本轮已完成范围。
 批量启动丢首字符已用后台 ConPTY 握手修复，复现、上游机制及压力回归见 EVIDENCE R3；
 不要恢复为依赖 UI Tick 的初始握手，也不要把后续应用的光标查询固定回复为 1;1。
 
