@@ -1101,7 +1101,7 @@ impl Smoke {
                 let tmp = self.dir.join("temp").to_string_lossy().replace('\'', "''");
                 let path = self
                     .dir
-                    .join("photos")
+                    .join("photos/01-red.png")
                     .to_string_lossy()
                     .replace('\'', "''");
                 let _ = app.update(Message::Write(
@@ -1140,10 +1140,30 @@ impl Smoke {
             }
             8 if delay && self.green_pixels > 1000 && self.colored_pixels < 500 => {
                 self.pass("Moving Yazi selection redraws a JPEG preview in the native window");
+                let _ = app.update(Message::Write(1, b"j".to_vec()));
+                self.stage = 232;
+                self.since = Instant::now();
+            }
+            232 if delay
+                && text.contains("No image here")
+                && app.panes[&1].core.graphics.pictures.is_empty() =>
+            {
+                self.stage = 233;
+                self.since = Instant::now();
+                return self.capture("84-yazi-text-clear.png");
+            }
+            233 if delay && self.green_pixels < 500 && self.colored_pixels < 500 => {
+                self.pass("Yazi image-to-text clears SIXEL placements and screenshot pixels");
+                let _ = app.update(Message::Write(1, b"k".to_vec()));
+                self.stage = 234;
+                self.since = Instant::now();
+            }
+            234 if delay && !app.panes[&1].core.graphics.pictures.is_empty() => {
                 let _ = app.update(Message::NewPane(Axis::Vertical));
                 let _ = app.update(Message::Focus(1));
                 let _ = app.update(Message::Float);
-                self.next();
+                self.stage = 9;
+                self.since = Instant::now();
             }
             9 if delay
                 && app
@@ -1159,9 +1179,77 @@ impl Smoke {
                 return self.capture("04-native-float.png");
             }
             10 if delay => {
+                let _ = app.update(Message::Write(1, b"j".to_vec()));
+                self.stage = 235;
+                self.since = Instant::now();
+            }
+            235 if delay
+                && text.contains("No image here")
+                && app.panes[&1].core.graphics.pictures.is_empty() =>
+            {
+                self.stage = 236;
+                self.since = Instant::now();
+                return self.capture("85-yazi-floating-text-clear.png");
+            }
+            236 if delay && self.green_pixels < 500 && self.colored_pixels < 500 => {
+                self.pass(
+                    "Yazi floating image-to-text clears SIXEL placements and screenshot pixels",
+                );
+                let _ = app.update(Message::Write(1, b"k".to_vec()));
+                self.stage = 237;
+                self.since = Instant::now();
+            }
+            237 if delay && !app.panes[&1].core.graphics.pictures.is_empty() => {
+                let _ = app.update(Message::Write(1, b"gg".to_vec()));
+                self.stage = 238;
+                self.since = Instant::now();
+            }
+            238 if delay
+                && text.contains("contents.txt")
+                && app.panes[&1].core.graphics.pictures.is_empty() =>
+            {
+                self.stage = 239;
+                self.since = Instant::now();
+                return self.capture("86-yazi-directory-clear.png");
+            }
+            239 if delay && self.green_pixels < 500 && self.colored_pixels < 500 => {
+                self.pass("Yazi image-to-directory clears SIXEL placements and screenshot pixels");
+                let _ = app.update(Message::Write(1, b"j".to_vec()));
+                self.stage = 240;
+                self.since = Instant::now();
+            }
+            240 if delay && !app.panes[&1].core.graphics.pictures.is_empty() => {
+                let _ = app.update(Message::Zoom);
+                self.stage = 241;
+                self.since = Instant::now();
+            }
+            241 if delay && !app.panes[&1].core.graphics.pictures.is_empty() => {
+                let _ = app.update(Message::Write(1, b"jj".to_vec()));
+                self.stage = 242;
+                self.since = Instant::now();
+            }
+            242 if delay
+                && text.contains("No image here")
+                && app.panes[&1].core.graphics.pictures.is_empty() =>
+            {
+                self.stage = 243;
+                self.since = Instant::now();
+                return self.capture("87-yazi-zoom-text-clear.png");
+            }
+            243 if delay && self.green_pixels < 500 && self.colored_pixels < 500 => {
+                self.pass(
+                    "Yazi zoom and rapid selection clear SIXEL placements and screenshot pixels",
+                );
+                let _ = app.update(Message::Zoom);
+                let _ = app.update(Message::Write(1, b"k".to_vec()));
+                self.stage = 244;
+                self.since = Instant::now();
+            }
+            244 if delay && !app.panes[&1].core.graphics.pictures.is_empty() => {
                 let _ = app.update(Message::Float);
                 let _ = app.update(Message::Write(1, b"q".to_vec()));
-                self.next();
+                self.stage = 11;
+                self.since = Instant::now();
             }
             11 if delay
                 && !alt
@@ -2568,6 +2656,12 @@ pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
         .save(dir.join("photos/02-green.jpg"))
         .map_err(|e| e.to_string())?;
     std::fs::write(dir.join("photos/03-text.txt"), "No image here").map_err(|e| e.to_string())?;
+    std::fs::create_dir(dir.join("photos/00-folder")).map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("photos/00-folder/contents.txt"),
+        "Directory preview fixture",
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::copy(dir.join("photos/01-red.png"), dir.join("中文 image.png"))
         .map_err(|e| e.to_string())?;
     std::fs::write(dir.join("preview.md"), format!("# Native local images\n\n![red](<中文 image.png>)\n\n![green](photos/02-green.jpg)\n\n![remote ignored](https://example.invalid/photo.png)\n![missing ignored](missing.png)\n\n{}", "Plain text for scrolling\n".repeat(80))).map_err(|e| e.to_string())?;

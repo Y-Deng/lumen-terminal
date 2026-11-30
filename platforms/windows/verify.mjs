@@ -10,6 +10,8 @@ const report=JSON.parse(await readFile(join(evidence,'result.json'),'utf8'));
 const executableSha256=sha256(await readFile(exe));
 if(report.failure!==null||report.executableSha256!==executableSha256)throw Error('Acceptance absent, failed, or stale');
 const sourceSha256=await sourceFingerprint();
+const yaziCleanup=['Yazi image-to-text','Yazi floating image-to-text','Yazi image-to-directory','Yazi zoom and rapid selection'].every(s=>report.passed.some(p=>p.startsWith(s)&&p.includes('SIXEL placements and screenshot pixels')));
+if(!yaziCleanup)throw Error('Yazi text/directory/float/zoom cleanup evidence missing');
 const run=(command,args,env={})=>{
   const p=spawnSync(command,args,{cwd:root,env:{...process.env,...env},encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:8*1024*1024});
   if(p.error||p.status!==0)throw Error(`${command} failed: ${p.error??''}\n${p.stdout}\n${p.stderr}`);
@@ -92,6 +94,7 @@ if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.L
 summary.opencodeCompanion=!!companion;
 summary.opencodeNative=!!native;
 summary.startupHandshake=true;
+summary.yaziCleanup=yaziCleanup;
 if(process.env.LUMEN_LCODE_EVIDENCE){
   const dir=resolve(process.env.LUMEN_LCODE_EVIDENCE);
   const lcode=JSON.parse(await readFile(join(dir,'result.json'),'utf8'));

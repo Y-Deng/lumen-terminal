@@ -1,6 +1,12 @@
 # Lumen Iced — 原生版使用说明
 
-## 0.9.0-dev.8：共用 OpenCode 配置的富媒体 TUI
+## 0.9.0-dev.9：Yazi 图片清理修复
+
+在终端输入 `yazi` 浏览文件。切到文本或目录时，PNG/JPEG 的预览会随 Yazi 的擦除输出清理；
+浮窗和缩放后也适用，无需手动关闭图片。按 `q` 退出 Yazi 返回 Shell。
+本版继续使用与 dev.8 相同的 OpenCode 配置共享和深色界面。
+
+## 共用 OpenCode 配置的富媒体 TUI
 
 双击 `Lumen-Iced.exe`，仍然进入终端。在任意平铺或浮动窗格输入：
 

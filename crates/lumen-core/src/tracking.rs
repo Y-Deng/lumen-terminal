@@ -38,6 +38,19 @@ impl Handler for Tracking<'_> {
     fn input(&mut self, c: char) {
         let cursor = &self.term.grid().cursor;
         let width = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        let line_wrap = self.term.mode().contains(TermMode::LINE_WRAP);
+        let written = width > 0
+            && (width == 1 || line_wrap || cursor.point.column.0 + 1 < self.cols as usize);
+        // Alacritty writes a blank at the old margin before wrapping a wide
+        // glyph. Erase that cell before any scroll moves its SIXEL pixels.
+        if width == 2
+            && line_wrap
+            && !cursor.input_needs_wrap
+            && cursor.point.column.0 + 1 >= self.cols as usize
+        {
+            self.graphics
+                .overwrite_text(cursor.point.line.0, cursor.point.column.0, 1);
+        }
         let wrap = width > 0
             && self.term.mode().contains(TermMode::LINE_WRAP)
             && (cursor.input_needs_wrap
@@ -46,6 +59,12 @@ impl Handler for Tracking<'_> {
             self.line_scroll();
         }
         self.term.input(c);
+        if written {
+            let cursor = &self.term.grid().cursor;
+            let end = cursor.point.column.0 + usize::from(cursor.input_needs_wrap);
+            self.graphics
+                .overwrite_text(cursor.point.line.0, end.saturating_sub(width), width);
+        }
     }
     fn goto(&mut self, a0: i32, a1: usize) {
         self.term.goto(a0, a1);

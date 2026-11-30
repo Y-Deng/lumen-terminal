@@ -1,4 +1,43 @@
-# EVIDENCE — OpenCode 配置共享与深色界面（S 系列）
+# EVIDENCE — Yazi 预览残留修复
+
+## Y1 — 真实复现、修复和核心测试
+
+2026-11-30，Windows x64，分支 feature/pane-opencode-tui；起点 dev.8 / 3283ad1ab088696fe85a2a568859eea0dcde24af。
+环境：RUSTUP_TOOLCHAIN=stable（Rust 1.91.1），CARGO_NET_OFFLINE=true，CARGO_INCREMENTAL=0，
+CARGO_TARGET_DIR=native/target 的绝对路径；TEMP/TMP=../../work/workspace-test-temp 的绝对路径。
+
+- `cargo test --locked --offline -p lumen-iced yazi_image_to_text_cleanup -j4 -- --ignored --nocapture`，
+  LUMEN_PROBE_RUNTIME 指向 dev.8 完整运行包，LUMEN_YAZI_PROBE_DIR 指向全新隔离目录。
+- 修复前退出 101：../../work/yazi-clear-before.log；yazi-clear-before/result.json 中 before=1、after=1，
+  已显示 LUMEN_YAZI_TEXT_PREVIEW。stream.bin 是本次测试专用文件的真实 PTY 输出，不含用户文档。
+- 捕获包含 SIXEL 1657 bytes；切换时输出定位到预览区域的空格行，没有图片删除序列。
+  [Yazi 上游对应清理方式](https://github.com/sxyazi/yazi/pull/309)。不是接收层丢失协议字节。
+- 修复后同命令退出 0：../../work/yazi-clear-after.log；yazi-clear-after/result.json 中 before=1、after=0、graphicsErrors=0。
+- `cargo test --locked --offline -p lumen-core -j4` 退出 0：../../work/yazi-clear-core.log，65 项通过。
+  三项新增测试覆盖真实空格序列、精确区域擦除、中文/换行/不换行和保留 Kitty。
+- 初次 GUI 验收退出 1：../../work/yazi-clear-regression/result.json，57 项通过后阶段 235 超时。
+  文本已切换，仍有 1 个图片对象。扩展真实 PTY 探针复现退出 101：yazi-clear-resize-before.log。
+  result.json 显示旧 SIXEL 位于 row=-14，afterResize=1、afterEnlarge=1；说明缩小后的屏幕外对象仍被保留。
+- 增补 alternate-screen resize 的 SIXEL 裁剪；Kitty 仍保留独立生命周期。
+  yazi-clear-resize-after.log 退出 0，before=1、after=0、afterResize=0、afterEnlarge=0、graphicsErrors=0。
+  最终 yazi-clear-core-final.log：66 项核心测试通过（新增四项），退出 0。
+
+## Y2 — 构建与回归（进行中）
+
+- 首次 Clippy 退出 101：../../work/yazi-clear-clippy-preflight.log，测试闭包显式 drop 被 drop_non_drop 拒绝。
+  移除多余 drop 后 `cargo clippy --locked --offline --workspace --all-targets -j4 -- -D warnings` 退出 0，
+  ../../work/yazi-clear-clippy.log。未禁用 lint。
+- `cargo build --release --locked --offline --workspace -j4` 退出 0：../../work/yazi-clear-build.log。
+- GUI、最终验证和封包结果待实际完成后登记。
+- 首次 Lcode 两条路径因沙箱阻止本机服务连接失败：yazi-clear-lcode.log（阶段 1 超时）、yazi-clear-shared.log（EACCES），退出均为 1。
+  获得网络权限后共享路径 yazi-clear-shared-r2 通过 22 项和 6 项配置共享检查；此为中间二进制结果，最终需重跑。
+- yazi-clear-lcode-r2.log 退出 1：截图时窗口尺寸为零；没有放宽或跳过截图断言，后续另用新目录重跑。
+- 先前两次未交付组装保存在 ../../work/yazi-clear-package-initial、yazi-clear-package-r2。
+  初次候选在审阅中修正测试阶段编号，第二次发现上述缩放残留；最终交付以 Y3 为准。
+
+## 历史：dev.8 OpenCode 配置共享与深色界面（S 系列）
+
+以下为上次任务保存的结果，本轮是否重跑以 Y 系列为准。
 
 2026-11-30，Windows x64，Rust stable 1.91.1、Bun 1.4.4、Node 24.19.0。
 路径相对仓库。起点 dacfe37a8064af77d30febf2a345b911b2446026 / iced-v0.9.0-dev.7。

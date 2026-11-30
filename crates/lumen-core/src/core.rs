@@ -514,6 +514,58 @@ mod tests {
         assert!(c.graphics.pictures.is_empty());
     }
     #[test]
+    fn yazi_blank_rectangle_clears_sixel_without_a_delete_sequence() {
+        let mut c = Core::new(80, 24);
+        c.feed(b"\x1b[2;5H\x1bPq\"1;1;36;60#1;2;100;0;0!36~\x1b\\");
+        assert_eq!(c.graphics.pictures.len(), 1);
+        // Yazi emits cursor addressing followed by ordinary spaces, not EL/ED.
+        for b in b"\x1b[s\x1b[2;5H    \x1b[3;5H    \x1b[4;5H    \x1b[u" {
+            c.feed(&[*b]);
+        }
+        assert!(c.graphics.pictures.is_empty());
+    }
+    fn sixel_covers(c: &Core, column: f32, row: f32) -> bool {
+        c.graphics.pictures.iter().any(|p| {
+            p.id == 0
+                && column >= p.column as f32 + p.left
+                && column < p.column as f32 + p.right.min(p.cell_width())
+                && row >= p.row as f32 + p.top
+                && row < p.row as f32 + p.bottom.min(p.cell_height())
+        })
+    }
+    #[test]
+    fn text_only_erases_covered_sixel_cells_and_keeps_kitty_placements() {
+        let mut c = Core::new(80, 24);
+        c.feed(b"\x1b[1;1H\x1bPq\"1;1;36;40#1;2;100;0;0!36~\x1b\\");
+        c.feed(b"\x1b[1;10H\x1bPq#1;2;0;100;0!18~\x1b\\");
+        c.feed(b"\x1b[1;1H\x1b_Ga=T,i=88,f=24,s=1,v=1,c=4,r=2,q=2;AAAA\x1b\\");
+        c.feed("\x1b[1;2H中".as_bytes());
+        assert!(!sixel_covers(&c, 1.5, 0.5) && !sixel_covers(&c, 2.5, 0.5));
+        assert!(sixel_covers(&c, 0.5, 0.5) && sixel_covers(&c, 3.5, 0.5));
+        assert!(sixel_covers(&c, 1.5, 1.5) && sixel_covers(&c, 9.5, 0.1));
+        let kitty: Vec<_> = c.graphics.pictures.iter().filter(|p| p.id == 88).collect();
+        assert_eq!(kitty.len(), 1);
+        assert_eq!((kitty[0].left, kitty[0].top), (0., 0.));
+        assert!(kitty[0].right.is_infinite() && kitty[0].bottom.is_infinite());
+    }
+    #[test]
+    fn text_overwrite_tracks_delayed_wrap_wide_margin_and_ignored_wide_char() {
+        let mut c = Core::new(4, 4);
+        c.feed(b"\x1bPq\"1;1;36;80#1;2;100;0;0!36~\x1b\\");
+        c.feed(b"\x1b[1;4HxY");
+        assert!(!sixel_covers(&c, 3.5, 0.5) && !sixel_covers(&c, 0.5, 1.5));
+        assert!(sixel_covers(&c, 1.5, 1.5));
+        c.feed("\x1b[2;4H中".as_bytes());
+        assert!(!sixel_covers(&c, 3.5, 1.5));
+        assert!(!sixel_covers(&c, 0.5, 2.5) && !sixel_covers(&c, 1.5, 2.5));
+        assert!(sixel_covers(&c, 2.5, 2.5));
+        c.feed("\x1b[?7l\x1b[4;4H中".as_bytes());
+        assert!(
+            sixel_covers(&c, 3.5, 3.5),
+            "A rejected wide glyph must not erase pixels"
+        );
+    }
+    #[test]
     fn picture_reflows_with_text_then_restores_at_original_width() {
         use alacritty_terminal::index::{Column, Line};
         let mut c = Core::new(20, 10);
@@ -608,5 +660,29 @@ mod tests {
         assert_eq!(c.graphics.pictures[0].row, 15);
         c.feed(b"\x1b[?1049l");
         assert!(c.graphics.pictures.is_empty() && c.inactive_graphics.pictures.is_empty());
+    }
+    #[test]
+    fn alternate_sixel_resize_discards_outside_pixels_without_losing_kitty() {
+        let mut c = Core::new(40, 20);
+        c.feed(b"\x1b[?1049h");
+        picture(&mut c, 16, 3);
+        c.feed(b"\x1b[1;19H\x1bPq\"1;1;36;40#1;2;100;0;0!36~\x1b\\");
+        c.feed(b"\x1b[16;1H\x1bPq#1;2;100;0;0!36~\x1b\\\x1b[1;1H");
+        c.resize(20, 6);
+        assert_eq!(c.graphics.pictures.len(), 2);
+        assert!(sixel_covers(&c, 19.5, 0.5));
+        assert!(!sixel_covers(&c, 20.5, 0.5));
+        c.resize(40, 20);
+        assert!(!sixel_covers(&c, 20.5, 0.5));
+        c.feed(b"\x1b[1;19H  \x1b[2;19H  ");
+        assert_eq!(c.graphics.pictures.len(), 1);
+        assert_eq!(c.graphics.pictures[0].id, 10);
+        // A bottom-row cursor shifts the old top image above row zero when
+        // shrinking, as in Yazi's saved-cursor sequence from the real capture.
+        c.feed(b"\x1b[1;1H\x1bPq#1;2;100;0;0!36~\x1b\\\x1b[20;1H");
+        c.resize(20, 6);
+        assert_eq!(c.graphics.pictures.len(), 1);
+        c.resize(40, 20);
+        assert_eq!(c.graphics.pictures.len(), 1);
     }
 }

@@ -254,8 +254,45 @@ impl Graphics {
     }
     /// Subtract a cell rectangle, retaining un-erased slices without stretching.
     pub fn erase_rect(&mut self, left: f32, top: f32, right: f32, bottom: f32) {
+        self.erase_rect_inner(left, top, right, bottom, false);
+    }
+    /// SIXEL pixels share the text surface: printing even a blank cell replaces
+    /// them. Kitty placements have an independent lifetime and must survive.
+    pub fn overwrite_text(&mut self, row: i32, column: usize, width: usize) {
+        if width == 0 || !self.pictures.iter().any(|im| im.id == 0) {
+            return;
+        }
+        self.erase_rect_inner(
+            column as f32,
+            row as f32,
+            (column + width) as f32,
+            row as f32 + 1.,
+            true,
+        );
+    }
+    /// An alternate-screen resize discards text outside the new viewport.
+    /// Discard the corresponding SIXEL pixels too: a client cannot erase those
+    /// cells on its next redraw. Kitty placements retain their own lifetime.
+    pub(crate) fn clip_sixel_viewport(&mut self, cols: u16, rows: u16) {
+        self.pictures.retain_mut(|im| {
+            if im.id != 0 {
+                return true;
+            }
+            let (x, y) = (im.column as f32, im.row as f32);
+            im.left = im.left.max(-x);
+            im.top = im.top.max(-y);
+            im.right = im.right.min(im.cell_width()).min(cols as f32 - x);
+            im.bottom = im.bottom.min(im.cell_height()).min(rows as f32 - y);
+            im.left < im.right && im.top < im.bottom
+        });
+    }
+    fn erase_rect_inner(&mut self, left: f32, top: f32, right: f32, bottom: f32, only_sixel: bool) {
         let mut out = Vec::new();
         for im in self.pictures.drain(..) {
+            if only_sixel && im.id != 0 {
+                out.push(im);
+                continue;
+            }
             let x = im.column as f32;
             let y = im.row as f32;
             let (l, r) = (x + im.left, x + im.right.min(im.cell_width()));

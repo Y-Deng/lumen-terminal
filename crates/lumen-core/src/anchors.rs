@@ -21,8 +21,9 @@ pub fn resize(grid: &Grid<Cell>, graphics: &mut Graphics, reflow: bool, cols: u1
         for image in &mut graphics.pictures {
             image.row += delta;
         }
-        // Alternate-screen clients own absolute coordinates. Clip at the view,
-        // do not delete offscreen pixels just because a pane became smaller.
+        // SIXEL shares the resized text surface. Kitty placements are separate
+        // objects and may return when their offscreen coordinates become visible.
+        graphics.clip_sixel_viewport(cols, rows);
         return;
     }
     let lines: HashSet<_> = graphics.pictures.iter().map(|im| im.row).collect();

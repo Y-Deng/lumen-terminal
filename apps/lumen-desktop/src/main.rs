@@ -12,6 +12,9 @@ mod smoke;
 #[path = "acceptance/tui_probe.rs"]
 mod tui_probe;
 mod widget;
+#[cfg(all(test, windows))]
+#[path = "acceptance/yazi_probe.rs"]
+mod yazi_probe;
 use lumen_core::{core, formula, layout};
 use lumen_platform::session as backend;
 
