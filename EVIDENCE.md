@@ -10,33 +10,60 @@
 - 新版本通道 latest，共用官方路径；已有服务不因皮肤版本后缀替换，无服务时自有后端继承保存的 service.env。
 - 修改位于 tools/prepare-opencode.mjs、crates/lumen-platform/src/bin/lumen-opencode.rs；界面位于 apps/lumen-desktop/src/chrome.rs 和 app.rs。
 - cargo build --release --locked --offline --workspace -j4 初次通过；最终界面调整后 cargo build --release --locked --offline -p lumen-iced -j4 退出 0。
-  日志 ../../work/shared-ui-build.log、shared-ui-build-r3.log。最终候选 EXE SHA256 2ae83614e1de032a519c8e0167e8ae1bd09130f45b7ef75344a14288a04bfba2。
+  日志 ../../work/shared-ui-build.log、shared-ui-build-r4.log。最终候选 EXE SHA256 2038d40d105669eba70ef40fe24444b51e1feab4abf613d2d24fe0f6a9614bb9。
 - 上游实际生成 2.4.3-lumen.3 / latest 二进制，实际 --version 已验证；SHA256 356d1b752f3450ea67459340bf08afdf473c3b14e6fd8f7fc264ac8eb5c8882d。
   构建日志 shared-ui-opencode-build.log；来源、脚本、依赖锁与许可哈希见 shared-ui-notices/build.json。
 - Cargo.lock 仅四个工作区包由 dev.7 改为 dev.8，未变更第三方 Rust 依赖。
 
 ## S2 — 实际测试
 
-- node platforms/windows/lcode-smoke.mjs native/target/release/lumen-iced.exe ../Lumen-Iced-0.9.0-dev.8-windows-x64 ../../work/shared-ui-lcode-r2：退出 0，22 项通过，failure=null。
+- node platforms/windows/lcode-smoke.mjs native/target/release/lumen-iced.exe ../Lumen-Iced-0.9.0-dev.8-windows-x64 ../../work/shared-ui-lcode-final：退出 0，22 项通过，failure=null。
   无服务路径使用 canonicalOwnedFallback=true，保存 service.env 的测试凭据确实到达本地模型；无持久守护服务和 lumen 数据库。
-- 同一命令的证据目录改为 shared-ui-shared-r3，并附加本机官方 @opencode/cli/bin/opencode.exe：退出 0，22 项通过，配置共享另 6 项通过。
+- 同一命令的证据目录改为 shared-ui-shared-final，并附加本机官方 @opencode/cli/bin/opencode.exe：退出 0，22 项通过，配置共享另 6 项通过。
   config-parity.json 证明官方 2.4.3/皮肤的配置和显式覆盖路径相同、官方会话可读、官方 CLI 读到 Lcode 回复、原服务 PID/注册 ID 未变且退出后存活、TUI 状态在 latest/tui。
 - 两条路径均使用隔离 XDG、本地假模型、实际 ConPTY/wgpu 与内部按键事件；不接触个人模型账户，不代表物理键鼠/IME 验收。
-- 已查看 shared-ui-shared-r3/lcode-settings.png、lcode-05-floating.png；设置和浮窗内容完整，低饱和深色与边界正确。设置不改变终端行列数、Esc 在 Lcode 内关闭设置通过。
+- 已查看 shared-ui-shared-final/lcode-settings.png、lcode-05-floating.png；设置和浮窗内容完整，低饱和深色与边界正确。设置不改变终端行列数、Esc 在 Lcode 内关闭设置通过。
 - shared-ui-adapter/result.json：70 次真实 OpenTUI Markdown/ImageRenderable 组件测试与适配器限定类型检查通过，退出 0。
 - shared-ui-corpus/result.json：36/36 公式语料通过，退出 0，最终 helper SHA256 0a493893a345e3668bd3428d453c73f279b8587be2a8db44ee114e7633c55a0a。
-- 最终全量 GUI、verify、封包和源码备份仍进行中；以稍后记录为准。
+- 最终 shared-ui-regression-final/result.json：134 项 GUI 通过，failure=null、exitStatus=0，EXE SHA256 与 S1 最终构建相同。
+  media-pane/split 退出分别为 46/63 ms（本次采样，非所有场景上界）。
+- 最终 platforms/windows/verify.mjs 退出 0：120 项 Rust、Clippy、60 次 Shell 启动输入压力、退出延迟、Lua/LazyVim 验证通过。
+  日志 ../../work/shared-ui-verify-final.log、shared-ui-regression-final/verification.log；汇总 verification.json。
+  传入 LUMEN_LCODE_EVIDENCE=shared-ui-lcode-final、LUMEN_LCODE_SHARED_EVIDENCE=shared-ui-shared-final、LUMEN_LCODE_ADAPTER_EVIDENCE=shared-ui-adapter、LUMEN_RICH_EVIDENCE=shared-ui-corpus 的绝对路径。
 
 ## S3 — 失败与边界
 
 - shared-ui-check.log：首次 cargo check 退出 101，footer 借用局部 mode 字符串；改为拥有文本后 shared-ui-check-r2.log 退出 0。
 - shared-ui-package.log：首次封包遗漏 RUSTUP_TOOLCHAIN=stable，rustup 临时目录拒绝访问，退出 1；失败新目录保存在 shared-ui-package-incomplete。
-  正确环境重试退出 0；初版包作测试运行时，最终新候选为 shared-ui-final-package。
-- shared-ui-shared-run.log、shared-ui-shared-r2-run.log：新测试误认为 --version 无前缀、session API 无 data 包装，分别退出 1；修正断言后 shared-ui-shared-r3 完整通过。
+  正确环境重试退出 0；初版和 r3 候选保留在 work/shared-ui-package-initial、shared-ui-package-r3，最终产物见 S4。
+- shared-ui-shared-run.log、shared-ui-shared-r2-run.log：新测试误认为 --version 无前缀、session API 无 data 包装，分别退出 1；修正断言后 shared-ui-shared-final 完整通过。
 - shared-ui-lcode/result.json：200% 固定窗口高度未产生预期裁剪，测试失败；改为主动滚动到源裁剪边界，最终两条路径通过，未删减裁剪断言。
 - shared-ui-upstream-check.log：bun run check 退出 1，缺 @opencode/plugin、@opencode/script/pack、@cloudflare/workers-types 等工作区依赖；全上游检查未通过。
 - 最初直接执行 --version 被用户日志目录权限阻止；后续 CLI 全部在隔离 XDG 环境验证，不申请访问个人日志。
+- 首次 verify 在 Clippy 阶段退出 1（shared-ui-verify.log）：两个 opaque 已返回 Element，多余 .into() 被拒绝。
+  移除转换后 shared-ui-clippy-r2.log 退出 0；重建最终二进制并重新执行两条 TUI 和完整 GUI 验收。
+- 架构检查首次遗漏 stable 环境同样触发 rustup 权限错误；正确环境下 shared-ui-architecture.log 退出 0，四包依赖边界通过。
 - macOS/Linux、真实模型、物理键鼠、任意未来 OpenCode 服务 API 本轮未验证；旧 lumen 数据不自动合并，已有 LaTeX/Markdown/退出 finalizer 限制保持。
+
+## S4 — 最终运行包和旧版保留
+
+- 最终组装日志 ../../work/shared-ui-package-release.log；新候选在 shared-ui-release 构建，测试完成后移动到 ../Lumen-Iced-0.9.0-dev.8-windows-x64，未覆盖旧发行物。
+- node platforms/windows/seal.mjs ../Lumen-Iced-0.9.0-dev.8-windows-x64 ../../work/shared-ui-regression-final 退出 0。
+  日志 ../../work/shared-ui-seal.log，源码指纹 7489cf1554cd8fb8941964e95bdedca42cdb35ea64861a9b67eba0115af96e88。
+- EXE：../Lumen-Iced-0.9.0-dev.8-windows-x64/Lumen-Iced.exe，SHA256 2038d40d105669eba70ef40fe24444b51e1feab4abf613d2d24fe0f6a9614bb9。
+- ZIP：../Lumen-Iced-0.9.0-dev.8-windows-x64.zip，SHA256 13e7bb5f5b0cd6c6ed3e292247008b6932d5c33083247151c8f084dfde800dcf。
+- ../../work/verify-editor-archive.ps1 退出 0：9505 个载荷逐项哈希通过、额外文件 0；报告 ../../work/shared-ui-archive-verification.json。
+  包内 test-evidence 包含最终 GUI、Lcode 两条路径、6 项配置共享、组件和公式语料证据。
+- ../../work/shared-ui-preservation.json：dev.7 EXE/ZIP 哈希与上次交付一致；0.8.1 标签不变、EXE 与其清单相同、ZIP 保留（0.8.1 ZIP 未重算哈希）。
+
+## S5 — 源码 checkpoint 和恢复
+
+- 实现提交 c15c5f7f29bf63e7b93463edec788ab126a36788，分支 feature/pane-opencode-tui。该 checkpoint 的文档仍记录验收进行中。
+- node tools/backup-source.mjs HEAD 退出 0；../../work/shared-ui-code-backup.json 记录源码 ZIP 和完整 Git bundle 的 SHA256。
+  备份目录 ../backups/Lumen-source-c15c5f7f29bf-2026-11-30T12-35-44-721Z。
+- ../../work/verify-lcode-backup.ps1 退出 0：哈希匹配、独立 clone --mirror、fsck --full --strict、分支提交和 0.8.1 标签一致。
+  恢复报告 ../../work/shared-ui-code-restore.json。运行资产不在源码 bundle 内；本轮未推送 GitHub。
+- 最终交付身份索引：../../work/shared-ui-final-identity.json，记录最终文档 checkpoint、dev.8 标签、完整备份、恢复标签核验和工作树状态。
 
 ## 历史记录：Alt+F 修复（A 系列）
 
