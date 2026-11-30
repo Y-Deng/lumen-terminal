@@ -11,6 +11,8 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+#[path = "lcode.rs"]
+mod lcode;
 
 pub struct Smoke {
     pub dir: PathBuf,
@@ -199,6 +201,9 @@ impl Smoke {
         }
         if let Some(e) = self.screenshot_error.take() {
             return self.finish(app, Some(e));
+        }
+        if std::env::var_os("LUMEN_LCODE_FIXTURE").is_some() {
+            return self.lcode_step(app);
         }
         if self.since.elapsed() > Duration::from_secs(35) {
             return self.finish(
@@ -443,44 +448,7 @@ impl Smoke {
                 return self.capture("83-chinese-font.png");
             }
             231 if delay => {
-                if let Ok(id) = std::env::var("LUMEN_OPENCODE_TEST_SESSION") {
-                    let _ = app.update(Message::TogglePreview);
-                    let _ =
-                        app.update(Message::PreviewSession(lumen_platform::opencode::Session {
-                            id,
-                            title: "OpenCode v2 验收会话".into(),
-                        }));
-                } else {
-                    app.preview.fixture(
-                        include_str!("../../../../examples/opencode-preview.md"),
-                        app.chinese_font,
-                    );
-                }
-                self.stage = 232;
-                self.since = Instant::now();
-            }
-            232 if delay && app.preview.ready() => {
-                if app.preview.source.trim()
-                    != include_str!("../../../../examples/opencode-preview.md").trim()
-                {
-                    return self.finish(app, Some("Wrong OpenCode source".into()));
-                }
-                self.pass(if std::env::var_os("LUMEN_OPENCODE_TEST_SESSION").is_some(){"Actual OpenCode v2 API reply renders heading math, inline math, table and code in the full-width native client"}else{"Fixture reply renders heading math, inline math, table and code in the full-width native client"});
-                self.stage = 233;
-                self.since = Instant::now();
-            }
-            233 if delay => {
-                // Let Iced upload the newly received textures and paint a frame.
-                self.stage = 234;
-                self.since = Instant::now();
-                return self.capture("84-opencode-preview.png");
-            }
-            234 if delay => {
-                let _ = app.update(Message::TogglePreview);
                 let _ = app.update(Message::ChineseFont(String::new()));
-                self.pass(
-                    "Leaving the full-width native client leaves Neovim and its process running",
-                );
                 let _ = app.update(Message::Write(1, b":edit probe.txt\ri".to_vec()));
                 self.stage = 114;
                 self.since = Instant::now();

@@ -1,6 +1,6 @@
 if(process.platform!=='win32')throw Error('Windows acceptance only; see platforms/linux and platforms/macos');
 // Produce reproducible test evidence tied to the source and the tested EXE.
-import {readFile,writeFile} from 'node:fs/promises';
+import {readFile,writeFile,cp} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {resolve,join} from 'node:path';
 import {root,sha256,sourceFingerprint} from '../../tools/integrity.mjs';
@@ -92,6 +92,20 @@ if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.L
 summary.opencodeCompanion=!!companion;
 summary.opencodeNative=!!native;
 summary.startupHandshake=true;
+if(process.env.LUMEN_LCODE_EVIDENCE){
+  const dir=resolve(process.env.LUMEN_LCODE_EVIDENCE);
+  const lcode=JSON.parse(await readFile(join(dir,'result.json'),'utf8'));
+  if(lcode.failure!==null||lcode.exitStatus!==0||lcode.passed.length<12||lcode.executableSha256!==executableSha256)throw Error('Current-pane OpenCode GUI acceptance failed/stale');
+  for(const [file,expected] of Object.entries(lcode.runtimeHashes))if(sha256(await readFile(join(runtime,file)))!==expected)throw Error('OpenCode runtime changed: '+file);
+  await cp(dir,join(evidence,'lcode'),{recursive:true,filter:p=>!p.endsWith('.bin')&&!p.includes('temp')&&!p.includes('photos')});
+  const adapterDir=resolve(process.env.LUMEN_LCODE_ADAPTER_EVIDENCE??'missing-adapter-evidence');
+  const adapter=JSON.parse(await readFile(join(adapterDir,'result.json'),'utf8'));
+  if(adapter.exitStatus!==0||adapter.count<60||!adapter.typecheck||adapter.rendererSha256!==lcode.runtimeHashes['bin/lumen-rich.exe']||adapter.adapterSha256!==sha256(await readFile(join(root,'integrations/opencode/lumen-markdown.ts')))||adapter.testsSha256!==sha256(await readFile(join(root,'tests/opencode/lumen-markdown.test.ts'))))throw Error('OpenCode adapter tests stale');
+  await cp(adapterDir,join(evidence,'lcode-adapter'),{recursive:true});
+  summary.opencodePane=true;
+  summary.opencodeChecks=lcode.passed.length;
+  summary.opencodeAdapterTests=adapter.count;
+}
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
 await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+sparseLayout+'\n'+position+'\n'+dense+'\n'+images+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);

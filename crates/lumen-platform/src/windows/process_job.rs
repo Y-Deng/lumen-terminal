@@ -9,7 +9,10 @@ use windows_sys::Win32::System::JobObjects::{
 
 pub struct ProcessJob(OwnedHandle);
 impl ProcessJob {
-    pub fn attach(process: RawHandle) -> std::io::Result<Self> {
+    pub fn attach_child(child: &std::process::Child) -> std::io::Result<Self> {
+        Self::attach(child.as_raw_handle())
+    }
+    pub(crate) fn attach(process: RawHandle) -> std::io::Result<Self> {
         // SAFETY: newly-created handle is owned once; all input structures live
         // through the synchronous calls and have the documented size/layout.
         unsafe {

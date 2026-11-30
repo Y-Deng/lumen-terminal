@@ -20,6 +20,8 @@ pub use macos::{process_running, render_pdf, DEFAULT_SHELL, MONOSPACE_FONT, POSI
 #[cfg(unix)]
 pub use unix::limits::memory_limit;
 #[cfg(windows)]
+pub use windows::process_job::ProcessJob;
+#[cfg(windows)]
 pub use windows::{memory_limit, process_running, render_pdf, DEFAULT_SHELL, MONOSPACE_FONT};
 
 /// Platform PDF adapters return pixels, not GUI textures or cache identifiers.

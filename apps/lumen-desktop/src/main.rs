@@ -5,7 +5,6 @@ mod input;
 #[cfg(all(test, windows))]
 #[path = "acceptance/nvim_probe.rs"]
 mod nvim_probe;
-mod preview;
 mod render_cache;
 mod smoke;
 #[cfg(all(test, windows))]
@@ -18,7 +17,6 @@ use lumen_platform::session as backend;
 fn main() -> iced::Result {
     let mut args = std::env::args_os().skip(1);
     let mut smoke_dir: Option<std::path::PathBuf> = None;
-    let mut native_opencode = false;
     let exe = std::env::current_exe().expect("Executable path");
     let mut root = lumen_platform::paths::runtime_root(&exe).expect("Runtime path");
     let mut cwd = lumen_platform::paths::home()
@@ -28,7 +26,6 @@ fn main() -> iced::Result {
         .join("layout.json");
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--opencode") => native_opencode = true,
             Some("--self-test") => {
                 smoke_dir = Some(
                     args.next()
@@ -47,7 +44,7 @@ fn main() -> iced::Result {
                 state = args.next().expect("--state-file requires a path").into()
             }
             _ => {
-                eprintln!("Usage: lumen-iced [--opencode] [--runtime-dir DIR] [--cwd DIR] [--state-file FILE]");
+                eprintln!("Usage: lumen-iced [--runtime-dir DIR] [--cwd DIR] [--state-file FILE]");
                 return Ok(());
             }
         }
@@ -76,17 +73,7 @@ fn main() -> iced::Result {
                 smoke_dir.is_some(),
             );
             app.smoke = smoke_dir.clone().map(smoke::Smoke::new);
-            if native_opencode {
-                app.preview.toggle();
-            }
-            (
-                app,
-                if native_opencode {
-                    iced::widget::operation::focus("opencode-input")
-                } else {
-                    iced::Task::none()
-                },
-            )
+            app
         },
         app::App::update,
         app::App::view,

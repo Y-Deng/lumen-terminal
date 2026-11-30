@@ -1,0 +1,1138 @@
+{
+  "extends": "./packages/cli/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@opencode/ai": [
+        "./packages/ai/src/index.ts"
+      ],
+      "@opencode/ai/effect": [
+        "./packages/ai/src/effect.ts"
+      ],
+      "@opencode/ai/testing": [
+        "./packages/ai/src/testing.ts"
+      ],
+      "@opencode/ai/experimental": [
+        "./packages/ai/src/experimental.ts"
+      ],
+      "@opencode/ai/route": [
+        "./packages/ai/src/route.ts"
+      ],
+      "@opencode/ai/providers": [
+        "./packages/ai/src/providers.ts"
+      ],
+      "@opencode/ai/providers/alibaba": [
+        "./packages/ai/src/providers/alibaba.ts"
+      ],
+      "@opencode/ai/providers/alibaba/chat": [
+        "./packages/ai/src/providers/alibaba/chat.ts"
+      ],
+      "@opencode/ai/providers/alibaba/embeddings": [
+        "./packages/ai/src/providers/alibaba/embeddings.ts"
+      ],
+      "@opencode/ai/providers/alibaba/images": [
+        "./packages/ai/src/providers/alibaba/images.ts"
+      ],
+      "@opencode/ai/providers/alibaba/messages": [
+        "./packages/ai/src/providers/alibaba/messages.ts"
+      ],
+      "@opencode/ai/providers/alibaba/responses": [
+        "./packages/ai/src/providers/alibaba/responses.ts"
+      ],
+      "@opencode/ai/providers/amazon-bedrock": [
+        "./packages/ai/src/providers/amazon-bedrock.ts"
+      ],
+      "@opencode/ai/providers/amazon-bedrock/mantle": [
+        "./packages/ai/src/providers/amazon-bedrock/mantle.ts"
+      ],
+      "@opencode/ai/providers/amazon-bedrock/mantle/chat": [
+        "./packages/ai/src/providers/amazon-bedrock/mantle/chat.ts"
+      ],
+      "@opencode/ai/providers/amazon-bedrock/mantle/messages": [
+        "./packages/ai/src/providers/amazon-bedrock/mantle/messages.ts"
+      ],
+      "@opencode/ai/providers/amazon-bedrock/mantle/responses": [
+        "./packages/ai/src/providers/amazon-bedrock/mantle/responses.ts"
+      ],
+      "@opencode/ai/providers/anthropic": [
+        "./packages/ai/src/providers/anthropic.ts"
+      ],
+      "@opencode/ai/providers/anthropic-compatible": [
+        "./packages/ai/src/providers/anthropic-compatible.ts"
+      ],
+      "@opencode/ai/providers/assemblyai": [
+        "./packages/ai/src/providers/assemblyai.ts"
+      ],
+      "@opencode/ai/providers/azure": [
+        "./packages/ai/src/providers/azure.ts"
+      ],
+      "@opencode/ai/providers/azure/chat": [
+        "./packages/ai/src/providers/azure/chat.ts"
+      ],
+      "@opencode/ai/providers/azure/embeddings": [
+        "./packages/ai/src/providers/azure/embeddings.ts"
+      ],
+      "@opencode/ai/providers/azure/images": [
+        "./packages/ai/src/providers/azure/images.ts"
+      ],
+      "@opencode/ai/providers/azure/messages": [
+        "./packages/ai/src/providers/azure/messages.ts"
+      ],
+      "@opencode/ai/providers/azure/responses": [
+        "./packages/ai/src/providers/azure/responses.ts"
+      ],
+      "@opencode/ai/providers/baseten": [
+        "./packages/ai/src/providers/baseten.ts"
+      ],
+      "@opencode/ai/providers/baseten/decisions": [
+        "./packages/ai/src/providers/baseten/decisions.ts"
+      ],
+      "@opencode/ai/providers/byteplus": [
+        "./packages/ai/src/providers/byteplus.ts"
+      ],
+      "@opencode/ai/providers/byteplus/videos": [
+        "./packages/ai/src/providers/byteplus/videos.ts"
+      ],
+      "@opencode/ai/providers/cartesia": [
+        "./packages/ai/src/providers/cartesia.ts"
+      ],
+      "@opencode/ai/providers/cerebras": [
+        "./packages/ai/src/providers/cerebras.ts"
+      ],
+      "@opencode/ai/providers/cloudflare-ai-gateway": [
+        "./packages/ai/src/providers/cloudflare-ai-gateway.ts"
+      ],
+      "@opencode/ai/providers/cloudflare-ai-gateway/decisions": [
+        "./packages/ai/src/providers/cloudflare-ai-gateway/decisions.ts"
+      ],
+      "@opencode/ai/providers/cloudflare-workers-ai": [
+        "./packages/ai/src/providers/cloudflare-workers-ai.ts"
+      ],
+      "@opencode/ai/providers/cloudflare-workers-ai/decisions": [
+        "./packages/ai/src/providers/cloudflare-workers-ai/decisions.ts"
+      ],
+      "@opencode/ai/providers/cloudflare-workers-ai/images": [
+        "./packages/ai/src/providers/cloudflare-workers-ai/images.ts"
+      ],
+      "@opencode/ai/providers/cohere": [
+        "./packages/ai/src/providers/cohere.ts"
+      ],
+      "@opencode/ai/providers/cohere/chat": [
+        "./packages/ai/src/providers/cohere/chat.ts"
+      ],
+      "@opencode/ai/providers/cohere/embeddings": [
+        "./packages/ai/src/providers/cohere/embeddings.ts"
+      ],
+      "@opencode/ai/providers/deepgram": [
+        "./packages/ai/src/providers/deepgram.ts"
+      ],
+      "@opencode/ai/providers/deepinfra": [
+        "./packages/ai/src/providers/deepinfra.ts"
+      ],
+      "@opencode/ai/providers/deepinfra/embeddings": [
+        "./packages/ai/src/providers/deepinfra/embeddings.ts"
+      ],
+      "@opencode/ai/providers/deepseek": [
+        "./packages/ai/src/providers/deepseek.ts"
+      ],
+      "@opencode/ai/providers/digitalocean": [
+        "./packages/ai/src/providers/digitalocean.ts"
+      ],
+      "@opencode/ai/providers/digitalocean/decisions": [
+        "./packages/ai/src/providers/digitalocean/decisions.ts"
+      ],
+      "@opencode/ai/providers/digitalocean/embeddings": [
+        "./packages/ai/src/providers/digitalocean/embeddings.ts"
+      ],
+      "@opencode/ai/providers/digitalocean/images": [
+        "./packages/ai/src/providers/digitalocean/images.ts"
+      ],
+      "@opencode/ai/providers/digitalocean/responses": [
+        "./packages/ai/src/providers/digitalocean/responses.ts"
+      ],
+      "@opencode/ai/providers/elevenlabs": [
+        "./packages/ai/src/providers/elevenlabs.ts"
+      ],
+      "@opencode/ai/providers/fireworks": [
+        "./packages/ai/src/providers/fireworks.ts"
+      ],
+      "@opencode/ai/providers/fireworks/embeddings": [
+        "./packages/ai/src/providers/fireworks/embeddings.ts"
+      ],
+      "@opencode/ai/providers/google": [
+        "./packages/ai/src/providers/google.ts"
+      ],
+      "@opencode/ai/providers/google-vertex": [
+        "./packages/ai/src/providers/google-vertex.ts"
+      ],
+      "@opencode/ai/providers/google-vertex-messages": [
+        "./packages/ai/src/providers/google-vertex-messages.ts"
+      ],
+      "@opencode/ai/providers/google-vertex/chat": [
+        "./packages/ai/src/providers/google-vertex/chat.ts"
+      ],
+      "@opencode/ai/providers/google-vertex/embeddings": [
+        "./packages/ai/src/providers/google-vertex/embeddings.ts"
+      ],
+      "@opencode/ai/providers/google-vertex/gemini": [
+        "./packages/ai/src/providers/google-vertex/gemini.ts"
+      ],
+      "@opencode/ai/providers/google-vertex/images": [
+        "./packages/ai/src/providers/google-vertex/images.ts"
+      ],
+      "@opencode/ai/providers/google-vertex/interactions": [
+        "./packages/ai/src/providers/google-vertex/interactions.ts"
+      ],
+      "@opencode/ai/providers/google-vertex/messages": [
+        "./packages/ai/src/providers/google-vertex/messages.ts"
+      ],
+      "@opencode/ai/providers/google-vertex/mistral": [
+        "./packages/ai/src/providers/google-vertex/mistral.ts"
+      ],
+      "@opencode/ai/providers/google-vertex/responses": [
+        "./packages/ai/src/providers/google-vertex/responses.ts"
+      ],
+      "@opencode/ai/providers/google/decisions": [
+        "./packages/ai/src/providers/google/decisions.ts"
+      ],
+      "@opencode/ai/providers/google/embeddings": [
+        "./packages/ai/src/providers/google/embeddings.ts"
+      ],
+      "@opencode/ai/providers/google/images": [
+        "./packages/ai/src/providers/google/images.ts"
+      ],
+      "@opencode/ai/providers/google/interactions": [
+        "./packages/ai/src/providers/google/interactions.ts"
+      ],
+      "@opencode/ai/providers/google/videos": [
+        "./packages/ai/src/providers/google/videos.ts"
+      ],
+      "@opencode/ai/providers/groq": [
+        "./packages/ai/src/providers/groq.ts"
+      ],
+      "@opencode/ai/providers/meta": [
+        "./packages/ai/src/providers/meta.ts"
+      ],
+      "@opencode/ai/providers/meta/chat": [
+        "./packages/ai/src/providers/meta/chat.ts"
+      ],
+      "@opencode/ai/providers/meta/images": [
+        "./packages/ai/src/providers/meta/images.ts"
+      ],
+      "@opencode/ai/providers/meta/messages": [
+        "./packages/ai/src/providers/meta/messages.ts"
+      ],
+      "@opencode/ai/providers/meta/responses": [
+        "./packages/ai/src/providers/meta/responses.ts"
+      ],
+      "@opencode/ai/providers/minimax": [
+        "./packages/ai/src/providers/minimax.ts"
+      ],
+      "@opencode/ai/providers/minimax/chat": [
+        "./packages/ai/src/providers/minimax/chat.ts"
+      ],
+      "@opencode/ai/providers/minimax/images": [
+        "./packages/ai/src/providers/minimax/images.ts"
+      ],
+      "@opencode/ai/providers/minimax/messages": [
+        "./packages/ai/src/providers/minimax/messages.ts"
+      ],
+      "@opencode/ai/providers/minimax/responses": [
+        "./packages/ai/src/providers/minimax/responses.ts"
+      ],
+      "@opencode/ai/providers/minimax/videos": [
+        "./packages/ai/src/providers/minimax/videos.ts"
+      ],
+      "@opencode/ai/providers/mistral": [
+        "./packages/ai/src/providers/mistral.ts"
+      ],
+      "@opencode/ai/providers/moonshot": [
+        "./packages/ai/src/providers/moonshot.ts"
+      ],
+      "@opencode/ai/providers/moonshot/chat": [
+        "./packages/ai/src/providers/moonshot/chat.ts"
+      ],
+      "@opencode/ai/providers/moonshot/messages": [
+        "./packages/ai/src/providers/moonshot/messages.ts"
+      ],
+      "@opencode/ai/providers/moonshot/responses": [
+        "./packages/ai/src/providers/moonshot/responses.ts"
+      ],
+      "@opencode/ai/providers/openai": [
+        "./packages/ai/src/providers/openai.ts"
+      ],
+      "@opencode/ai/providers/openai-compatible": [
+        "./packages/ai/src/providers/openai-compatible.ts"
+      ],
+      "@opencode/ai/providers/openai-compatible-responses": [
+        "./packages/ai/src/providers/openai-compatible-responses.ts"
+      ],
+      "@opencode/ai/providers/openai-compatible/decisions": [
+        "./packages/ai/src/providers/openai-compatible/decisions.ts"
+      ],
+      "@opencode/ai/providers/openai-compatible/embeddings": [
+        "./packages/ai/src/providers/openai-compatible/embeddings.ts"
+      ],
+      "@opencode/ai/providers/openai-compatible/images": [
+        "./packages/ai/src/providers/openai-compatible/images.ts"
+      ],
+      "@opencode/ai/providers/openai-compatible/responses": [
+        "./packages/ai/src/providers/openai-compatible/responses.ts"
+      ],
+      "@opencode/ai/providers/openai/chat": [
+        "./packages/ai/src/providers/openai/chat.ts"
+      ],
+      "@opencode/ai/providers/openai/embeddings": [
+        "./packages/ai/src/providers/openai/embeddings.ts"
+      ],
+      "@opencode/ai/providers/openai/images": [
+        "./packages/ai/src/providers/openai/images.ts"
+      ],
+      "@opencode/ai/providers/openai/responses": [
+        "./packages/ai/src/providers/openai/responses.ts"
+      ],
+      "@opencode/ai/providers/opencode": [
+        "./packages/ai/src/providers/opencode.ts"
+      ],
+      "@opencode/ai/providers/opencode/decisions": [
+        "./packages/ai/src/providers/opencode/decisions.ts"
+      ],
+      "@opencode/ai/providers/openrouter": [
+        "./packages/ai/src/providers/openrouter.ts"
+      ],
+      "@opencode/ai/providers/openrouter/decisions": [
+        "./packages/ai/src/providers/openrouter/decisions.ts"
+      ],
+      "@opencode/ai/providers/openrouter/embeddings": [
+        "./packages/ai/src/providers/openrouter/embeddings.ts"
+      ],
+      "@opencode/ai/providers/openrouter/images": [
+        "./packages/ai/src/providers/openrouter/images.ts"
+      ],
+      "@opencode/ai/providers/openrouter/videos": [
+        "./packages/ai/src/providers/openrouter/videos.ts"
+      ],
+      "@opencode/ai/providers/openrouter/responses": [
+        "./packages/ai/src/providers/openrouter/responses.ts"
+      ],
+      "@opencode/ai/providers/togetherai": [
+        "./packages/ai/src/providers/togetherai.ts"
+      ],
+      "@opencode/ai/providers/typesafe-ai": [
+        "./packages/ai/src/providers/typesafe-ai.ts"
+      ],
+      "@opencode/ai/providers/typesafe-ai/decisions": [
+        "./packages/ai/src/providers/typesafe-ai/decisions.ts"
+      ],
+      "@opencode/ai/providers/venice": [
+        "./packages/ai/src/providers/venice.ts"
+      ],
+      "@opencode/ai/providers/venice/responses": [
+        "./packages/ai/src/providers/venice/responses.ts"
+      ],
+      "@opencode/ai/providers/volcengine": [
+        "./packages/ai/src/providers/volcengine.ts"
+      ],
+      "@opencode/ai/providers/volcengine/videos": [
+        "./packages/ai/src/providers/volcengine/videos.ts"
+      ],
+      "@opencode/ai/providers/vercel-ai-gateway": [
+        "./packages/ai/src/providers/vercel-ai-gateway.ts"
+      ],
+      "@opencode/ai/providers/vercel-ai-gateway/chat": [
+        "./packages/ai/src/providers/vercel-ai-gateway/chat.ts"
+      ],
+      "@opencode/ai/providers/vercel-ai-gateway/decisions": [
+        "./packages/ai/src/providers/vercel-ai-gateway/decisions.ts"
+      ],
+      "@opencode/ai/providers/vercel-ai-gateway/embeddings": [
+        "./packages/ai/src/providers/vercel-ai-gateway/embeddings.ts"
+      ],
+      "@opencode/ai/providers/vercel-ai-gateway/images": [
+        "./packages/ai/src/providers/vercel-ai-gateway/images.ts"
+      ],
+      "@opencode/ai/providers/vercel-ai-gateway/messages": [
+        "./packages/ai/src/providers/vercel-ai-gateway/messages.ts"
+      ],
+      "@opencode/ai/providers/vercel-ai-gateway/responses": [
+        "./packages/ai/src/providers/vercel-ai-gateway/responses.ts"
+      ],
+      "@opencode/ai/providers/xai": [
+        "./packages/ai/src/providers/xai.ts"
+      ],
+      "@opencode/ai/providers/xai/images": [
+        "./packages/ai/src/providers/xai/images.ts"
+      ],
+      "@opencode/ai/providers/xai/videos": [
+        "./packages/ai/src/providers/xai/videos.ts"
+      ],
+      "@opencode/ai/providers/zai": [
+        "./packages/ai/src/providers/zai.ts"
+      ],
+      "@opencode/ai/providers/zai-coding-plan": [
+        "./packages/ai/src/providers/zai-coding-plan.ts"
+      ],
+      "@opencode/ai/providers/zai-coding-plan/chat": [
+        "./packages/ai/src/providers/zai-coding-plan/chat.ts"
+      ],
+      "@opencode/ai/providers/zai-coding-plan/messages": [
+        "./packages/ai/src/providers/zai-coding-plan/messages.ts"
+      ],
+      "@opencode/ai/providers/zai-coding-plan/responses": [
+        "./packages/ai/src/providers/zai-coding-plan/responses.ts"
+      ],
+      "@opencode/ai/providers/zai/chat": [
+        "./packages/ai/src/providers/zai/chat.ts"
+      ],
+      "@opencode/ai/providers/zai/images": [
+        "./packages/ai/src/providers/zai/images.ts"
+      ],
+      "@opencode/ai/protocols": [
+        "./packages/ai/src/protocols.ts"
+      ],
+      "@opencode/ai/protocols/alibaba-images": [
+        "./packages/ai/src/protocols/alibaba-images.ts"
+      ],
+      "@opencode/ai/protocols/cloudflare-run-decisions": [
+        "./packages/ai/src/protocols/cloudflare-run-decisions.ts"
+      ],
+      "@opencode/ai/protocols/cloudflare-workers-ai-images": [
+        "./packages/ai/src/protocols/cloudflare-workers-ai-images.ts"
+      ],
+      "@opencode/ai/protocols/deepgram-transcription": [
+        "./packages/ai/src/protocols/deepgram-transcription.ts"
+      ],
+      "@opencode/ai/protocols/google-decisions": [
+        "./packages/ai/src/protocols/google-decisions.ts"
+      ],
+      "@opencode/ai/protocols/google-images": [
+        "./packages/ai/src/protocols/google-images.ts"
+      ],
+      "@opencode/ai/protocols/google-interactions-video": [
+        "./packages/ai/src/protocols/google-interactions-video.ts"
+      ],
+      "@opencode/ai/protocols/google-speech": [
+        "./packages/ai/src/protocols/google-speech.ts"
+      ],
+      "@opencode/ai/protocols/google-transcription": [
+        "./packages/ai/src/protocols/google-transcription.ts"
+      ],
+      "@opencode/ai/protocols/openai-chat": [
+        "./packages/ai/src/protocols/openai-chat.ts"
+      ],
+      "@opencode/ai/protocols/openai-decisions": [
+        "./packages/ai/src/protocols/openai-decisions.ts"
+      ],
+      "@opencode/ai/protocols/openai-embeddings": [
+        "./packages/ai/src/protocols/openai-embeddings.ts"
+      ],
+      "@opencode/ai/protocols/openai-images": [
+        "./packages/ai/src/protocols/openai-images.ts"
+      ],
+      "@opencode/ai/protocols/openrouter-video": [
+        "./packages/ai/src/protocols/openrouter-video.ts"
+      ],
+      "@opencode/ai/protocols/openai-responses": [
+        "./packages/ai/src/protocols/openai-responses.ts"
+      ],
+      "@opencode/ai/protocols/openai-speech": [
+        "./packages/ai/src/protocols/openai-speech.ts"
+      ],
+      "@opencode/ai/protocols/openai-transcription": [
+        "./packages/ai/src/protocols/openai-transcription.ts"
+      ],
+      "@opencode/ai/protocols/seedance-video": [
+        "./packages/ai/src/protocols/seedance-video.ts"
+      ],
+      "@opencode/ai/protocols/system-one": [
+        "./packages/ai/src/protocols/system-one.ts"
+      ],
+      "@opencode/ai/protocols/xai-images": [
+        "./packages/ai/src/protocols/xai-images.ts"
+      ],
+      "@opencode/ai/protocols/xai-video": [
+        "./packages/ai/src/protocols/xai-video.ts"
+      ],
+      "@opencode/ai/protocols/zai-images": [
+        "./packages/ai/src/protocols/zai-images.ts"
+      ],
+      "@opencode/app": [
+        "./packages/app/src/index.ts"
+      ],
+      "@opencode/app/desktop": [
+        "./packages/app/src/desktop.ts"
+      ],
+      "@opencode/app/desktop-menu": [
+        "./packages/app/src/shell/commands/desktop-menu.ts"
+      ],
+      "@opencode/app/loopback": [
+        "./packages/app/src/runtime/server/loopback.ts"
+      ],
+      "@opencode/app/i18n/desktop-native": [
+        "./packages/app/src/runtime/i18n/desktop-native.ts"
+      ],
+      "@opencode/app/vite": [
+        "./packages/app/vite.js"
+      ],
+      "@opencode/app/index.css": [
+        "./packages/app/src/index.css"
+      ],
+      "@opencode/cli/vite-host": [
+        "./packages/cli/dev/host.js"
+      ],
+      "@opencode/cli/server-process": [
+        "./packages/cli/src/server-process.ts"
+      ],
+      "@opencode/client": [
+        "./packages/client/src/promise/index.ts"
+      ],
+      "@opencode/client/promise": [
+        "./packages/client/src/promise/index.ts"
+      ],
+      "@opencode/client/promise/api": [
+        "./packages/client/src/promise/api.ts"
+      ],
+      "@opencode/client/service": [
+        "./packages/client/src/promise/service.ts"
+      ],
+      "@opencode/client/solid": [
+        "./packages/client/src/solid/index.ts"
+      ],
+      "@opencode/client/effect": [
+        "./packages/client/src/effect/index.ts"
+      ],
+      "@opencode/client/effect/api": [
+        "./packages/client/src/effect/api.ts"
+      ],
+      "@opencode/client/effect/service": [
+        "./packages/client/src/effect/service.ts"
+      ],
+      "@opencode/client/mcp": [
+        "./packages/client/src/mcp.ts"
+      ],
+      "@opencode/codemode": [
+        "./packages/codemode/src/index.ts"
+      ],
+      "@opencode/core/*": [
+        "./packages/core/src/*.ts"
+      ],
+      "@opencode/desktop": [
+        "./packages/desktop/./out/main/index.js"
+      ],
+      "@opencode/gui-plugins/renderer": [
+        "./packages/gui-plugins/src/renderer.ts"
+      ],
+      "@opencode/gui-plugins/main": [
+        "./packages/gui-plugins/src/main.ts"
+      ],
+      "@opencode/gui-plugins/schemes": [
+        "./packages/gui-plugins/src/schemes.ts"
+      ],
+      "@opencode/gui-plugins/terminal": [
+        "./packages/gui-plugins/src/terminal/index.ts"
+      ],
+      "@opencode/gui-plugins/debug/options": [
+        "./packages/gui-plugins/src/debug/options.ts"
+      ],
+      "@opencode/http-recorder": [
+        "./packages/http-recorder/src/index.ts"
+      ],
+      "@opencode/httpapi-codegen": [
+        "./packages/httpapi-codegen/src/index.ts"
+      ],
+      "@opencode/latex/markdown": [
+        "./packages/latex/src/markdown.ts"
+      ],
+      "@opencode/latex/plugin": [
+        "./packages/latex/src/plugin.ts"
+      ],
+      "@opencode/locale": [
+        "./packages/locale/src/index.ts"
+      ],
+      "@opencode/merman/markdown": [
+        "./packages/merman/src/markdown.ts"
+      ],
+      "@opencode/merman/palette": [
+        "./packages/merman/src/palette.ts"
+      ],
+      "@opencode/merman/plugin": [
+        "./packages/merman/src/plugin.ts"
+      ],
+      "@opencode/nav-menus": [
+        "./packages/nav-menus/src/index.ts"
+      ],
+      "@opencode/nav-menus/nav-menus.css": [
+        "./packages/nav-menus/src/nav-menus.css"
+      ],
+      "@opencode/patchmark": [
+        "./packages/patchmark/src/index.ts"
+      ],
+      "@opencode/plugin": [
+        "./packages/plugin/src/promise/index.ts"
+      ],
+      "@opencode/plugin/effect": [
+        "./packages/plugin/src/effect/index.ts"
+      ],
+      "@opencode/plugin/host": [
+        "./packages/plugin/src/host.ts"
+      ],
+      "@opencode/plugin/runtime": [
+        "./packages/plugin/src/runtime.ts"
+      ],
+      "@opencode/plugin/tui": [
+        "./packages/plugin/src/tui/index.ts"
+      ],
+      "@opencode/plugin/gui": [
+        "./packages/plugin/src/gui/index.ts"
+      ],
+      "@opencode/plugin/gui/main": [
+        "./packages/plugin/src/gui/main.ts"
+      ],
+      "@opencode/plugin/gui/host": [
+        "./packages/plugin/src/gui/host.ts"
+      ],
+      "@opencode/plugin/gui/builtin": [
+        "./packages/plugin/src/gui/builtin.ts"
+      ],
+      "@opencode/plugin/gui/file": [
+        "./packages/plugin/src/gui/file.ts"
+      ],
+      "@opencode/plugin/gui/review": [
+        "./packages/plugin/src/gui/review.ts"
+      ],
+      "@opencode/plugin/gui/browser": [
+        "./packages/plugin/src/gui/browser.ts"
+      ],
+      "@opencode/plugin/gui/updater": [
+        "./packages/plugin/src/gui/updater.ts"
+      ],
+      "@opencode/plugin/gui/vite": [
+        "./packages/plugin/src/gui/vite.ts"
+      ],
+      "@opencode/plugin/*": [
+        "./packages/plugin/src/*.ts"
+      ],
+      "@opencode/plugin-browser": [
+        "./packages/plugin-browser/src/index.ts"
+      ],
+      "@opencode/plugin-browser/rpc": [
+        "./packages/plugin-browser/src/rpc.ts"
+      ],
+      "@opencode/plugin-browser/workspace": [
+        "./packages/plugin-browser/src/workspace.ts"
+      ],
+      "@opencode/plugin-browser/preview-path": [
+        "./packages/plugin-browser/src/preview-path.ts"
+      ],
+      "@opencode/plugin-browser/proxy": [
+        "./packages/plugin-browser/src/proxy.ts"
+      ],
+      "@opencode/plugin-browser/experimental/stream": [
+        "./packages/plugin-browser/src/stream.ts"
+      ],
+      "@opencode/plugin-browser/experimental/tunnel-host": [
+        "./packages/plugin-browser/src/tunnel-host.ts"
+      ],
+      "@opencode/protocol/simulation": [
+        "./packages/protocol/src/simulation.ts"
+      ],
+      "@opencode/protocol/*": [
+        "./packages/protocol/src/*.ts"
+      ],
+      "@opencode/schema": [
+        "./packages/schema/src/index.ts"
+      ],
+      "@opencode/schema/*": [
+        "./packages/schema/src/*.ts"
+      ],
+      "@opencode/script": [
+        "./packages/script/src/index.ts"
+      ],
+      "@opencode/script/highlights": [
+        "./packages/script/src/highlights.ts"
+      ],
+      "@opencode/script/pack": [
+        "./packages/script/src/pack.ts"
+      ],
+      "@opencode/sdk": [
+        "./packages/sdk/src/index.ts"
+      ],
+      "@opencode/sdk/effect": [
+        "./packages/sdk/src/effect/index.ts"
+      ],
+      "@opencode/sdk/workerd": [
+        "./packages/sdk/src/workerd.ts"
+      ],
+      "@opencode/sdk/workerd/effect": [
+        "./packages/sdk/src/effect/workerd.ts"
+      ],
+      "@opencode/server/*": [
+        "./packages/server/src/*.ts"
+      ],
+      "@opencode/session-ui/actions": [
+        "./packages/session-ui/src/actions.ts"
+      ],
+      "@opencode/session-ui/document": [
+        "./packages/session-ui/src/document.ts"
+      ],
+      "@opencode/session-ui/message": [
+        "./packages/session-ui/src/message/current-message.tsx"
+      ],
+      "@opencode/session-ui/timeline/projection": [
+        "./packages/session-ui/src/timeline/projection.ts"
+      ],
+      "@opencode/session-ui/timeline/detail": [
+        "./packages/session-ui/src/timeline/detail.ts"
+      ],
+      "@opencode/session-ui/timeline/row": [
+        "./packages/session-ui/src/timeline/session-timeline-row.tsx"
+      ],
+      "@opencode/session-ui/timeline": [
+        "./packages/session-ui/src/timeline/session-timeline.tsx"
+      ],
+      "@opencode/session-ui/timeline-next": [
+        "./packages/session-ui/src/timeline-next/index.ts"
+      ],
+      "@opencode/session-ui/basic-tool": [
+        "./packages/session-ui/src/components/basic-tool.tsx"
+      ],
+      "@opencode/session-ui/copy": [
+        "./packages/session-ui/src/components/copy.ts"
+      ],
+      "@opencode/session-ui/dock-prompt": [
+        "./packages/session-ui/src/components/dock-prompt.tsx"
+      ],
+      "@opencode/session-ui/file": [
+        "./packages/session-ui/src/components/file.tsx"
+      ],
+      "@opencode/session-ui/file-media": [
+        "./packages/session-ui/src/components/file-media.tsx"
+      ],
+      "@opencode/session-ui/file-search": [
+        "./packages/session-ui/src/components/file-search.tsx"
+      ],
+      "@opencode/session-ui/linked-text": [
+        "./packages/session-ui/src/components/linked-text.tsx"
+      ],
+      "@opencode/session-ui/line-comment": [
+        "./packages/session-ui/src/components/line-comment.tsx"
+      ],
+      "@opencode/session-ui/line-comment-annotations": [
+        "./packages/session-ui/src/components/line-comment-annotations.tsx"
+      ],
+      "@opencode/session-ui/markdown": [
+        "./packages/session-ui/src/components/markdown.tsx"
+      ],
+      "@opencode/session-ui/message-part": [
+        "./packages/session-ui/src/components/message-part.tsx"
+      ],
+      "@opencode/session-ui/message-nav": [
+        "./packages/session-ui/src/components/message-nav.tsx"
+      ],
+      "@opencode/session-ui/session-review": [
+        "./packages/session-ui/src/components/session-review.tsx"
+      ],
+      "@opencode/session-ui/session-retry": [
+        "./packages/session-ui/src/components/session-retry.tsx"
+      ],
+      "@opencode/session-ui/tool-count-label": [
+        "./packages/session-ui/src/components/tool-count-label.tsx"
+      ],
+      "@opencode/session-ui/tool-count-summary": [
+        "./packages/session-ui/src/components/tool-count-summary.tsx"
+      ],
+      "@opencode/session-ui/tool-error-card": [
+        "./packages/session-ui/src/components/tool-error-card.tsx"
+      ],
+      "@opencode/session-ui/tool-status-title": [
+        "./packages/session-ui/src/components/tool-status-title.tsx"
+      ],
+      "@opencode/session-ui/session-diff": [
+        "./packages/session-ui/src/components/session-diff.ts"
+      ],
+      "@opencode/session-ui/message-file": [
+        "./packages/session-ui/src/components/message-file.ts"
+      ],
+      "@opencode/session-ui/attachment-card": [
+        "./packages/session-ui/src/message/attachment-card.tsx"
+      ],
+      "@opencode/session-ui/comment-card": [
+        "./packages/session-ui/src/message/comment-card.tsx"
+      ],
+      "@opencode/session-ui/markdown-stream": [
+        "./packages/session-ui/src/components/markdown-stream.ts"
+      ],
+      "@opencode/session-ui/markdown-cache": [
+        "./packages/session-ui/src/components/markdown-cache.tsx"
+      ],
+      "@opencode/session-ui/line-comment-styles": [
+        "./packages/session-ui/src/components/line-comment-styles.ts"
+      ],
+      "@opencode/session-ui/pierre": [
+        "./packages/session-ui/src/pierre/index.ts"
+      ],
+      "@opencode/session-ui/pierre/*": [
+        "./packages/session-ui/src/pierre/*.ts"
+      ],
+      "@opencode/session-ui/context": [
+        "./packages/session-ui/src/context/index.ts"
+      ],
+      "@opencode/session-ui/context/*": [
+        "./packages/session-ui/src/context/*.tsx"
+      ],
+      "@opencode/session-ui/sources": [
+        "./packages/session-ui/src/sources/sources.ts"
+      ],
+      "@opencode/session-ui/sources/experiment": [
+        "./packages/session-ui/src/sources/experiment.ts"
+      ],
+      "@opencode/session-ui/sources/panel": [
+        "./packages/session-ui/src/sources/sources-panel.tsx"
+      ],
+      "@opencode/session-ui/sources/title": [
+        "./packages/session-ui/src/sources/sources-title.tsx"
+      ],
+      "@opencode/session-ui/styles": [
+        "./packages/session-ui/src/styles/index.css"
+      ],
+      "@opencode/session-ui/storybook": [
+        "./packages/session-ui/src/storybook/index.ts"
+      ],
+      "@opencode/session-ui/tools/ansi": [
+        "./packages/session-ui/src/tools/ansi.ts"
+      ],
+      "@opencode/session-ui/tools/shell-output": [
+        "./packages/session-ui/src/tools/shell-output.ts"
+      ],
+      "@opencode/session-ui/v2/*.css": [
+        "./packages/session-ui/src/v2/components/*.css"
+      ],
+      "@opencode/session-ui/v2/*": [
+        "./packages/session-ui/src/v2/components/*.tsx"
+      ],
+      "@opencode/simulation/backend": [
+        "./packages/simulation/src/backend/index.ts"
+      ],
+      "@opencode/simulation/backend/*": [
+        "./packages/simulation/src/backend/*.ts"
+      ],
+      "@opencode/simulation/frontend": [
+        "./packages/simulation/src/frontend/simulation.ts"
+      ],
+      "@opencode/simulation/frontend/*": [
+        "./packages/simulation/src/frontend/*.ts"
+      ],
+      "@opencode/simulation/protocol": [
+        "./packages/simulation/src/protocol/index.ts"
+      ],
+      "@opencode/simulation/recording": [
+        "./packages/simulation/src/recording.ts"
+      ],
+      "@opencode/theme/tui": [
+        "./packages/theme/src/tui/index.ts"
+      ],
+      "@opencode/theme/tui/v1": [
+        "./packages/theme/src/tui/v1.ts"
+      ],
+      "@opencode/tui": [
+        "./packages/tui/src/index.tsx"
+      ],
+      "@opencode/tui/config": [
+        "./packages/tui/src/config/index.tsx"
+      ],
+      "@opencode/tui/config/keybind": [
+        "./packages/tui/src/config/keybind.ts"
+      ],
+      "@opencode/tui/config/v1": [
+        "./packages/tui/src/config/v1/index.tsx"
+      ],
+      "@opencode/tui/config/v1/keybind": [
+        "./packages/tui/src/config/v1/keybind.ts"
+      ],
+      "@opencode/tui/plugin/discovery": [
+        "./packages/tui/src/plugin/discovery.ts"
+      ],
+      "@opencode/tui/editor": [
+        "./packages/tui/src/editor.ts"
+      ],
+      "@opencode/tui/mini": [
+        "./packages/tui/src/mini/index.ts"
+      ],
+      "@opencode/tui/mini/tool": [
+        "./packages/tui/src/mini/tool.public.ts"
+      ],
+      "@opencode/tui/model-preference": [
+        "./packages/tui/src/model-preference.ts"
+      ],
+      "@opencode/tui/util/form": [
+        "./packages/tui/src/util/form.ts"
+      ],
+      "@opencode/tui/logo": [
+        "./packages/tui/src/logo.ts"
+      ],
+      "@opencode/tui/component/spinner": [
+        "./packages/tui/src/component/spinner.tsx"
+      ],
+      "@opencode/tui/component/spinner-renderable": [
+        "./packages/tui/src/component/spinner-renderable.ts"
+      ],
+      "@opencode/ui/package.json": [
+        "./packages/ui/package.json"
+      ],
+      "@opencode/ui/accordion": [
+        "./packages/ui/src/data-display/accordion/accordion.tsx"
+      ],
+      "@opencode/ui/activity-ring": [
+        "./packages/ui/src/feedback/activity-ring/activity-ring.tsx"
+      ],
+      "@opencode/ui/avatar": [
+        "./packages/ui/src/data-display/avatar/avatar.tsx"
+      ],
+      "@opencode/ui/badge": [
+        "./packages/ui/src/data-display/badge/badge.tsx"
+      ],
+      "@opencode/ui/button": [
+        "./packages/ui/src/actions/button/button.tsx"
+      ],
+      "@opencode/ui/button.css": [
+        "./packages/ui/src/actions/button/button.css"
+      ],
+      "@opencode/ui/checkbox": [
+        "./packages/ui/src/forms/checkbox/checkbox.tsx"
+      ],
+      "@opencode/ui/dialog": [
+        "./packages/ui/src/overlays/dialog/dialog.tsx"
+      ],
+      "@opencode/ui/diff-changes": [
+        "./packages/ui/src/data-display/diff-changes/diff-changes.tsx"
+      ],
+      "@opencode/ui/divider": [
+        "./packages/ui/src/layout/divider/divider.tsx"
+      ],
+      "@opencode/ui/document-surface.css": [
+        "./packages/ui/src/components/document-surface.css"
+      ],
+      "@opencode/ui/field": [
+        "./packages/ui/src/forms/field/field.tsx"
+      ],
+      "@opencode/ui/file-tree.css": [
+        "./packages/ui/src/styles/file-tree.css"
+      ],
+      "@opencode/ui/icon": [
+        "./packages/ui/src/icons/icon/icon.tsx"
+      ],
+      "@opencode/ui/icons/catalog": [
+        "./packages/ui/src/icons/catalog.ts"
+      ],
+      "@opencode/ui/icons/registry": [
+        "./packages/ui/src/icons/registry.ts"
+      ],
+      "@opencode/ui/icon-button": [
+        "./packages/ui/src/actions/icon-button/icon-button.tsx"
+      ],
+      "@opencode/ui/inline-input": [
+        "./packages/ui/src/forms/inline-input/inline-input.tsx"
+      ],
+      "@opencode/ui/keybind": [
+        "./packages/ui/src/data-display/keybind/keybind.tsx"
+      ],
+      "@opencode/ui/line-comment": [
+        "./packages/ui/src/data-display/line-comment/line-comment.tsx"
+      ],
+      "@opencode/ui/line-comment/machine": [
+        "./packages/ui/src/data-display/line-comment/machine.ts"
+      ],
+      "@opencode/ui/loader": [
+        "./packages/ui/src/feedback/loader/loader.tsx"
+      ],
+      "@opencode/ui/mcp-sign-in": [
+        "./packages/ui/src/overlays/mcp-sign-in/mcp-sign-in.ts"
+      ],
+      "@opencode/ui/mcp-sign-in/machine": [
+        "./packages/ui/src/overlays/mcp-sign-in/machine.ts"
+      ],
+      "@opencode/ui/menu": [
+        "./packages/ui/src/navigation/menu/menu.tsx"
+      ],
+      "@opencode/ui/motion": [
+        "./packages/ui/src/motion/index.ts"
+      ],
+      "@opencode/ui/motion/solid": [
+        "./packages/ui/src/motion/solid.ts"
+      ],
+      "@opencode/ui/motion-tuning": [
+        "./packages/ui/src/motion-tuning.ts"
+      ],
+      "@opencode/ui/motion-tuning-features": [
+        "./packages/ui/src/motion-tuning-features.ts"
+      ],
+      "@opencode/ui/motion-tuning-fields": [
+        "./packages/ui/src/motion-tuning-fields.ts"
+      ],
+      "@opencode/ui/progress-circle": [
+        "./packages/ui/src/feedback/progress-circle/progress-circle.tsx"
+      ],
+      "@opencode/ui/project-avatar": [
+        "./packages/ui/src/data-display/project-avatar/project-avatar.tsx"
+      ],
+      "@opencode/ui/radio": [
+        "./packages/ui/src/forms/radio/radio.tsx"
+      ],
+      "@opencode/ui/redirect-paste": [
+        "./packages/ui/src/forms/redirect-paste/redirect-paste.tsx"
+      ],
+      "@opencode/ui/search-list": [
+        "./packages/ui/src/forms/search-list/search-list.tsx"
+      ],
+      "@opencode/ui/segmented-control": [
+        "./packages/ui/src/navigation/segmented-control/segmented-control.tsx"
+      ],
+      "@opencode/ui/select": [
+        "./packages/ui/src/forms/select/select.tsx"
+      ],
+      "@opencode/ui/select.css": [
+        "./packages/ui/src/forms/select/select.css"
+      ],
+      "@opencode/ui/split-button": [
+        "./packages/ui/src/actions/split-button/split-button.tsx"
+      ],
+      "@opencode/ui/switch": [
+        "./packages/ui/src/forms/switch/switch.tsx"
+      ],
+      "@opencode/ui/tab-state-indicator": [
+        "./packages/ui/src/navigation/tab-state-indicator.tsx"
+      ],
+      "@opencode/ui/tabs": [
+        "./packages/ui/src/navigation/tabs/tabs.tsx"
+      ],
+      "@opencode/ui/text-input": [
+        "./packages/ui/src/forms/text-input/text-input.tsx"
+      ],
+      "@opencode/ui/text-input.css": [
+        "./packages/ui/src/forms/text-input/text-input.css"
+      ],
+      "@opencode/ui/textarea": [
+        "./packages/ui/src/forms/textarea/textarea.tsx"
+      ],
+      "@opencode/ui/typeahead": [
+        "./packages/ui/src/forms/typeahead/typeahead.tsx"
+      ],
+      "@opencode/ui/slash": [
+        "./packages/ui/src/typography/slash/slash.tsx"
+      ],
+      "@opencode/ui/text-shimmer": [
+        "./packages/ui/src/typography/text-shimmer/text-shimmer.tsx"
+      ],
+      "@opencode/ui/toast": [
+        "./packages/ui/src/feedback/toast/toast.tsx"
+      ],
+      "@opencode/ui/tooltip": [
+        "./packages/ui/src/overlays/tooltip/tooltip.tsx"
+      ],
+      "@opencode/ui/wordmark": [
+        "./packages/ui/src/typography/wordmark/wordmark.tsx"
+      ],
+      "@opencode/ui/*": [
+        "./packages/ui/src/components/*.tsx"
+      ],
+      "@opencode/ui/i18n/*": [
+        "./packages/ui/src/i18n/*.ts"
+      ],
+      "@opencode/ui/hooks": [
+        "./packages/ui/src/hooks/index.ts"
+      ],
+      "@opencode/ui/context": [
+        "./packages/ui/src/context/index.ts"
+      ],
+      "@opencode/ui/context/*": [
+        "./packages/ui/src/context/*.tsx"
+      ],
+      "@opencode/ui/storybook/scaffold": [
+        "./packages/ui/src/storybook/scaffold.tsx"
+      ],
+      "@opencode/ui/storybook/fixtures": [
+        "./packages/ui/src/storybook/fixtures.ts"
+      ],
+      "@opencode/ui/styles": [
+        "./packages/ui/src/styles/index.css"
+      ],
+      "@opencode/ui/styles/tokens": [
+        "./packages/ui/src/styles/tokens/index.css"
+      ],
+      "@opencode/ui/styles/tokens/*": [
+        "./packages/ui/src/styles/tokens/*"
+      ],
+      "@opencode/ui/styles/tailwind": [
+        "./packages/ui/src/styles/tailwind/index.css"
+      ],
+      "@opencode/ui/theme": [
+        "./packages/ui/src/theme/index.ts"
+      ],
+      "@opencode/ui/theme/*": [
+        "./packages/ui/src/theme/*.ts"
+      ],
+      "@opencode/ui/theme/context": [
+        "./packages/ui/src/theme/context.tsx"
+      ],
+      "@opencode/ui/icons/provider": [
+        "./packages/ui/src/components/provider-icons/types.ts"
+      ],
+      "@opencode/ui/icons/file-type": [
+        "./packages/ui/src/components/file-icons/types.ts"
+      ],
+      "@opencode/ui/icons/file-type-name": [
+        "./packages/ui/src/components/file-icons/choose-icon-name.ts"
+      ],
+      "@opencode/ui/icons/app": [
+        "./packages/ui/src/components/app-icons/types.ts"
+      ],
+      "@opencode/ui/fonts/*": [
+        "./packages/ui/src/assets/fonts/*"
+      ],
+      "@opencode/ui/audio/*": [
+        "./packages/ui/src/assets/audio/*"
+      ],
+      "@opencode/util/effect/layer-node": [
+        "./packages/util/src/effect/layer-node.ts"
+      ],
+      "@opencode/util/*": [
+        "./packages/util/src/*.ts"
+      ],
+      "@opencode/plugin-figma": [
+        "./packages/plugins/figma/index.ts"
+      ],
+      "@opencode/plugin-figma/server": [
+        "./packages/plugins/figma/index.ts"
+      ],
+      "@opencode/data-core": [
+        "./packages/data/core/src/index.ts"
+      ],
+      "@opencode/data-core/config": [
+        "./packages/data/core/src/config.ts"
+      ],
+      "@opencode/data-core/database": [
+        "./packages/data/core/src/database.ts"
+      ],
+      "@opencode/data-core/database/*": [
+        "./packages/data/core/src/database/*.ts"
+      ],
+      "@opencode/data-core/domain/*": [
+        "./packages/data/core/src/domain/*.ts"
+      ],
+      "@opencode/data-core/r2-sql": [
+        "./packages/data/core/src/r2-sql.ts"
+      ],
+      "@opencode/data-core/resource": [
+        "./packages/data/core/src/resource.ts"
+      ],
+      "@opencode/data-core/runtime": [
+        "./packages/data/core/src/runtime.ts"
+      ],
+      "@opencode/data-core/stat-sync": [
+        "./packages/data/core/src/stat-sync.ts"
+      ],
+      "@opencode/data-core/sync-range": [
+        "./packages/data/core/src/sync-range.ts"
+      ]
+    }
+  }
+}

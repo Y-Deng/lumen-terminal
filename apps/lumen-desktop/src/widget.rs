@@ -17,6 +17,21 @@ use iced::{
     alignment, mouse, Color, Element, Event, Font, Length, Point, Rectangle, Renderer, Size, Theme,
 };
 
+fn image_layer(z: i32) -> u8 {
+    if z < i32::MIN / 2 {
+        0
+    } else if z < 0 {
+        1
+    } else {
+        2
+    }
+}
+
+fn image_fit(width: f32, height: f32, pixels_w: u32, pixels_h: u32) -> (f32, f32) {
+    let scale = (width / pixels_w.max(1) as f32).min(height / pixels_h.max(1) as f32);
+    (pixels_w as f32 * scale, pixels_h as f32 * scale)
+}
+
 pub const CELL_W: f32 = 9.;
 pub const CELL_H: f32 = 20.;
 pub struct TerminalView<'a> {
@@ -267,10 +282,10 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         }
         .intersection(&clip)
         .unwrap_or_default();
-        // Initial native layer compositing: negative images under glyphs, positive over.
-        let mut draw_images = |renderer: &mut Renderer, negative: bool| {
+        // Kitty: deep negative images, cell backgrounds, negative images, glyphs, positive images.
+        let mut draw_images = |renderer: &mut Renderer, layer: u8| {
             for im in &self.core.graphics.pictures {
-                if (im.z < 0) != negative {
+                if image_layer(im.z) != layer {
                     continue;
                 }
                 let mut w = if im.columns > 0 {
@@ -289,6 +304,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 if im.rows > 0 && im.columns == 0 {
                     w = h * im.width as f32 / im.height as f32;
                 }
+                let (w, h) = image_fit(w, h, im.width, im.height);
                 let y = origin.y + (im.row + content.display_offset as i32) as f32 * CELL_H;
                 let slice = Rectangle {
                     x: origin.x + (im.column as f32 + im.left) * CELL_W,
@@ -313,9 +329,9 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 });
             }
         };
-        draw_images(renderer, true);
+        draw_images(renderer, 0);
         renderer.with_layer(clip, |renderer| {
-            for indexed in content.display_iter {
+            for indexed in self.core.term.renderable_content().display_iter {
                 let cell = indexed.cell;
                 let line = indexed.point.line.0 + content.display_offset as i32;
                 if line < 0 || line >= self.core.rows as i32 {
@@ -323,11 +339,13 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 }
                 let x = origin.x + indexed.point.column.0 as f32 * CELL_W;
                 let y = origin.y + line as f32 * CELL_H;
-                let mut fg = crate::render_cache::color(self.core.color(cell.fg));
-                let mut bg = crate::render_cache::color(self.core.color(cell.bg));
-                if cell.flags.contains(Flags::INVERSE) {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
+                let mut bg = crate::render_cache::color(self.core.color(
+                    if cell.flags.contains(Flags::INVERSE) {
+                        cell.fg
+                    } else {
+                        cell.bg
+                    },
+                ));
                 if content
                     .selection
                     .as_ref()
@@ -350,6 +368,25 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                         bg,
                     );
                 }
+            }
+        });
+        draw_images(renderer, 1);
+        renderer.with_layer(clip, |renderer| {
+            for indexed in content.display_iter {
+                let cell = indexed.cell;
+                let line = indexed.point.line.0 + content.display_offset as i32;
+                if line < 0 || line >= self.core.rows as i32 {
+                    continue;
+                }
+                let x = origin.x + indexed.point.column.0 as f32 * CELL_W;
+                let y = origin.y + line as f32 * CELL_H;
+                let fg = crate::render_cache::color(self.core.color(
+                    if cell.flags.contains(Flags::INVERSE) {
+                        cell.bg
+                    } else {
+                        cell.fg
+                    },
+                ));
                 if cell.c == ' '
                     || self.core.formulas.hides_cell(cell.c, cell.fg)
                     || cell
@@ -382,7 +419,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 }
             }
         });
-        draw_images(renderer, false);
+        draw_images(renderer, 2);
         if content.display_offset == 0 {
             for placement in self.core.formulas.placements(&self.core.term) {
                 let overlay = placement.overlay;
@@ -722,6 +759,15 @@ fn cursor_colors(background: Color) -> (Color, Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kitty_letterboxing_preserves_glyph_proportions_and_layer_order() {
+        assert_eq!(image_fit(990., 20., 990, 12), (990., 12.));
+        assert_eq!(image_fit(90., 100., 180, 100), (90., 50.));
+        assert_eq!(image_layer(-1073741825), 0);
+        assert_eq!(image_layer(-1073741823), 1);
+        assert_eq!(image_layer(0), 2);
+    }
 
     #[test]
     fn compact_descender_fits_single_row_without_scaling_or_clipping() {

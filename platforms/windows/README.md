@@ -10,9 +10,13 @@ loads both ConPTY and the tool launchers from that explicit runtime. A clean
 
 ```powershell
 cargo build --workspace --release --locked
-node platforms/windows/package.mjs RUNTIME_SEED NEW_PACKAGE target/release/lumen-iced.exe PLUGIN_CACHE
+node platforms/windows/package.mjs RUNTIME_SEED NEW_PACKAGE target/release/lumen-iced.exe PLUGIN_CACHE PINNED_OPENCODE_EXE NOTICES
 node platforms/windows/smoke.mjs NEW_PACKAGE/Lumen-Iced.exe NEW_PACKAGE NEW_EVIDENCE
+node platforms/windows/lcode-smoke.mjs NEW_PACKAGE/Lumen-Iced.exe NEW_PACKAGE LCODE_EVIDENCE
+$env:LUMEN_LCODE_EVIDENCE='LCODE_EVIDENCE'
+$env:LUMEN_LCODE_ADAPTER_EVIDENCE='ADAPTER_EVIDENCE'
 node platforms/windows/verify.mjs NEW_PACKAGE/Lumen-Iced.exe NEW_PACKAGE NEW_EVIDENCE
+node platforms/windows/seal.mjs NEW_PACKAGE NEW_EVIDENCE
 ```
 
 `RUNTIME_SEED` can be an existing complete Iced portable runtime: it supplies
@@ -26,6 +30,12 @@ pinned Yazi/MIME assets under ignored `runtime/windows`. These helpers are not
 yet a complete fresh Neovim/portable bootstrap. Keep the verified runtime seed
 or implement and verify a complete pinned Windows runtime preparer before
 claiming packaging works from only a fresh source clone.
+
+For dev.5, prepare the pinned OpenCode build and notices as described in
+`integrations/opencode/BUILD.md`. Produce ADAPTER_EVIDENCE with
+`node tools/test-opencode.mjs UPSTREAM BUN RENDERER MEDIA NEW_EVIDENCE`.
+The lcode acceptance uses an isolated local deterministic model, XDG directories,
+real upstream TUI, ConPTY and wgpu. It does not access the user's model credentials.
 
 The GUI runner uses actual ConPTY/Neovim/Iced/wgpu, internal input events and
 screenshots. It does not replace OS keyboard/IME or multi-machine tests. When

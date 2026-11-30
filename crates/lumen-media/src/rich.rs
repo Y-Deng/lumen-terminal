@@ -1,0 +1,139 @@
+//! Bounded, one-shot typesetting worker for the bundled OpenCode TUI.
+//! Input is JSON on stdin, output is PNG on stdout; never evaluate model text.
+
+#[derive(serde::Deserialize)]
+pub struct Request {
+    source: String,
+    kind: String,
+    width: u32,
+    cell_height: f64,
+    foreground: String,
+    background: Option<String>,
+    font: Option<String>,
+}
+
+pub fn render(request: Request) -> Result<image::RgbaImage, String> {
+    use crate::{document, math};
+    if request.source.len() > 32_768 || !(8.0..=128.0).contains(&request.cell_height) {
+        return Err("Rich block exceeds the supported limits".into());
+    }
+    let color = &request.foreground;
+    if color.len() != 7
+        || !color.starts_with('#')
+        || !color[1..].bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err("Invalid foreground color".into());
+    }
+    let size = request.cell_height * 0.8 / 1.5;
+    let fill = match request.background.as_deref() {
+        Some(c)
+            if c.len() == 7
+                && c.starts_with('#')
+                && c[1..].bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            format!("rgb(\"{c}\")")
+        }
+        None => "none".into(),
+        _ => return Err("Invalid background color".into()),
+    };
+    let width = request.width.clamp(24, 4096) as f64 / 1.5;
+    let body = match request.kind.as_str() {
+        "math" => format!("#align(center)[$ {} $]", math::convert(&request.source)?),
+        "heading" => format!("#strong[{}]", math::inline_content(&request.source)?),
+        "paragraph" => math::inline_content(&request.source)?,
+        "table" => {
+            let block = document::parse(&request.source)?
+                .into_iter()
+                .find(|b| b.kind == document::Kind::Table)
+                .ok_or("Incomplete Markdown table")?;
+            let table: serde_json::Value =
+                serde_json::from_str(&block.source).map_err(|e| e.to_string())?;
+            let rows = table["rows"].as_array().ok_or("Missing table rows")?;
+            let columns = rows.first().and_then(|r| r.as_array()).map_or(0, Vec::len);
+            if columns == 0 || columns > 24 || rows.len() > 128 {
+                return Err("Table exceeds supported dimensions".into());
+            }
+            let mut cells = String::new();
+            for (r, row) in rows.iter().enumerate() {
+                for value in row.as_array().ok_or("Invalid table row")? {
+                    let cell = math::inline_content(value.as_str().ok_or("Invalid cell")?)?;
+                    cells.push_str(&if r == 0 {
+                        format!("[#strong[{cell}]],")
+                    } else {
+                        format!("[{cell}],")
+                    });
+                }
+            }
+            format!("#table(columns: ({columns}), inset: 4pt, stroke: 0.4pt + rgb(\"{color}\"), {cells})")
+        }
+        _ => return Err("Unsupported rich block".into()),
+    };
+    let font = request.font.as_deref().unwrap_or("Cascadia Mono");
+    let rendered = math::rasterize_font(format!("#set page(width:{width}pt,height:auto,margin:0pt,fill:{fill})\n#set text(font:{},size:{size}pt,fill:rgb(\"{color}\"))\n#set par(leading:0.55em)\n#let aligned(body)=body\n{body}",math::text_fonts(Some(font))),Some(font))?;
+    // OpenTUI reserves whole cell rows. Fill that exact area so image holes do
+    // not expose the terminal's default background and glyphs never stretch.
+    if let Some(bg) = request.background {
+        let height = ((rendered.height() as f64 / request.cell_height).ceil() * request.cell_height)
+            .round() as u32;
+        if rendered.width() as u64 * height as u64 > 4 * 1024 * 1024 {
+            return Err("Rich block exceeds pixel budget".into());
+        }
+        let rgb = [
+            u8::from_str_radix(&bg[1..3], 16).unwrap(),
+            u8::from_str_radix(&bg[3..5], 16).unwrap(),
+            u8::from_str_radix(&bg[5..7], 16).unwrap(),
+            255,
+        ];
+        let mut padded = image::RgbaImage::from_pixel(rendered.width(), height, image::Rgba(rgb));
+        image::imageops::overlay(&mut padded, &rendered, 0, 0);
+        Ok(padded)
+    } else {
+        Ok(rendered)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn request(kind: &str, source: &str) -> Request {
+        Request {
+            source: source.into(),
+            kind: kind.into(),
+            width: 600,
+            cell_height: 20.,
+            foreground: "#ffffff".into(),
+            background: None,
+            font: None,
+        }
+    }
+    #[test]
+    fn native_reply_blocks_are_bounded_literal_and_wrap() {
+        for (kind, source) in [
+            ("math", r"\frac{1}{2}+\int_0^1 x dx"),
+            ("paragraph", r"文字 $E=mc^2$ and **text**"),
+            ("heading", r"Result $x^2$"),
+            ("table", "| A | B |\n| --- | --- |\n| 中文 | $x^2$ |"),
+        ] {
+            let image = render(request(kind, source)).unwrap();
+            assert_eq!(image.width(), 600);
+            assert!(image.height() > 5 && image.height() < 1000);
+        }
+        assert!(render(request("math", r"\input{secret}")).is_err());
+        let mut bad = request("paragraph", "text");
+        bad.foreground = "#fff\")".into();
+        assert!(render(bad).is_err());
+        let long = "words ".repeat(100);
+        let wide = render(request("paragraph", &long)).unwrap();
+        let mut narrow = request("paragraph", &long);
+        narrow.width = 180;
+        assert!(render(narrow).unwrap().height() > wide.height());
+        let mut padded = request("paragraph", "Inline $x^2$ text");
+        padded.background = Some("#080808".into());
+        let image = render(padded).unwrap();
+        assert_eq!(image.height() % 20, 0);
+        assert_eq!(
+            image.get_pixel(image.width() - 1, image.height() - 1).0,
+            [8, 8, 8, 255]
+        );
+    }
+}

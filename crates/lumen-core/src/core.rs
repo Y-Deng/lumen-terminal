@@ -30,6 +30,10 @@ pub struct Core {
     pub cols: u16,
     pub rows: u16,
     pub title: String,
+    pub application_keys: bool,
+    synchronized: Vec<Token>,
+    synchronized_bytes: usize,
+    synchronized_since: Option<std::time::Instant>,
 }
 impl Core {
     pub fn new(cols: u16, rows: u16) -> Self {
@@ -55,17 +59,69 @@ impl Core {
             cols,
             rows,
             title: String::new(),
+            application_keys: false,
+            synchronized: vec![],
+            synchronized_bytes: 0,
+            synchronized_since: None,
         }
     }
     pub fn feed(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
         let mut responses = Vec::new();
-        for token in self.stream.feed(data) {
+        let tokens = self.stream.feed(data);
+        // The vte Processor buffers ANSI during mode 2026. Graphics are intercepted
+        // outside that processor, so passing its markers through would place every
+        // image at the previous frame's cursor. Stage the entire mixed frame here.
+        let mut ready = vec![];
+        if self
+            .synchronized_since
+            .is_some_and(|since| since.elapsed() > std::time::Duration::from_millis(150))
+        {
+            ready.append(&mut self.synchronized);
+            self.synchronized_since = None;
+            self.synchronized_bytes = 0;
+        }
+        for token in tokens {
+            if matches!(&token,Token::Ansi(v) if v == b"\x1b[?2026h") {
+                self.synchronized_since = Some(std::time::Instant::now());
+                continue;
+            }
+            if matches!(&token,Token::Ansi(v) if v == b"\x1b[?2026l") {
+                ready.append(&mut self.synchronized);
+                self.synchronized_since = None;
+                self.synchronized_bytes = 0;
+                continue;
+            }
+            if self.synchronized_since.is_some() {
+                self.synchronized_bytes += match &token {
+                    Token::Ansi(v) | Token::Kitty(v) | Token::Sixel(v) | Token::Rich(v) => v.len(),
+                };
+                self.synchronized.push(token);
+                if self.synchronized_bytes > 16 * 1024 * 1024 {
+                    ready.append(&mut self.synchronized);
+                    self.synchronized_since = None;
+                    self.synchronized_bytes = 0;
+                }
+            } else {
+                ready.push(token);
+            }
+        }
+        for token in ready {
             // Keep parser-generated DSR replies ahead of later intercepted DA/Kitty
             // replies, even when ConPTY batches several queries in one read.
             self.drain_events(&mut responses);
             let point = self.term.grid().cursor.point;
             match token {
                 Token::Rich(v) => {
+                    if let Ok(control) = serde_json::from_slice::<serde_json::Value>(&v) {
+                        if control["app"] == "opencode" {
+                            match control["event"].as_str() {
+                                Some("start") => self.application_keys = true,
+                                Some("stop") => self.application_keys = false,
+                                _ => {}
+                            }
+                            continue;
+                        }
+                    }
                     if self.term.mode().contains(TermMode::ALT_SCREEN) {
                         self.formulas.receive(&v, self.cols, self.rows);
                     }
@@ -100,6 +156,7 @@ impl Core {
                     );
                     if v == b"\x1bc" || alt != self.term.mode().contains(TermMode::ALT_SCREEN) {
                         if v == b"\x1bc" {
+                            self.application_keys = false;
                             self.graphics.clear();
                             self.inactive_graphics.clear();
                             self.saved_primary = None;
@@ -109,6 +166,7 @@ impl Core {
                                 self.saved_primary = primary;
                                 self.graphics.clear();
                             } else {
+                                self.application_keys = false;
                                 self.saved_primary = None;
                                 self.inactive_graphics.clear();
                             }
@@ -239,6 +297,46 @@ pub fn palette(i: usize) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn synchronized_frames_place_graphics_at_their_own_cursor_and_commit_atomically() {
+        let mut c = Core::new(80, 24);
+        c.feed(b"\x1b[20;2H");
+        let frame =
+            b"\x1b[?2026h\x1b[5;6H\x1b_Ga=T,f=24,s=1,v=1,c=2,r=2,C=1,q=2;/wAA\x1b\\\x1b[20;2Hdone";
+        for byte in frame {
+            c.feed(&[*byte]);
+        }
+        assert!(c.graphics.pictures.is_empty());
+        assert!(!c.plain_text().contains("done"));
+        c.feed(b"\x1b[?2026l");
+        assert_eq!(
+            (c.graphics.pictures[0].row, c.graphics.pictures[0].column),
+            (4, 5)
+        );
+        assert!(c.plain_text().contains("done"));
+        c.feed(b"\x1b[?2026h\x1b[3;1Htimeout");
+        assert!(!c.plain_text().contains("timeout"));
+        c.synchronized_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        c.feed(&[]);
+        assert!(c.plain_text().contains("timeout"));
+    }
+    #[test]
+    fn tool_shortcut_scope_survives_chunking_and_returns_to_shell() {
+        let mut core = Core::new(80, 24);
+        let start = b"\x1b]777;lumen;{\"app\":\"opencode\",\"event\":\"start\"}\x07";
+        for byte in start {
+            core.feed(&[*byte]);
+        }
+        assert!(core.application_keys);
+        core.feed(b"\x1b[?1049h");
+        assert!(core.application_keys);
+        core.feed(b"\x1b[?1049l");
+        assert!(!core.application_keys);
+        core.feed(start);
+        core.feed(b"\x1b]777;lumen;{\"app\":\"opencode\",\"event\":\"stop\"}\x07");
+        assert!(!core.application_keys);
+        assert!(!core.plain_text().contains("opencode"));
+    }
     #[test]
     fn batched_handshake_preserves_response_order() {
         let mut c = Core::new(80, 24);

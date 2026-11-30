@@ -187,7 +187,7 @@ fn equation_tag(source: &str) -> Result<(String, Option<(String, bool)>), String
     Ok((body, tag))
 }
 
-fn convert(source: &str) -> Result<String, String> {
+pub(crate) fn convert(source: &str) -> Result<String, String> {
     if source.is_empty() || source.len() > 4096 {
         return Err("Math input limit".into());
     }

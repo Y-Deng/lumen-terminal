@@ -1,0 +1,14 @@
+{
+  "extends": "./lumen.tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false
+  },
+  "references": [],
+  "files": [
+    "packages/tui/src/plugin/lumen-markdown.ts",
+    "packages/tui/test/lumen-markdown.test.ts"
+  ],
+  "include": [],
+  "exclude": []
+}

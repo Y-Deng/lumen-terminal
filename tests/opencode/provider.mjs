@@ -1,9 +1,9 @@
 // Local deterministic model fixture. No external model/account/credentials.
 import http from 'node:http';
 import {readFile,appendFile} from 'node:fs/promises';
-const [port,log]=process.argv.slice(2);
-const reply=await readFile(new URL('../../examples/opencode-preview.md',import.meta.url),'utf8');
-http.createServer(async(req,res)=>{
+const [port,log,source]=process.argv.slice(2);
+const reply=await readFile(source??new URL('../../examples/opencode-preview.md',import.meta.url),'utf8');
+const server=http.createServer(async(req,res)=>{
   if(req.url!=='/v1/chat/completions'){res.writeHead(404);res.end();return;}
   let bytes='';for await(const chunk of req){bytes+=chunk;if(bytes.length>2*1024*1024){res.writeHead(413);res.end();return;}}
   let data;try{data=JSON.parse(bytes)}catch{res.writeHead(400);res.end();return;}
@@ -20,4 +20,4 @@ http.createServer(async(req,res)=>{
   }
   res.write('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:12,completion_tokens:30,total_tokens:42}})+'\n\n');
   res.end('data: [DONE]\n\n');await appendFile(log,JSON.stringify({event:'complete',slow})+'\n');
-}).listen(Number(port),'127.0.0.1',()=>console.log('Fixture provider ready'));
+}).listen(Number(port),'127.0.0.1',()=>console.log('Fixture provider ready '+server.address().port));

@@ -1,0 +1,24 @@
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {resolve,join,dirname} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+const [upstream,bun,renderer,media,output]=process.argv.slice(2).map(x=>resolve(x));
+if(!output)throw Error('Usage: test-opencode.mjs UPSTREAM BUN RENDERER MEDIA NEW_EVIDENCE');
+await mkdir(output);
+const root=resolve(import.meta.dirname,'..');
+const env={...process.env,PATH:dirname(bun)+';'+process.env.PATH,LUMEN_RICH_RENDERER:renderer,LUMEN_MEDIA_DIR:media,TERM_PROGRAM:'LumenIced'};
+const hash=async p=>createHash('sha256').update(await readFile(p)).digest('hex');
+const run=async(name,command,args)=>{
+  const p=spawnSync(command,args,{cwd:join(upstream,'packages/tui'),env,windowsHide:true,encoding:'utf8',timeout:180000,maxBuffer:8*1024*1024});
+  const log=(p.stdout??'')+'\n'+(p.stderr??'');
+  await writeFile(join(output,name+'.log'),log);
+  if(p.error||p.status!==0)throw Error(`${name}: ${p.error??p.status}; see ${output}`);
+  return log;
+};
+const log=await run('tui',bun,['--tsconfig-override','../../lumen.tsconfig.json','test','./test/lumen-markdown.test.ts','--rerun-each','10']);
+await run('typecheck',process.execPath,['../../node_modules/@typescript/native/bin/tsc','-p','../../lumen-adapter.tsconfig.json']);
+const count=Number(log.match(/\b(\d+) pass\b/)?.[1]);
+if(count<60||!log.includes('0 fail'))throw Error('Adapter test count missing');
+const result={scope:'Lumen adapter and real OpenTUI Markdown/ImageRenderables, ten repeats; not the complete upstream test suite',count,typecheck:true,exitStatus:0,rendererSha256:await hash(renderer),adapterSha256:await hash(join(root,'integrations/opencode/lumen-markdown.ts')),testsSha256:await hash(join(root,'tests/opencode/lumen-markdown.test.ts'))};
+await writeFile(join(output,'result.json'),JSON.stringify(result,null,2));
+console.log(JSON.stringify(result));
