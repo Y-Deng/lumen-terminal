@@ -26,7 +26,7 @@ pub struct Session {
     pub output: mpsc::Receiver<Output>,
     // Normal exit must not queue behind PTY bytes or wait for ConPTY EOF.
     pub closed: mpsc::Receiver<()>,
-    input: Option<mpsc::SyncSender<Input>>,
+    input: Option<Arc<mpsc::SyncSender<Input>>>,
     killer: Arc<Mutex<Box<dyn ChildKiller + Send + Sync>>>,
 }
 impl Session {
@@ -120,15 +120,26 @@ impl Session {
         let mut trace = testing
             .then(|| std::fs::File::create(cwd.join(format!("pty-{}.bin", pid.unwrap_or(0)))).ok())
             .flatten();
+        let mut input_trace = testing
+            .then(|| {
+                std::fs::File::create(cwd.join(format!("pty-input-{}.jsonl", pid.unwrap_or(0))))
+                    .ok()
+            })
+            .flatten();
         let killer = Arc::new(Mutex::new(child.clone_killer()));
         // Bounded output provides backpressure and preserves raw bytes across UTF-8/APC splits.
         let (output_tx, output) = mpsc::sync_channel(16);
         let (input, input_rx) = mpsc::sync_channel(128);
+        let input = Arc::new(input);
         let (drained_tx, drained_rx) = mpsc::channel();
         let (closed_tx, closed) = mpsc::channel();
         let error_tx = output_tx.clone();
+        #[cfg(windows)]
+        let startup_input = Arc::downgrade(&input);
         thread::spawn(move || {
             let mut buf = [0; 16384];
+            #[cfg(windows)]
+            let mut startup = crate::windows::handshake::Startup::default();
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
@@ -136,7 +147,21 @@ impl Session {
                         if let Some(file) = &mut trace {
                             let _ = file.write_all(&buf[..n]);
                         }
-                        if output_tx.send(Output::Bytes(buf[..n].to_vec())).is_err() {
+                        #[cfg(windows)]
+                        let bytes = {
+                            let (bytes, reply) = startup.feed(&buf[..n]);
+                            if reply {
+                                if let Some(input) = startup_input.upgrade() {
+                                    let _ = input.send(Input::Bytes(
+                                        crate::windows::handshake::REPLY.to_vec(),
+                                    ));
+                                }
+                            }
+                            bytes
+                        };
+                        #[cfg(not(windows))]
+                        let bytes = buf[..n].to_vec();
+                        if !bytes.is_empty() && output_tx.send(Output::Bytes(bytes)).is_err() {
                             break;
                         }
                     }
@@ -156,7 +181,12 @@ impl Session {
         thread::spawn(move || {
             while let Ok(message) = input_rx.recv() {
                 let result = match message {
-                    Input::Bytes(bytes) => writer.write_all(&bytes).and_then(|_| writer.flush()),
+                    Input::Bytes(bytes) => {
+                        if let Some(file) = &mut input_trace {
+                            let _ = writeln!(file, "{}", serde_json::json!({"bytes": bytes}));
+                        }
+                        writer.write_all(&bytes).and_then(|_| writer.flush())
+                    }
                     Input::Resize(cols, rows) => pair
                         .master
                         .resize(size(cols, rows))

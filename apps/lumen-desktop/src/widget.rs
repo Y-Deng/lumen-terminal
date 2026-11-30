@@ -25,6 +25,7 @@ pub struct TerminalView<'a> {
     pub focused: bool,
     pub workspace_size: Size,
     pub zoom_shortcuts: bool,
+    pub chinese_font: Option<&'static str>,
 }
 #[derive(Default)]
 struct State {
@@ -357,7 +358,14 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 {
                     continue;
                 }
-                draw_glyph(renderer, cell, Point::new(x, y), fg, clip);
+                draw_glyph(
+                    renderer,
+                    cell,
+                    Point::new(x, y),
+                    fg,
+                    clip,
+                    self.chinese_font,
+                );
                 if cell.flags.contains(Flags::UNDERLINE) {
                     renderer.fill_quad(
                         renderer::Quad {
@@ -516,7 +524,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                             .flags
                             .intersects(Flags::WIDE_CHAR_SPACER | Flags::HIDDEN)
                     {
-                        draw_glyph(renderer, cell, position, ink, grid_clip);
+                        draw_glyph(renderer, cell, position, ink, grid_clip, self.chinese_font);
                     }
                 });
             }
@@ -638,6 +646,7 @@ fn draw_glyph(
     position: Point,
     color: Color,
     clip: Rectangle,
+    chinese_font: Option<&'static str>,
 ) {
     let mut value = cell.c.to_string();
     if let Some(extra) = cell.zerowidth() {
@@ -650,7 +659,9 @@ fn draw_glyph(
             size: 14.into(),
             line_height: text::LineHeight::Absolute(CELL_H.into()),
             font: Font {
-                family: iced::font::Family::Name(lumen_platform::MONOSPACE_FONT),
+                family: iced::font::Family::Name(if matches!(cell.c as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x323af) {
+                    chinese_font.unwrap_or(lumen_platform::MONOSPACE_FONT)
+                } else { lumen_platform::MONOSPACE_FONT }),
                 weight: if cell.flags.contains(Flags::BOLD) {
                     iced::font::Weight::Bold
                 } else {

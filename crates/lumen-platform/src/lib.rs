@@ -1,8 +1,10 @@
 //! OS boundary. No dependency on the terminal model, media cache, or GUI.
+pub mod fonts;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
+pub mod opencode;
 pub mod paths;
 pub mod session;
 mod shell;

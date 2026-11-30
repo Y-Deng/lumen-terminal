@@ -1,4 +1,114 @@
-# EVIDENCE — Windows 显示与操作修复
+# EVIDENCE — 标题公式、字体选择与 OpenCode 富文本预览
+
+## R1 — 环境、基线和构建（2026-11-30）
+
+分支 `feature/rich-preview-fonts`，基线 `ffa2d04917a6ecb7df54795667aa47d3d2fb3206`，
+开发版本 `0.9.0-dev.3`。Windows x64 / PowerShell；本轮不推送 GitHub。
+所有下列路径相对仓库根目录；日志/包位于仓库外。环境：
+
+```powershell
+$env:RUSTUP_TOOLCHAIN='stable'
+$env:CARGO_TARGET_DIR=(Resolve-Path native/target).Path
+$env:TEMP=(Resolve-Path ../../work/workspace-test-temp).Path
+$env:TMP=$env:TEMP
+$env:CARGO_INCREMENTAL='0'
+cargo build --workspace --release --locked --offline -j 4
+```
+
+`../../work/rich-preview-build1.log`、`rich-preview-build2.log` 均退出 0。
+`rich-preview-tests1.log` 为初轮 Rust 测试（不是最终完整验收）；
+`rich-preview-clippy1.log` 为全目标 Clippy `-D warnings` 退出 0。
+`node tools/check-architecture.mjs` 通过四包边界检查。
+首次单独架构命令漏设 stable，触发 `.rustup/tmp` 拒绝访问；补上环境后通过。
+
+## R2 — 真实 OpenCode API 与负面结果
+
+本机 `@opencode/cli` 2.4.3；读取官方 `https://opencode.ai/docs/api` 及
+本地 `/openapi.json` 核对真实路由。本轮不升级程序，不调用模型。
+服务运行在独立 `../../work/opencode-preview-test/{data,cache,config,state}`，
+通过对应 `XDG_*` 环境隔离。仅测试服务导入 `examples/opencode-preview.md` 样例。
+初次 `--version` 使用宿主目录写日志被拒绝；使用独立 XDG 目录后正常。
+初始服务连接返回 EACCES，申请网络权限后旧服务连接超时；在获准权限下重新启动到
+`127.0.0.1:41964` 后可访问。服务启动日志含临时认证信息，不入库、不入包、不作为交接内容。
+
+API 列表实际返回 `data`，已修正原先仅接受 `items` 的适配；消息请求明确
+`order=desc&type=assistant&limit=10`，避免取到最旧一页。只读助手 text，排除 reasoning/tool。
+仅助手的孤立导入没有生成消息；包装为 info 返回 400；补齐前置 user 消息后导入成功。
+隔离样例会话 `ses_lumenpreview_withuser`，`rich-preview-live-api.log`：
+`cargo test --offline --locked -p lumen-platform live_v2_read_only_preview -- --ignored --nocapture`
+通过 1 项，退出 0，完整正文与示例逐字匹配。没有向真实会话发送消息。
+
+r1 在 release 构建完成前被组装，EXE 仍为旧版哈希；已明确排除，禁止交付。
+说明见 `../../work/rich-preview-candidate-r1-invalid.md`。重新组装的 r2 用于初轮窗口检查。
+`rich-preview-gui-2/83-chinese-font.png` 已检查：标题公式、楷体中文与表格正常。
+其 `84-opencode-preview.png` 截图过早，出现 GPU 上传前的空白；验收增加下一帧等待，
+由 build2 和新目录 r3 重跑。不能把数据 ready 断言当作画面已显示。
+
+`rich-preview-gui-2/result.json` 初轮为 136 检查通过；r3 对应的首轮
+`rich-preview-gui-3/result.json` 131 检查后在 stage 196 超时，外层 smoke 退出 1
+（GUI 自身退出码 0 不能当通过）。失败窗格 id=9 / PID=49156，PTY 和最终网格显示
+收到的是 `xit` 而非自动写入的 `exit`，Shell 报 CommandNotFound 后保持存活。
+没有跳过或放宽关闭断言；保留完整失败记录，停止并发运行 GUI 回归后对同一 r3 二进制
+使用 `rich-preview-gui-4` 单独重跑。首字符丢失的根因尚未定位，不能宣称已修复。
+`rich-preview-gui-3/84-opencode-preview.png` 延后截图已确认真实 API 回复可见，含
+标题公式、中文字体、行内分式、表格、积分及原样代码；左侧 Neovim 仍正常。
+
+`rich-preview-smoke4.log`：第二次 r3 复测没有完成报告，Iced/wgpu 创建
+`iced_wgpu.offscreen.source_texture` 时因 `Dimension X is zero` 崩溃，外层退出 1。
+用户确认测试期间发生过最小化/显示桌面；与零尺寸截图一致。已在自测截图入口检查窗口尺寸，
+遇到零尺寸时报告验收错误而不是直接调用 GPU。`rich-preview-build3.log` 构建退出 0；
+新候选为 `../Lumen-Iced-0.9.0-dev.3-windows-x64-r4/`，证据使用 `rich-preview-gui-5/`。
+此为截图验收路径保护，不是对正常媒体绘制算法的变更。
+
+## R3 — 批量终端首字符丢失：复现和修复
+
+`rich-preview-gui-5/result.json` 同样在 stage 196 超时：131 检查，外层退出 1，
+窗格 9 / PID 63516 仍收到 `xit`。没有最小化截图异常，不能归因于用户操作。
+独立新增 `real_shell_startup_input_stress`，一次启动 12 个 Shell；
+`rich-preview-startup1.log` 第 0 轮即失败，退出 101。测试专用的
+`rich-preview-startup1/0/pty-input-43668.jsonl` 记录实际写入完整 `exit\r`，
+同时 PTY 输出仅有 `xit`；字节未在 Lumen 写入队列中截断。
+
+检查实际依赖 portable-pty 0.9.0：启动启用了 INHERIT_CURSOR。
+ConPTY 初始 DSR/DA 查询原来等 UI Tick 回应，批量 spawn 会阻塞该线程。
+上游 [VtIo](https://github.com/microsoft/terminal/blob/main/src/host/VtIo.cpp) 的等待预算为 1 秒；
+[InputStateMachineEngine](https://github.com/microsoft/terminal/blob/main/src/terminal/parser/InputStateMachineEngine.cpp)
+在捕获标志清除后会把 CPR 当作 F3。该路径解释迟到回复触发 PSReadLine 消耗首字符的现象。
+
+Windows 适配层现在只识别新空终端开头的完整 DSR/DA 握手，在后台读管道线程立即回复
+`1;1` 和相同的设备属性；移除已处理的查询，避免 UI 重复回复。后续查询、未知前缀及
+普通数据原样交给核心；写队列使用弱引用，避免握手持有者阻止会话关闭。
+加入所有字节分割边界/只处理一次/未知前缀直通单测；仅测试模式记录输入，普通会话不记录。
+
+`rich-preview-startup2.log` 初步修复连续 5 轮、60 个真实终端首命令及清理通过，退出 0。
+最终弱引用实现已由完整 verify 再跑相同压力回归，通过 5 轮（R4）。`rich-preview-build4.log` 退出 0。
+新候选 `../Lumen-Iced-0.9.0-dev.3-windows-x64-r5/`，最终证据 `rich-preview-gui-6/`；
+r1–r4 均非最终交付，保留为失败/阶段记录。
+
+## R4 — 最终 r5 窗口验收
+
+`../../work/rich-preview-smoke6.log` / `rich-preview-gui-6/result.json`：136 项通过，
+failure=null，进程与外层 smoke 均退出 0；12 终端清理断言未降低。
+GUI 退出延迟：split 77 ms、media-pane 47 ms，均低于 750 ms 预算。
+`84-opencode-preview.png` 人工查看确认标题公式、楷体中文、行内分式、表格、积分、
+原样代码与左侧 Neovim 同屏显示；左侧正文/行号正常。`83-chinese-font.png` 为字体切换证据。
+
+- 最终 EXE SHA-256：`7cd7d7bc0b90933506276a3ee9b56b33ba31abb80d637641e73ffcfec3a12735`。
+- 构建源码指纹：`26ffd5fd46e5b4e752fd34119816d6b96ad5cad5e05f8da3c5173ac3675665b8`。
+- 架构检查 `rich-preview-architecture.log` 退出 0。
+- `rich-preview-preserved.json` 确认旧 0.8.1 EXE 和 dev.2 r4 ZIP 哈希与原记录一致。
+- `rich-preview-verify6.log` / `verification.json`：104 项 Rust 测试、Clippy、完整
+  Lua/LazyVim、媒体/布局/行高/退出及 OpenCode companion 均通过，verify 退出 0。
+  `startup-stress.log` 为最终实现 5 轮、60 Shell 检查；`opencode-companion.log`
+  为真实只读 API 的 1 项忽略测试显式运行通过。`opencodeTui=false`，未执行全 TUI 交互探针。
+- `exit-latency.json` 真实 ConPTY：split 49.34 ms、float 49.16 ms、last 32.55 ms。
+- 封包、Git 检查点和备份仍在进行；以下历史结果不替代这些未完成项。
+- 验收使用内部事件、真实 PTY、实际只读 API 和 GPU 截图；不等于物理键鼠/IME、
+  真实模型流式或 OpenCode 全流程输入测试。零尺寸截图保护已编译，未故意最小化重测分支。
+
+以下为历史证据，本轮结果以上方 R 编号为准。
+
+# 历史：Windows 显示与操作修复
 
 ## W1 — 2026-11-16 本轮代码与环境
 

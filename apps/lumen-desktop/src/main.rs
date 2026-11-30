@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
+mod display;
 mod input;
 #[cfg(all(test, windows))]
 #[path = "acceptance/nvim_probe.rs"]
 mod nvim_probe;
+mod preview;
 mod render_cache;
 mod smoke;
 #[cfg(all(test, windows))]

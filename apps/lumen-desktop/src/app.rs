@@ -14,7 +14,8 @@ use alacritty_terminal::{
 use iced::{
     keyboard::{self, key::Named, Key},
     widget::{
-        button, column, container, mouse_area, pin, responsive, row, scrollable, stack, text, Space,
+        button, column, container, mouse_area, pick_list, pin, responsive, row, scrollable, stack,
+        text, Space,
     },
     Border, Color, Element, Event, Length, Point, Size, Subscription, Task,
 };
@@ -175,6 +176,61 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    #[ignore = "requires an explicit runtime and a new fixture directory; twelve-shell startup stress"]
+    fn real_shell_startup_input_stress() {
+        use std::time::Instant;
+        let root = PathBuf::from(std::env::var_os("LUMEN_EXIT_TEST_RUNTIME").expect("runtime"));
+        let base =
+            PathBuf::from(std::env::var_os("LUMEN_STARTUP_TEST_DIR").expect("new test directory"));
+        std::fs::create_dir(&base).unwrap();
+        for round in 0..5 {
+            let dir = base.join(round.to_string());
+            std::fs::create_dir_all(dir.join("temp")).unwrap();
+            let mut app = App::new(root.clone(), dir.clone(), dir.join("layout.json"), true);
+            for _ in 1..12 {
+                let _ = app.update(Message::NewPane(Axis::Vertical));
+            }
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !app
+                .panes
+                .values()
+                .all(|p| p.core.plain_text().contains("PS "))
+            {
+                assert!(Instant::now() < deadline, "prompt timeout {round}");
+                let _ = app.update(Message::Tick);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let settle = Instant::now() + Duration::from_millis(700);
+            while Instant::now() < settle {
+                let _ = app.update(Message::Tick);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            for id in app.panes.keys().copied().collect::<Vec<_>>() {
+                let _ = app.update(Message::Write(id, b"exit\r".to_vec()));
+            }
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while !app.panes.is_empty() && Instant::now() < deadline {
+                let _ = app.update(Message::Tick);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let remaining: Vec<_> = app.panes.iter().map(|(id, p)| serde_json::json!({
+                "id":id,"pid":p.session.as_ref().and_then(|s|s.pid),"text":p.core.plain_text(),"error":p.error
+            })).collect();
+            std::fs::write(
+                dir.join("remaining.json"),
+                serde_json::to_vec_pretty(&remaining).unwrap(),
+            )
+            .unwrap();
+            assert!(
+                remaining.is_empty(),
+                "first command failed in round {round}; see {dir:?}"
+            );
+            println!("PASS: twelve-shell first command and cleanup, round {round}");
+        }
+    }
+
+    #[test]
     fn close_dialog_does_not_retarget_after_process_exit() {
         let mut w = Workspace::new("test".into(), 1);
         w.tree.as_mut().unwrap().split(1, 2, Axis::Vertical);
@@ -198,6 +254,8 @@ mod tests {
             cleanup: vec![],
             testing: true,
             display_scale: 1.,
+            chinese_font: None,
+            preview: Default::default(),
             settings_open: false,
         };
         for id in [1, 2] {
@@ -240,6 +298,11 @@ pub enum Message {
     ToggleFloats,
     Zoom,
     DisplayZoom(i32),
+    ChineseFont(String),
+    TogglePreview,
+    PreviewSession(lumen_platform::opencode::Session),
+    RefreshPreview,
+    CopyPreview,
     Settings,
     Close,
     ConfirmClose(bool),
@@ -253,6 +316,8 @@ pub enum Message {
     RequestCloseWindow,
     #[cfg_attr(not(windows), allow(dead_code))] // constructed by the Windows acceptance runner
     Screenshot(PathBuf, iced::window::Screenshot),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    AcceptanceError(String),
 }
 pub struct App {
     pub panes: BTreeMap<Id, Pane>,
@@ -274,16 +339,24 @@ pub struct App {
     cleanup: Vec<std::thread::JoinHandle<()>>,
     testing: bool,
     pub display_scale: f64,
+    pub chinese_font: Option<&'static str>,
+    pub preview: crate::preview::Preview,
     settings_open: bool,
 }
 impl App {
+    fn save_display(&mut self) {
+        let settings = crate::display::Settings {
+            scale: self.display_scale,
+            chinese_font: self.chinese_font.unwrap_or("").into(),
+        };
+        if let Err(e) = settings.save(&self.state_file.with_file_name("display.json")) {
+            self.status = format!("显示设置已生效，保存失败：{e}");
+        }
+    }
     pub fn new(root: PathBuf, cwd: PathBuf, state_file: PathBuf, testing: bool) -> Self {
-        let display_scale = std::fs::read(state_file.with_file_name("display.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<f64>(&bytes).ok())
-            .filter(|n| n.is_finite())
-            .unwrap_or(1.)
-            .clamp(0.75, 2.5);
+        let display = crate::display::Settings::read(&state_file.with_file_name("display.json"));
+        let display_scale = display.scale;
+        let chinese_font = lumen_platform::fonts::resolve(&display.chinese_font);
         let mut app = Self {
             panes: BTreeMap::new(),
             workspaces: vec![],
@@ -304,6 +377,8 @@ impl App {
             cleanup: vec![],
             testing,
             display_scale,
+            chinese_font,
+            preview: Default::default(),
             settings_open: false,
         };
         if let Err(e) = app.restore_layout() {
@@ -330,6 +405,12 @@ impl App {
             Err(e) => (None, Some(e)),
         };
         let mut core = Core::new(100, 30);
+        if let Some(s) = &session {
+            let _ = std::fs::write(
+                s.media_dir.path().join("display-font.json"),
+                serde_json::json!({"font": self.chinese_font.unwrap_or("")}).to_string(),
+            );
+        }
         core.formulas.media_dir = session.as_ref().map(|s| s.media_dir.clone());
         self.panes.insert(
             id,
@@ -409,6 +490,9 @@ impl App {
         }
         match message {
             Message::Tick => {
+                if !self.testing || std::env::var_os("LUMEN_OPENCODE_TEST_SESSION").is_some() {
+                    self.preview.tick(&self.cwd, self.chinese_font);
+                }
                 let mut closed = vec![];
                 for (&id, pane) in &mut self.panes {
                     if pane
@@ -463,6 +547,25 @@ impl App {
             }
             Message::Write(id, bytes) => self.write(id, bytes),
             Message::Settings => self.settings_open = !self.settings_open,
+            Message::TogglePreview => self.preview.toggle(),
+            Message::PreviewSession(session) => self.preview.select(session),
+            Message::RefreshPreview => self.preview.invalidate(),
+            Message::CopyPreview => return iced::clipboard::write(self.preview.source.clone()),
+            Message::ChineseFont(font) => {
+                self.chinese_font = lumen_platform::fonts::resolve(&font);
+                for pane in self.panes.values() {
+                    if let Some(s) = &pane.session {
+                        if let Err(e) = std::fs::write(
+                            s.media_dir.path().join("display-font.json"),
+                            serde_json::json!({"font": self.chinese_font.unwrap_or("")})
+                                .to_string(),
+                        ) {
+                            self.status = format!("编辑器字体通知失败：{e}");
+                        }
+                    }
+                }
+                self.save_display();
+            }
             Message::DisplayZoom(delta) => {
                 self.display_scale = if delta == 0 {
                     1.
@@ -470,16 +573,7 @@ impl App {
                     ((self.display_scale * 100.).round() + f64::from(delta) * 10.).clamp(75., 250.)
                         / 100.
                 };
-                let path = self.state_file.with_file_name("display.json");
-                let result = (|| -> std::io::Result<()> {
-                    if let Some(parent) = path.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    std::fs::write(path, self.display_scale.to_string())
-                })();
-                if let Err(e) = result {
-                    self.status = format!("显示缩放已生效，保存失败：{e}");
-                }
+                self.save_display();
             }
             Message::Resize(id, cols, rows) => {
                 if let Some(p) = self.panes.get_mut(&id) {
@@ -686,7 +780,12 @@ impl App {
                 }
                 return self.update(Message::Focus(id));
             }
-            Message::Area(size) => self.area = size,
+            Message::Area(size) => {
+                self.area = size;
+                if self.preview.open {
+                    self.preview.width(size.width * 45. / 55. - 30.);
+                }
+            }
             Message::Save => match self.save_layout() {
                 Ok(()) => self.status = "布局已保存（原生版独立文件；下次启动建立新进程）".into(),
                 Err(e) => self.status = e,
@@ -694,6 +793,11 @@ impl App {
             Message::CloseWindow => {
                 self.panes.clear();
                 return iced::exit();
+            }
+            Message::AcceptanceError(error) => {
+                if let Some(smoke) = &mut self.smoke {
+                    smoke.screenshot_error = Some(error);
+                }
             }
             Message::Screenshot(path, screenshot) => {
                 if let Some(smoke) = &mut self.smoke {
@@ -767,6 +871,7 @@ impl App {
                     "-" | "_" => return self.update(Message::DisplayZoom(-1)),
                     "0" => return self.update(Message::DisplayZoom(0)),
                     "," => return self.update(Message::Settings),
+                    "r" if modifiers.shift() => return self.update(Message::TogglePreview),
                     _ => {}
                 }
             }
@@ -960,6 +1065,9 @@ impl App {
                 ))
                 .width(Length::Fill),
             button("+").padding([2, 8]).on_press(Message::NewTab),
+            button("回复预览")
+                .padding([2, 8])
+                .on_press(Message::TogglePreview),
             button("设置").padding([2, 8]).on_press(Message::Settings)
         ];
         let content = responsive(|size| {
@@ -1059,6 +1167,14 @@ impl App {
                     button(text(format!("{:.0}% · 重置",self.display_scale*100.))).on_press(Message::DisplayZoom(0)),
                     button("+").on_press(Message::DisplayZoom(1)),
                     button("完成").on_press(Message::Settings)].spacing(8).wrap(),
+                row![text("中文字体").size(14),
+                    pick_list(lumen_platform::fonts::chinese_families(), self.chinese_font,
+                        |name| Message::ChineseFont(name.to_string())).placeholder("自动选择"),
+                    button("恢复默认字体").on_press(Message::ChineseFont(String::new())),
+                    text("中文预览：公式与表格").font(iced::Font {
+                        family: self.chinese_font.map(iced::font::Family::Name).unwrap_or(iced::font::Family::SansSerif),
+                        ..iced::Font::DEFAULT
+                    })].spacing(8).wrap(),
                 row![button("左右分屏").on_press(Message::NewPane(Axis::Vertical)),
                     button("上下分屏").on_press(Message::NewPane(Axis::Horizontal)),
                     button("浮动 / 平铺").on_press(Message::Float),
@@ -1069,6 +1185,17 @@ impl App {
                 text("Ctrl + / − / 0 或 Ctrl + 滚轮缩放 · Ctrl , 设置 · Shift + 拖动选择终端文本").size(12)
             ].spacing(8)).padding(10).style(container::rounded_box));
         }
+        let content: Element<'_, Message> = if self.preview.open {
+            row![
+                container(content).width(Length::FillPortion(55)),
+                container(self.preview.view()).width(Length::FillPortion(45))
+            ]
+            .spacing(4)
+            .height(Length::Fill)
+            .into()
+        } else {
+            content.into()
+        };
         body.push(content)
             .push(container(text(status).size(11)).padding([4, 6]))
             .into()
@@ -1091,6 +1218,7 @@ impl App {
             focused,
             workspace_size,
             zoom_shortcuts: !self.locked,
+            chinese_font: self.chinese_font,
         };
         let mut body = column![];
         if floating {

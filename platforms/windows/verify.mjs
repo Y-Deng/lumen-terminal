@@ -44,6 +44,10 @@ const clippy=run('cargo',['clippy','--locked','--workspace','--all-targets','-j'
 const exitLatency=run('cargo',['test','--locked','--offline','--workspace','-j','4','real_shell_exit_latency','--','--ignored','--nocapture','--test-threads=1'],{
   LUMEN_EXIT_TEST_RUNTIME:runtime,LUMEN_EXIT_TEST_REPORT:join(evidence,'exit-latency.json')});
 const timings=JSON.parse(await readFile(join(evidence,'exit-latency.json'),'utf8'));
+const startup=run('cargo',['test','--locked','--offline','-p','lumen-iced','real_shell_startup_input_stress','--','--ignored','--nocapture'],{
+  LUMEN_EXIT_TEST_RUNTIME:runtime,LUMEN_STARTUP_TEST_DIR:join(evidence,'startup-stress')});
+if((startup.match(/PASS: twelve-shell first command and cleanup/g)??[]).length!==5)throw Error('Startup handshake stress missing');
+await writeFile(join(evidence,'startup-stress.log'),startup);
 if(timings.length!==3||timings.some(t=>!Number.isFinite(t.milliseconds)||t.milliseconds>=750))throw Error('Real ConPTY exit latency verification failed');
 const lua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_math.lua']);
 if(!lua.includes('PASS: native math scanner'))throw Error('Lua scanner verification missing');
@@ -79,8 +83,12 @@ const lazyReport=JSON.parse(await readFile(join(evidence,'lazyvim.json'),'utf8')
 if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyReport.error);
 if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
 const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked','--offline','--workspace','-j','4','isolated_opencode_input','--','--ignored','--nocapture'],{LUMEN_PROBE_RUNTIME:runtime,LUMEN_PROBE_DIR:join(evidence,'opencode')}) : '';
+const companion=process.env.LUMEN_OPENCODE_TEST_SESSION ? run('cargo',['test','--locked','--offline','-p','lumen-platform','live_v2_read_only_preview','--','--ignored','--nocapture']) : '';
+if(companion)await writeFile(join(evidence,'opencode-companion.log'),companion);
 const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,sparseLineHeight:true,errorRecovery:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
 if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
+summary.opencodeCompanion=!!companion;
+summary.startupHandshake=true;
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
 await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+sparseLayout+'\n'+position+'\n'+dense+'\n'+images+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);

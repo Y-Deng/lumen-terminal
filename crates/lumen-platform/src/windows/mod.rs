@@ -1,4 +1,5 @@
 pub(crate) mod conpty_runtime;
+pub(crate) mod handshake;
 mod limits;
 mod pdf;
 pub(crate) mod process_job;

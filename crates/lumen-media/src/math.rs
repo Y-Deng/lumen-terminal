@@ -1,5 +1,5 @@
 //! Sandboxed math rasterizer shared by the Neovim-owned renderer and legacy protocol.
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use typst::LibraryExt;
 use typst::{
     diag::{FileError, FileResult},
@@ -45,13 +45,42 @@ fn assets() -> &'static Assets {
 }
 struct MathWorld {
     source: Source,
+    custom: Option<Arc<Assets>>,
+}
+impl MathWorld {
+    fn assets(&self) -> &Assets {
+        self.custom.as_deref().unwrap_or_else(|| assets())
+    }
+}
+fn custom_assets(font: Option<&str>) -> Option<Arc<Assets>> {
+    let name = lumen_platform::fonts::resolve(font?)?;
+    static CACHE: OnceLock<Mutex<std::collections::BTreeMap<String, Arc<Assets>>>> =
+        OnceLock::new();
+    let mut cache = CACHE.get_or_init(Mutex::default).lock().ok()?;
+    if let Some(a) = cache.get(name) {
+        return Some(a.clone());
+    }
+    let mut fonts = assets().fonts.clone();
+    for bytes in lumen_platform::fonts::bytes(name) {
+        fonts.extend(Font::iter(Bytes::new(bytes)));
+    }
+    let a = Arc::new(Assets {
+        library: LazyHash::new(Library::default()),
+        book: LazyHash::new(FontBook::from_fonts(&fonts)),
+        fonts,
+    });
+    if cache.len() >= 3 {
+        cache.clear();
+    }
+    cache.insert(name.to_string(), a.clone());
+    Some(a)
 }
 impl World for MathWorld {
     fn library(&self) -> &LazyHash<Library> {
-        &assets().library
+        &self.assets().library
     }
     fn book(&self) -> &LazyHash<FontBook> {
-        &assets().book
+        &self.assets().book
     }
     fn main(&self) -> FileId {
         self.source.id()
@@ -67,7 +96,7 @@ impl World for MathWorld {
         Err(FileError::AccessDenied)
     }
     fn font(&self, index: usize) -> Option<Font> {
-        assets().fonts.get(index).cloned()
+        self.assets().fonts.get(index).cloned()
     }
     fn today(&self, _: Option<i64>) -> Option<Datetime> {
         None
@@ -307,6 +336,13 @@ pub fn render_measured(
     })
 }
 pub fn render_table(source: &str, foreground: &str) -> Result<image::RgbaImage, String> {
+    render_table_with_font(source, foreground, None)
+}
+pub fn render_table_with_font(
+    source: &str,
+    foreground: &str,
+    font: Option<&str>,
+) -> Result<image::RgbaImage, String> {
     #[derive(serde::Deserialize)]
     struct Table {
         align: Vec<String>,
@@ -350,6 +386,10 @@ pub fn render_table(source: &str, foreground: &str) -> Result<image::RgbaImage, 
             if cell.len() > 512 {
                 return Err("Table cell limit".into());
             }
+            if table.markdown {
+                cells.push_str(&format!("[{}],", inline_content(&cell)?));
+                continue;
+            }
             // Only explicit math delimiters enter the math converter. All other text
             // is quoted, so neither Typst syntax nor TeX macros can execute here.
             let mut content = String::new();
@@ -383,14 +423,21 @@ pub fn render_table(source: &str, foreground: &str) -> Result<image::RgbaImage, 
         }
     }
     let style = if table.markdown {
-        "font: (\"DejaVu Sans\", \"Noto Sans CJK SC\", \"Microsoft YaHei\"), size: 12pt"
+        format!("font: {}, size: 12pt", text_fonts(font))
     } else {
-        "size: 16pt"
+        "size: 16pt".into()
     };
-    rasterize(format!("#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text({style}, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n#table(columns: {}, align: ({align},), inset: 5pt, stroke: 0.5pt + rgb(\"{foreground}\"), {cells})",table.align.len()))
+    rasterize_font(format!("#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text({style}, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n#table(columns: {}, align: ({align},), inset: 5pt, stroke: 0.5pt + rgb(\"{foreground}\"), {cells})",table.align.len()), font)
 }
 
 pub fn render_heading(source: &str, foreground: &str) -> Result<image::RgbaImage, String> {
+    render_heading_with_font(source, foreground, None)
+}
+pub fn render_heading_with_font(
+    source: &str,
+    foreground: &str,
+    font: Option<&str>,
+) -> Result<image::RgbaImage, String> {
     #[derive(serde::Deserialize)]
     struct Heading {
         level: usize,
@@ -404,8 +451,79 @@ pub fn render_heading(source: &str, foreground: &str) -> Result<image::RgbaImage
         return Err("Invalid heading level".into());
     }
     let size = [24, 21, 18, 16, 15, 14][h.level - 1];
-    let text = serde_json::to_string(&h.text).map_err(|e| e.to_string())?;
-    rasterize(format!("#set page(width: auto, height: auto, margin: 3pt, fill: none)\n#set text(font: (\"DejaVu Sans\", \"Noto Sans CJK SC\", \"Microsoft YaHei\"), size: {size}pt, weight: \"bold\", fill: rgb(\"{foreground}\"))\n#text({text})"))
+    let text = inline_content(&h.text)?;
+    rasterize_font(format!("#set page(width: auto, height: auto, margin: 3pt, fill: none)\n#set text(font: {}, size: {size}pt, weight: \"bold\", fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n{text}", text_fonts(font)), font)
+}
+
+pub(crate) fn text_fonts(font: Option<&str>) -> String {
+    let preferred = font
+        .and_then(lumen_platform::fonts::resolve)
+        .map(|s| format!("{},", serde_json::to_string(s).unwrap()))
+        .unwrap_or_default();
+    format!("({preferred}\"DejaVu Sans\", \"Noto Sans CJK SC\", \"Microsoft YaHei\")")
+}
+
+/// Only explicit math/code/strong spans become markup; user text is JSON quoted.
+/// Escaped delimiters and code spans never enter the LaTeX converter.
+pub(crate) fn inline_content(source: &str) -> Result<String, String> {
+    fn plain(s: &str) -> String {
+        format!("#text({})", serde_json::to_string(s).unwrap())
+    }
+    let mut out = String::new();
+    let mut literal = String::new();
+    let mut at = 0;
+    while at < source.len() {
+        let tail = &source[at..];
+        if tail.starts_with("\\$")
+            || tail.starts_with("\\`")
+            || tail.starts_with("\\*")
+            || tail.starts_with("\\\\")
+        {
+            literal.push(tail.as_bytes()[1] as char);
+            at += 2;
+            continue;
+        }
+        let (open, close, kind) = if tail.starts_with('`') {
+            let n = tail.bytes().take_while(|b| *b == b'`').count();
+            (&tail[..n], &tail[..n], 1)
+        } else if tail.starts_with("\\(") {
+            ("\\(", "\\)", 0)
+        } else if tail.starts_with("**") {
+            ("**", "**", 2)
+        } else if tail.starts_with('$') {
+            ("$", "$", 0)
+        } else {
+            ("", "", 3)
+        };
+        let closing = if open.is_empty() {
+            None
+        } else {
+            tail[open.len()..]
+                .match_indices(close)
+                .find(|(pos, _)| {
+                    let p = open.len() + pos;
+                    tail[..p].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 0
+                })
+                .map(|(p, _)| open.len() + p)
+        };
+        if let Some(end) = closing.filter(|end| *end > open.len()) {
+            out.push_str(&plain(&literal));
+            literal.clear();
+            let part = &tail[open.len()..end];
+            match kind {
+                0 => out.push_str(&format!("$inline({})$", convert(part)?)),
+                1 => out.push_str(&format!("#raw({})", serde_json::to_string(part).unwrap())),
+                _ => out.push_str(&format!("#strong[{}]", plain(part))),
+            }
+            at += end + close.len();
+        } else {
+            let c = tail.chars().next().unwrap();
+            literal.push(c);
+            at += c.len_utf8();
+        }
+    }
+    out.push_str(&plain(&literal));
+    Ok(out)
 }
 
 fn table_text(source: &str) -> Result<String, String> {
@@ -438,9 +556,22 @@ fn table_text(source: &str) -> Result<String, String> {
 fn rasterize(document: String) -> Result<image::RgbaImage, String> {
     rasterize_measured(document).map(|(rgba, _)| rgba)
 }
+pub(crate) fn rasterize_font(
+    document: String,
+    font: Option<&str>,
+) -> Result<image::RgbaImage, String> {
+    rasterize_with_assets(document, custom_assets(font)).map(|(rgba, _)| rgba)
+}
 fn rasterize_measured(document: String) -> Result<(image::RgbaImage, Option<f32>), String> {
+    rasterize_with_assets(document, None)
+}
+fn rasterize_with_assets(
+    document: String,
+    custom: Option<Arc<Assets>>,
+) -> Result<(image::RgbaImage, Option<f32>), String> {
     let world = MathWorld {
         source: Source::detached(document),
+        custom,
     };
     let result = typst::compile::<PagedDocument>(&world)
         .output

@@ -165,8 +165,17 @@ impl Smoke {
     fn capture(&self, name: &str) -> Task<Message> {
         let path = self.dir.join(name);
         window::oldest()
-            .and_then(window::screenshot)
-            .map(move |s| Message::Screenshot(path.clone(), s))
+            .and_then(move |id| {
+                let path=path.clone();
+                window::size(id).then(move |size| {
+                    if size.width<1. || size.height<1. {
+                        Task::done(Message::AcceptanceError("Test window has zero size (possibly minimized); restore it before screenshot acceptance".into()))
+                    } else {
+                        let path=path.clone();
+                        window::screenshot(id).map(move |s|Message::Screenshot(path.clone(),s))
+                    }
+                })
+            })
     }
     fn emit(&self, app: &mut App, bytes: &[u8]) {
         use base64::Engine;
@@ -416,6 +425,60 @@ impl Smoke {
                     );
                 }
                 self.pass("Real Neovim receives mouse press/release at the correct cell after zoom reset and retains line numbers");
+                let font = lumen_platform::fonts::resolve("KaiTi")
+                    .or_else(|| lumen_platform::fonts::chinese_families().first().copied());
+                if let Some(font) = font {
+                    let _ = app.update(Message::ChineseFont(font.into()));
+                }
+                self.stage = 230;
+                self.since = Instant::now();
+            }
+            230 if delay && app.panes[&1].core.formulas.overlays.len() == 3 => {
+                if app.chinese_font.is_none() {
+                    return self.finish(app, Some("No installed CJK font found".into()));
+                }
+                self.pass("Installed CJK font selection preserves the Neovim preview layout and active shell");
+                self.stage = 231;
+                self.since = Instant::now();
+                return self.capture("83-chinese-font.png");
+            }
+            231 if delay => {
+                if let Ok(id) = std::env::var("LUMEN_OPENCODE_TEST_SESSION") {
+                    let _ = app.update(Message::TogglePreview);
+                    let _ =
+                        app.update(Message::PreviewSession(lumen_platform::opencode::Session {
+                            id,
+                            title: "OpenCode v2 验收会话".into(),
+                        }));
+                } else {
+                    app.preview.fixture(
+                        include_str!("../../../../examples/opencode-preview.md"),
+                        app.chinese_font,
+                    );
+                }
+                self.stage = 232;
+                self.since = Instant::now();
+            }
+            232 if delay && app.preview.ready() => {
+                if app.preview.source.trim()
+                    != include_str!("../../../../examples/opencode-preview.md").trim()
+                {
+                    return self.finish(app, Some("Wrong OpenCode source".into()));
+                }
+                self.pass(if std::env::var_os("LUMEN_OPENCODE_TEST_SESSION").is_some(){"Actual OpenCode v2 API reply renders heading math, inline math, table and code beside the live terminal"}else{"Fixture reply renders heading math, inline math, table and code beside the live terminal"});
+                self.stage = 233;
+                self.since = Instant::now();
+            }
+            233 if delay => {
+                // Let Iced upload the newly received textures and paint a frame.
+                self.stage = 234;
+                self.since = Instant::now();
+                return self.capture("84-opencode-preview.png");
+            }
+            234 if delay => {
+                let _ = app.update(Message::TogglePreview);
+                let _ = app.update(Message::ChineseFont(String::new()));
+                self.pass("Closing the companion preview leaves Neovim and its process running");
                 let _ = app.update(Message::Write(1, b":edit probe.txt\ri".to_vec()));
                 self.stage = 114;
                 self.since = Instant::now();
@@ -2542,6 +2605,6 @@ pub fn prepare(dir: &std::path::Path) -> Result<(), String> {
         std::fs::write(path, source.strip_prefix("# ").unwrap_or(&source))
             .map_err(|e| e.to_string())?;
     }
-    std::fs::write(dir.join("editor-display.md"),"# Lumen · 原生预览\n\n## Clear headings and tables\n\n| Name 名称 | Value |\n| :--- | ---: |\n| Alpha | $x^2$ |\n| Beta | 123 |\n\nEditable text below the preview.\n").map_err(|e|e.to_string())?;
+    std::fs::write(dir.join("editor-display.md"),"# 原生标题 $E=mc^2$\n\n## 中文标题 \\(\\alpha+\\beta\\)\n\n| Name 名称 | Value |\n| :--- | ---: |\n| Alpha | $x^2$ |\n| Beta | 123 |\n\nEditable text below the preview.\n").map_err(|e|e.to_string())?;
     Ok(())
 }

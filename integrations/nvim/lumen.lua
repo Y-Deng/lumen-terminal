@@ -602,7 +602,10 @@ function M.setup(opts)
   if state.observer then state.observer:stop();state.observer:close() end
   state.observer=vim.uv.new_timer()
   state.observer:start(100,100,vim.schedule_wrap(function()
-    if state.enabled then M.observe() end
+    if state.enabled then
+      if math_renderer.sync_font() then clear_marks();state.buffers={};M.refresh() end
+      M.observe()
+    end
   end))
   vim.api.nvim_create_autocmd("OptionSet",{group=group,
     pattern={"wrap","linebreak","breakindent","showbreak","number","relativenumber",

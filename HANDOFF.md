@@ -1,4 +1,34 @@
-# HANDOFF — Windows 显示与操作修复
+# HANDOFF — 标题公式、字体选择与 OpenCode 富文本预览
+
+## 当前交接（2026-11-30）
+
+下一位 Agent 可直接使用：
+
+> 在 `C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal` 继续
+> Windows Iced，分支 `feature/rich-preview-fonts`，版本 `0.9.0-dev.3`，基线 `ffa2d04`。
+> 先检查 Git 和 TASK/STATUS/EVIDENCE 当前段落。用户选择保留 OpenCode TUI，增加
+> 同步富文本回复栏，不能替换其输入/审批流程。标题公式及中文字体选择也在本轮范围。
+> 新入口：platform/fonts.rs、platform/opencode.rs、media/document.rs、desktop/display.rs、
+> desktop/preview.rs（均位于 crates 或 apps 各自 src 下）；Neovim 字体通知走私有媒体目录。
+> OpenCode 通过 CLI 的只读 v2 API 获取所选会话最新 text。回复内容不做屏幕猜测、不执行。
+> `../../work/rich-preview-*` 保存本轮日志；r1 包无效，r2 截图等待不充分，不得作为最终交付。
+> 当前候选是 `../Lumen-Iced-0.9.0-dev.3-windows-x64-r5/`，最终复测目录 `rich-preview-gui-6`。
+> 使用 EVIDENCE R1 环境构建；运行包必须新目录，smoke/verify 必须新证据目录。
+> live_v2_read_only_preview 是显式忽略测试，仅在独立 OpenCode 服务准备好样例后运行，
+> 不允许用真实会话做写入测试。测试服务需本机网络权限；临时认证信息不得抄入文档。
+> 保留 0.8.1 稳定标签/包与 0.9.0-dev.2。不要修改用户论文或外部配置。
+> 物理键鼠、IME、真实模型流式、OpenCode v1/远程、Linux/macOS 尚需独立验证。
+> 图形自测窗口需要保持展开；可以被其他窗口遮挡，最小化会产生零尺寸截图。
+> 依据实际产物更新四文档，区分本地提交、推送和发行物备份，不自动合并 main。
+
+后续优先：完成本轮最终验收和封包；再按实际反馈验证流式长回复/宽表；
+完整 Markdown 及跨平台不属于本轮已完成范围。Git 未提交/未跟踪状态最终以当前记录和命令为准。
+批量启动丢首字符已用后台 ConPTY 握手修复，复现、上游机制及压力回归见 EVIDENCE R3；
+不要恢复为依赖 UI Tick 的初始握手，也不要把后续应用的光标查询固定回复为 1;1。
+
+以下为历史交接，不代表当前工作分支。
+
+# 历史：Windows 显示与操作修复
 
 ## 当前交接（2026-11-16）
 

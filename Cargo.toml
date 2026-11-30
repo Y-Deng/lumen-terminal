@@ -5,7 +5,7 @@ default-members = ["apps/lumen-desktop", "crates/lumen-media", "crates/lumen-pla
 exclude = ["legacy/tauri/src-tauri"]
 
 [workspace.package]
-version = "0.9.0-dev.2"
+version = "0.9.0-dev.3"
 edition = "2021"
 rust-version = "1.91"
 publish = false
@@ -31,6 +31,8 @@ unicode-width = "0.2"
 comemo = "0.5.1"
 libc = "0.2"
 bytes = "1"
+fontdb = "=0.23.0"
+ttf-parser = "=0.25.1"
 
 [profile.release]
 opt-level = 2

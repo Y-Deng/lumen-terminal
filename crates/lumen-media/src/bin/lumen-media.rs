@@ -57,6 +57,8 @@ fn render_math(root: &std::path::Path, input: &[u8]) -> Result<serde_json::Value
         compact: bool,
         #[serde(default)]
         format: Option<String>,
+        #[serde(default)]
+        font: Option<String>,
     }
     let requests: Vec<Request> = serde_json::from_slice(input).map_err(|e| e.to_string())?;
     if requests.is_empty() || requests.len() > 24 {
@@ -76,11 +78,19 @@ fn render_math(root: &std::path::Path, input: &[u8]) -> Result<serde_json::Value
                         (m.rgba, Some(m.baseline))
                     }
                     Some("heading") => (
-                        lumen_media::math::render_heading(&r.source, &r.foreground)?,
+                        lumen_media::math::render_heading_with_font(
+                            &r.source,
+                            &r.foreground,
+                            r.font.as_deref(),
+                        )?,
                         None,
                     ),
                     Some("table") => (
-                        lumen_media::math::render_table(&r.source, &r.foreground)?,
+                        lumen_media::math::render_table_with_font(
+                            &r.source,
+                            &r.foreground,
+                            r.font.as_deref(),
+                        )?,
                         None,
                     ),
                     _ => return Err("Unknown preview format".into()),

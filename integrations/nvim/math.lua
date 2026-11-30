@@ -6,7 +6,18 @@ local next_slot = 0
 local CACHE_LIMIT, SLOT_COUNT, SLOT_BASE = 384, 480, 0xf0000
 local owner = vim.fn.sha256(tostring(vim.uv.hrtime())..":"..vim.fn.getpid()..":"..tostring({})):sub(1,16)
 local function key(source, foreground, compact,format)
-  return foreground .. ':'..(format or 'math')..(compact and ":text:" or ":display:") .. source
+  return (M.font or '')..':'..foreground .. ':'..(format or 'math')..(compact and ":text:" or ":display:") .. source
+end
+function M.sync_font()
+  if not vim.env.LUMEN_MEDIA_DIR then return false end
+  local file=vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR,'display-font.json')
+  local f=io.open(file,'r'); if not f then return false end
+  local bytes=f:read(2048);f:close()
+  local ok,value=pcall(vim.json.decode,bytes or '')
+  if not ok or type(value)~='table' or type(value.font)~='string' then return false end
+  local font=value.font~='' and value.font or nil
+  if M.font==font then return false end
+  M.reset();M.font=font;return true
 end
 local function unlink(entry)
   if entry and entry.id and vim.env.LUMEN_MEDIA_DIR then
@@ -36,7 +47,7 @@ function M.prepare(requests, changed)
         cache[k] = unavailable and {error=unavailable} or {}
         order[#order+1] = k
         if unavailable then changed_error=true
-        else keys[#keys+1] = k; batch[#batch+1] = r; bytes=bytes+#r.source end
+        else keys[#keys+1] = k; local request=vim.tbl_extend('force',r,{font=M.font});batch[#batch+1] = request; bytes=bytes+#r.source end
       end
     end
   end
