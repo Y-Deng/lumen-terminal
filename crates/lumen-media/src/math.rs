@@ -187,6 +187,35 @@ fn equation_tag(source: &str) -> Result<(String, Option<(String, bool)>), String
     Ok((body, tag))
 }
 
+fn normalize_commands(source: &str) -> String {
+    // Match complete control words, never substrings or escaped backslashes.
+    // MiTeX 0.2.4 ignores the custom conversion spec after parsing, so normalize
+    // this small set of standard aliases before its unmodified parser.
+    let mut out = String::new();
+    let mut chars = source.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c != '\\' {
+            continue;
+        }
+        let mut command = String::new();
+        while chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+            command.push(chars.next().unwrap());
+        }
+        if command.is_empty() {
+            if let Some(c) = chars.next() {
+                out.push(c);
+            }
+            continue;
+        }
+        out.push_str(match command.as_str() {
+            "mathscr" => "mathcal",
+            _ => &command,
+        });
+    }
+    out
+}
+
 pub(crate) fn convert(source: &str) -> Result<String, String> {
     if source.is_empty() || source.len() > 4096 {
         return Err("Math input limit".into());
@@ -231,7 +260,7 @@ pub(crate) fn convert(source: &str) -> Result<String, String> {
         }
     }
     let (body, tag) = equation_tag(source)?;
-    let mut converted = mitex::convert_math_no_macro(&body, None)?;
+    let mut converted = mitex::convert_math_no_macro(&normalize_commands(&body), None)?;
     if let Some((label, starred)) = tag {
         let label = if let Some(text) = label
             .strip_prefix("\\text{")
@@ -242,7 +271,7 @@ pub(crate) fn convert(source: &str) -> Result<String, String> {
             }
             serde_json::to_string(text).map_err(|e| e.to_string())?
         } else {
-            mitex::convert_math_no_macro(&label, None)?
+            mitex::convert_math_no_macro(&normalize_commands(&label), None)?
         };
         let label = if starred {
             format!("upright({label})")
@@ -251,20 +280,13 @@ pub(crate) fn convert(source: &str) -> Result<String, String> {
         };
         converted.push_str(&format!(" quad {label}"));
     }
-    for (name, delim) in [
-        ("pmatrix", "("),
-        ("bmatrix", "["),
-        ("Bmatrix", "{"),
-        ("vmatrix", "|"),
-        ("Vmatrix", "||"),
-    ] {
-        converted = converted.replace(&format!("{name}("), &format!("mat(delim: \"{delim}\", "));
+    // MiTeX emits these literal text-mode nodes inside math. No input '#'
+    // reaches the converter; every other generated code escape stays rejected.
+    let mut escapes = converted.clone();
+    for name in ["textmath", "textbf", "textit", "textrm", "textnormal"] {
+        escapes = escapes.replace(&format!("#{name}["), "");
     }
-    converted = converted.replace("matrix(", "mat(delim: none, ");
-    converted = converted
-        .replace("mitexsqrt(", "sqrt(")
-        .replace("mitexdisplay(", "display(");
-    if converted.len() > 32768 || converted.contains('#') {
+    if converted.len() > 32768 || escapes.contains('#') {
         return Err("Converted math limit".into());
     }
     Ok(converted)
@@ -560,17 +582,25 @@ pub(crate) fn rasterize_font(
     document: String,
     font: Option<&str>,
 ) -> Result<image::RgbaImage, String> {
-    rasterize_with_assets(document, custom_assets(font)).map(|(rgba, _)| rgba)
+    rasterize_with_assets(document, custom_assets(font), 1.5).map(|(rgba, _)| rgba)
+}
+pub(crate) fn rasterize_scaled(
+    document: String,
+    font: Option<&str>,
+    scale: f64,
+) -> Result<image::RgbaImage, String> {
+    rasterize_with_assets(document, custom_assets(font), scale).map(|(rgba, _)| rgba)
 }
 fn rasterize_measured(document: String) -> Result<(image::RgbaImage, Option<f32>), String> {
-    rasterize_with_assets(document, None)
+    rasterize_with_assets(document, None, 1.5)
 }
 fn rasterize_with_assets(
     document: String,
     custom: Option<Arc<Assets>>,
+    scale: f64,
 ) -> Result<(image::RgbaImage, Option<f32>), String> {
     let world = MathWorld {
-        source: Source::detached(document),
+        source: Source::detached(format!("{}\n{document}", include_str!("latex.typ"))),
         custom,
     };
     let result = typst::compile::<PagedDocument>(&world)
@@ -602,10 +632,13 @@ fn rasterize_with_assets(
     }
     let baseline = baseline(&page.frame, 0.);
     let size = page.frame.size();
-    if size.x.to_pt() > 1365. || size.y.to_pt() > 682. {
+    if size.x.to_pt() > (if scale > 1.5 { 2731. } else { 1365. }) || size.y.to_pt() > 682. {
         return Err("Math raster limit".into());
     }
-    let pixmap = typst_render::render(page, 1.5);
+    // Cap before allocation; the Kitty receiver allows four million pixels.
+    let scale =
+        scale.min((4_000_000. / (size.x.to_pt().ceil() * size.y.to_pt().ceil()).max(1.)).sqrt());
+    let pixmap = typst_render::render(page, scale as f32);
     let (width, height) = (pixmap.width(), pixmap.height());
     let mut rgba = pixmap.data().to_vec();
     for p in rgba.chunks_exact_mut(4) {
@@ -624,6 +657,48 @@ fn rasterize_with_assets(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn common_latex_corpus_renders() {
+        let cases: Vec<(String, String)> =
+            serde_json::from_str(include_str!("../../../tests/opencode/math-corpus.json")).unwrap();
+        let mut failures = vec![];
+        for (name, source) in cases {
+            if let Err(error) = render(&source, "#ffffff", false) {
+                failures.push(format!(
+                    "{name}: {error}; conversion={:?}",
+                    convert(&source)
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+    #[test]
+    fn latex_extensions_preserve_indices_text_and_reject_code() {
+        assert_ne!(
+            render(r"\sqrt[3]{x}", "#ffffff", false).unwrap(),
+            render(r"\sqrt[4]{x}", "#ffffff", false).unwrap()
+        );
+        assert!(
+            render(r"\text{two words}", "#ffffff", false)
+                .unwrap()
+                .width()
+                > render(r"\text{twowords}", "#ffffff", false)
+                    .unwrap()
+                    .width()
+        );
+        for source in [
+            r#"\text{#read("secret")}"#,
+            r"\input{secret}",
+            r"\newcommand{\x}{1}\x",
+            r"\unknownLumen{x}",
+        ] {
+            assert!(render(source, "#ffffff", false).is_err());
+        }
+        assert_eq!(
+            normalize_commands(r"\mathscr{A} \mathscrExtra \\mathscr"),
+            r"\mathcal{A} \mathscrExtra \\mathscr"
+        );
+    }
     #[test]
     fn measured_math_carries_the_typesetter_baseline() {
         for (source, compact) in [

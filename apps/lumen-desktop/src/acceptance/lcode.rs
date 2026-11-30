@@ -1,5 +1,15 @@
 //! Opt-in original OpenCode TUI + local model + real ConPTY/wgpu acceptance.
 use super::*;
+fn rich_fingerprint(app: &App) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for picture in &app.panes[&1].core.graphics.pictures {
+        if picture.width > 1000 {
+            picture.handle.pixels().hash(&mut hash);
+        }
+    }
+    hash.finish().to_string()
+}
 impl Smoke {
     pub(super) fn lcode_step(&mut self, app: &mut App) -> Task<Message> {
         if self.since.elapsed() > Duration::from_secs(45) {
@@ -55,6 +65,27 @@ impl Smoke {
                 self.next();
             }
             5 if self.since.elapsed() > Duration::from_secs(6) && images >= 5 => {
+                let pixels: Vec<_> = app.panes[&1].core.graphics.pictures.iter().map(|p| serde_json::json!({"width":p.width,"height":p.height,"columns":p.columns,"rows":p.rows})).collect();
+                std::fs::write(
+                    self.dir.join("lcode-resolution.json"),
+                    serde_json::to_vec_pretty(&pixels).unwrap(),
+                )
+                .unwrap();
+                if app.panes[&1]
+                    .core
+                    .graphics
+                    .pictures
+                    .iter()
+                    .filter(|p| p.width as f32 >= p.cell_width() * 9. * 2.9)
+                    .count()
+                    < 4
+                {
+                    return self.finish(
+                        app,
+                        Some("Kitty transport lost supersampled reply pixels".into()),
+                    );
+                }
+                self.pass("Four rich text blocks retain three-times raster density through actual Kitty transport");
                 if app.panes[&1].core.graphics.errors != 0 {
                     return self.finish(
                         app,
@@ -85,8 +116,71 @@ impl Smoke {
                     return self.finish(app, Some("Reply image protocol arrived but red fixture pixels are absent from the actual wgpu screenshot".into()));
                 }
                 self.pass("Actual wgpu reply screenshot contains the decoded red image pixels");
-                Self::key(app, "p", iced::keyboard::Modifiers::CTRL);
+                self.frame = rich_fingerprint(app);
+                let _ = app.update(Message::ChineseFont("SimSun".into()));
+                self.stage = 25;
+                self.since = Instant::now();
+            }
+            25 if self.since.elapsed() > Duration::from_secs(3)
+                && images >= 5
+                && rich_fingerprint(app) != self.frame =>
+            {
+                self.pass("Choosing SimSun refreshes existing Chinese reply rasters without restarting or resizing");
+                self.frame = rich_fingerprint(app);
                 self.next();
+                return self.capture("lcode-font-simsun.png");
+            }
+            26 if delay => {
+                let _ = app.update(Message::ChineseFont("Microsoft YaHei".into()));
+                self.next();
+            }
+            27 if self.since.elapsed() > Duration::from_secs(3)
+                && images >= 5
+                && rich_fingerprint(app) != self.frame =>
+            {
+                self.pass(
+                    "Choosing Microsoft YaHei refreshes the same reply again and preserves images",
+                );
+                self.next();
+                return self.capture("lcode-font-yahei.png");
+            }
+            28 if delay => {
+                if text.contains("[Lumen:") {
+                    return self.finish(app, Some("Formula compatibility fixture failed".into()));
+                }
+                self.pass("Determinant with operatorname, sum and product renders in the actual reply without fallback errors");
+                let _ = app.update(Message::DisplayZoom(10));
+                self.next();
+            }
+            29 if self.since.elapsed() > Duration::from_secs(3) && images > 0 => {
+                if app.display_scale != 2. || app.panes[&1].core.graphics.errors != 0 {
+                    return self.finish(app, Some("High-density 200% zoom failed".into()));
+                }
+                self.pass("200% display zoom keeps rich reply pictures and decodes without errors");
+                if !app.panes[&1]
+                    .core
+                    .graphics
+                    .pictures
+                    .iter()
+                    .any(|p| p.crop.is_some() && p.source_rect()[3] < p.height && p.width > 1000)
+                {
+                    return self.finish(
+                        app,
+                        Some("200% fixture did not exercise source-cropped rich text".into()),
+                    );
+                }
+                self.pass("200% viewport exercises a source-cropped table without squeezing the complete texture into one row");
+                self.next();
+                return self.capture("lcode-200-percent.png");
+            }
+            30 if delay => {
+                let _ = app.update(Message::DisplayZoom(0));
+                self.next();
+            }
+            31 if self.since.elapsed() > Duration::from_secs(3) && images >= 5 => {
+                Self::key(app, "p", iced::keyboard::Modifiers::CTRL);
+                self.stage = 7;
+                self.since = Instant::now();
             }
             7 if delay && text.to_lowercase().contains("command") => {
                 self.pass("Command palette still opens over a rendered reply");

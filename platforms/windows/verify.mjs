@@ -105,6 +105,14 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
   summary.opencodePane=true;
   summary.opencodeChecks=lcode.passed.length;
   summary.opencodeAdapterTests=adapter.count;
+  if(process.env.LUMEN_RICH_EVIDENCE){
+    const qualityDir=resolve(process.env.LUMEN_RICH_EVIDENCE);
+    const quality=JSON.parse(await readFile(join(qualityDir,'result.json'),'utf8'));
+    if(quality.passed!==36||quality.total!==36||quality.rendererSha256!==lcode.runtimeHashes['bin/lumen-rich.exe']||quality.corpusSha256!==sha256(await readFile(join(root,'tests/opencode/math-corpus.json'))))throw Error('Math compatibility evidence failed/stale');
+    for(const r of quality.results)if(r.exitStatus!==0||r.width!==2700||r.sha256!==sha256(await readFile(join(qualityDir,r.png))))throw Error('Math corpus image failed/stale: '+r.name);
+    await cp(qualityDir,join(evidence,'math-corpus'),{recursive:true});
+    summary.opencodeMathCases=quality.passed;
+  }
 }
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));

@@ -1,5 +1,7 @@
 import {expect, test} from "bun:test"
 import {execFileSync} from "node:child_process"
+import {readFile,writeFile} from "node:fs/promises"
+import {join} from "node:path"
 import {MarkdownRenderable, ImageRenderable, SyntaxStyle, type BaseRenderable, type MarkdownBlock} from "@opentui/core"
 import {createTestRenderer} from "@opentui/core/testing"
 import {createLumenMarkdownRenderer, richBlock} from "../src/plugin/lumen-markdown"
@@ -13,6 +15,7 @@ test("classifies only rich content, preserving ordinary text and fenced source",
   expect(richBlock(block("code","$not math$"))).toBeUndefined()
   expect(richBlock(block("paragraph","inline $x^2$ text"))?.kind).toBe("paragraph")
   expect(richBlock(block("heading","Title $x$"))?.kind).toBe("heading")
+  expect(richBlock(block("paragraph",String.raw`\[\operatorname{sgn}(x)\]`))).toEqual({kind:"math",source:String.raw`\operatorname{sgn}(x)`})
   expect(richBlock(block("paragraph","![photo](<a b.png>)"))).toEqual({kind:"image",source:"a b.png"})
 })
 
@@ -30,6 +33,7 @@ for (const width of [100,44]) test(`real Markdown tree renders native rich block
     await output.waitForFrame(()=>pictures(markdown).length===3,{maxPasses:600})
     const initial=pictures(markdown)
     expect(initial.every(p=>p.image && p.height>0)).toBe(true)
+    expect(initial.every(p=>p.image!.width>=p.width*9*2.9)).toBe(true)
     expect(initial[0].y).toBeLessThan(initial[1].y)
     expect(initial[1].y).toBeLessThan(initial[2].y)
     output.resize(Math.floor(width/2),40)
@@ -39,6 +43,32 @@ for (const width of [100,44]) test(`real Markdown tree renders native rich block
     await output.renderOnce()
     expect(pictures(output.renderer.root)).toHaveLength(0)
   } finally {output.renderer.destroy()}
+},30000)
+
+test("existing Chinese paragraph, heading and table refresh after a font change without resizing",async()=>{
+  const file=join(process.env.LUMEN_MEDIA_DIR!,"display-font.json")
+  const saved=await readFile(file,"utf8").catch(()=>'{"font":""}')
+  const output=await createTestRenderer({width:100,height:40,remote:true})
+  await writeFile(file,JSON.stringify({font:"SimSun"}))
+  const markdown=new MarkdownRenderable(output.renderer,{
+    syntaxStyle:SyntaxStyle.fromStyles({default:{fg:"#ffffff"}},output.renderer.nativeScene),
+    content:"# 中文标题 $x$\n\n中文字体测试 $x^2$\n\n| 中文 | 字体 |\n|---|---|\n|公式|$x^2$|",
+    extensions:["math"],conceal:true,width:"100%",
+    renderBlock:createLumenMarkdownRenderer(output.renderer,()=>"#ffffff",()=>undefined),
+  })
+  const snapshot=()=>pictures(markdown).map(p=>Buffer.from(p.image!.raw().data).toString("base64"))
+  output.renderer.root.add(markdown)
+  try {
+    output.renderer.start()
+    await output.waitForFrame(()=>pictures(markdown).length===3,{maxPasses:600})
+    const before=snapshot()
+    await writeFile(file,JSON.stringify({font:"Microsoft YaHei"}))
+    await output.waitForFrame(()=>pictures(markdown).length===3 && snapshot().every((s,i)=>s!==before[i]),{maxPasses:600})
+    await writeFile(file,JSON.stringify({font:"SimSun"}))
+    await output.waitForFrame(()=>pictures(markdown).length===3 && snapshot().every((s,i)=>s===before[i]),{maxPasses:600})
+    expect(output.renderer.width).toBe(100)
+    expect(output.captureCharFrame()).not.toContain("[Lumen:")
+  } finally {output.renderer.destroy(); await writeFile(file,saved)}
 },30000)
 
 test("invalid math retains source and a visible rendering error",async()=>{

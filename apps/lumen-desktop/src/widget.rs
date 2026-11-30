@@ -32,6 +32,31 @@ fn image_fit(width: f32, height: f32, pixels_w: u32, pixels_h: u32) -> (f32, f32
     (pixels_w as f32 * scale, pixels_h as f32 * scale)
 }
 
+// The scale belongs to the selected source rectangle, not the full texture.
+// Shift the shared texture behind that rectangle; cropping never copies pixels.
+fn image_placement(im: &lumen_core::graphics::Picture) -> Option<(Rectangle, Rectangle)> {
+    let [sx, sy, sw, sh] = im.source_rect();
+    if sw == 0 || sh == 0 {
+        return None;
+    }
+    let (w, h) = image_fit(im.cell_width() * CELL_W, im.cell_height() * CELL_H, sw, sh);
+    let scale = w / sw as f32;
+    Some((
+        Rectangle {
+            x: -(sx as f32) * scale,
+            y: -(sy as f32) * scale,
+            width: im.width as f32 * scale,
+            height: im.height as f32 * scale,
+        },
+        Rectangle {
+            x: 0.,
+            y: 0.,
+            width: w,
+            height: h,
+        },
+    ))
+}
+
 pub const CELL_W: f32 = 9.;
 pub const CELL_H: f32 = 20.;
 pub struct TerminalView<'a> {
@@ -288,23 +313,10 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 if image_layer(im.z) != layer {
                     continue;
                 }
-                let mut w = if im.columns > 0 {
-                    im.columns as f32 * CELL_W
-                } else {
-                    im.width as f32
+                let Some((texture, visible)) = image_placement(im) else {
+                    continue;
                 };
-                let mut h = if im.rows > 0 {
-                    im.rows as f32 * CELL_H
-                } else {
-                    im.height as f32
-                };
-                if im.columns > 0 && im.rows == 0 {
-                    h = w * im.height as f32 / im.width as f32;
-                }
-                if im.rows > 0 && im.columns == 0 {
-                    w = h * im.width as f32 / im.height as f32;
-                }
-                let (w, h) = image_fit(w, h, im.width, im.height);
+                let x = origin.x + im.column as f32 * CELL_W;
                 let y = origin.y + (im.row + content.display_offset as i32) as f32 * CELL_H;
                 let slice = Rectangle {
                     x: origin.x + (im.column as f32 + im.left) * CELL_W,
@@ -312,17 +324,20 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     width: (im.right.min(im.cell_width()) - im.left) * CELL_W,
                     height: (im.bottom.min(im.cell_height()) - im.top) * CELL_H,
                 };
-                let Some(image_clip) = slice.intersection(&grid_clip) else {
+                let Some(image_clip) = slice
+                    .intersection(&grid_clip)
+                    .and_then(|r| r.intersection(&Rectangle { x, y, ..visible }))
+                else {
                     continue;
                 };
                 renderer.with_layer(image_clip, |renderer| {
                     renderer.draw_image(
                         image::Image::new(images.get(&im.handle)),
                         Rectangle {
-                            x: origin.x + im.column as f32 * CELL_W,
-                            y,
-                            width: w,
-                            height: h,
+                            x: x + texture.x,
+                            y: y + texture.y,
+                            width: texture.width,
+                            height: texture.height,
                         },
                         image_clip,
                     )
@@ -759,6 +774,26 @@ fn cursor_colors(background: Color) -> (Color, Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cropped_kitty_rows_keep_the_original_glyph_scale() {
+        use base64::Engine;
+        let mut graphics = lumen_core::graphics::Graphics::default();
+        let pixels = base64::engine::general_purpose::STANDARD.encode(vec![255u8; 8 * 8 * 4]);
+        graphics.kitty(
+            format!("a=T,i=7,f=32,s=8,v=8,c=4,r=2,x=2,y=1,w=4,h=4;{pixels}").as_bytes(),
+            0,
+            0,
+        );
+        let handle = graphics.pictures[0].handle.clone();
+        let (whole, visible) = image_placement(&graphics.pictures[0]).unwrap();
+        assert_eq!(visible.size(), Size::new(36., 36.));
+        graphics.kitty(b"a=p,i=7,c=4,r=1,x=2,y=3,w=4,h=2", 0, 0);
+        let (clipped, visible) = image_placement(&graphics.pictures[0]).unwrap();
+        assert_eq!(visible.size(), Size::new(36., 18.));
+        assert_eq!(whole.size(), clipped.size()); // no squashing the whole table into one row
+        assert_eq!(clipped.position(), Point::new(-18., -27.));
+        assert_eq!(graphics.pictures[0].handle, handle); // no per-placement pixel copy
+    }
 
     #[test]
     fn kitty_letterboxing_preserves_glyph_proportions_and_layer_order() {

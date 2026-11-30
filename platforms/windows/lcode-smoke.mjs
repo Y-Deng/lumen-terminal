@@ -11,7 +11,10 @@ const service=evidence+'-fixture';
 await mkdir(join(service,'config/opencode'),{recursive:true});
 for(const name of ['data','cache','state','temp'])await mkdir(join(service,name));
 const reply=join(service,'reply.md');
-await writeFile(reply,'# Lumen $E=mc^2$\n\nInline $\\frac{a+b}{c}$ and English words.\n\n| Name | Value |\n| --- | --- |\n| Energy | $E=mc^2$ |\n| Integral | $\\int_0^1 x dx$ |\n\n$$\n\\int_0^1 x dx=\\frac{1}{2}\n$$\n\n![preview](photos/01-red.png)\n\n```rust\nprintln!("literal $x$");\n```\n\nLUMEN_REPLY_END\n');
+await writeFile(reply,'# 中文公式 $E=mc^2$\n\n中文字体 $\\frac{a+b}{c}$ and English words.\n\n| 名称 | 内容 |\n| --- | --- |\n| 能量 | $E=mc^2$ |\n| 积分 | $\\int_0^1 x dx$ |\n\n$$\n\\det(A)=\\sum_{\\sigma\\in S_n}\\operatorname{sgn}(\\sigma)\\prod_{i=1}^{n}a_{i,\\sigma(i)}\n$$\n\n![preview](photos/01-red.png)\n\n```rust\nprintln!("literal $x$");\n```\n\nLUMEN_REPLY_END\n');
+const body=await readFile(reply,'utf8');
+const photo='![preview](photos/01-red.png)';
+await writeFile(reply,body.replace(photo,'').replace('中文字体',photo+'\n\n中文字体'));
 const provider=spawn(process.execPath,['tests/opencode/provider.mjs','0',join(service,'provider.jsonl'),reply],{windowsHide:true,stdio:['ignore','pipe','pipe']});
 let app;
 try {

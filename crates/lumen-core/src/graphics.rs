@@ -113,6 +113,8 @@ pub struct Picture {
     pub rows: u32,
     pub z: i32,
     pub placement: u32,
+    /// Kitty source rectangle, in original image pixels (zero extent means full).
+    pub crop: Option<[u32; 4]>,
     /// Visible slice in cell rows, relative to the original image anchor.
     pub top: f32,
     pub bottom: f32,
@@ -120,22 +122,35 @@ pub struct Picture {
     pub right: f32,
 }
 impl Picture {
+    pub fn source_rect(&self) -> [u32; 4] {
+        let [x, y, w, h] = self.crop.unwrap_or([0, 0, 0, 0]);
+        let x = x.min(self.width);
+        let y = y.min(self.height);
+        [
+            x,
+            y,
+            (if w == 0 { self.width } else { w }).min(self.width - x),
+            (if h == 0 { self.height } else { h }).min(self.height - y),
+        ]
+    }
     pub fn cell_width(&self) -> f32 {
+        let [_, _, width, height] = self.source_rect();
         if self.columns > 0 {
             self.columns as f32
         } else if self.rows > 0 {
-            self.rows as f32 * 20. * self.width as f32 / self.height as f32 / 9.
+            self.rows as f32 * 20. * width as f32 / height.max(1) as f32 / 9.
         } else {
-            self.width as f32 / 9.
+            width as f32 / 9.
         }
     }
     pub fn cell_height(&self) -> f32 {
+        let [_, _, width, height] = self.source_rect();
         if self.rows > 0 {
             self.rows as f32
         } else if self.columns > 0 {
-            self.columns as f32 * 9. * self.height as f32 / self.width as f32 / 20.
+            self.columns as f32 * 9. * height as f32 / width.max(1) as f32 / 20.
         } else {
-            self.height as f32 / 20.
+            height as f32 / 20.
         }
     }
 }
@@ -462,6 +477,17 @@ impl Graphics {
                     rows: number(&p, "r", 0),
                     z: p.get("z").and_then(|v| v.parse().ok()).unwrap_or(0),
                     placement: number(&p, "p", 0),
+                    crop: ["x", "y", "w", "h"]
+                        .iter()
+                        .any(|key| p.contains_key(*key))
+                        .then(|| {
+                            [
+                                number(&p, "x", 0),
+                                number(&p, "y", 0),
+                                number(&p, "w", 0),
+                                number(&p, "h", 0),
+                            ]
+                        }),
                     top: 0.,
                     bottom: f32::INFINITY,
                     left: 0.,
@@ -502,6 +528,7 @@ impl Graphics {
                     rows: 0,
                     z: 0,
                     placement: 0,
+                    crop: None,
                     top: 0.,
                     bottom: f32::INFINITY,
                     left: 0.,
@@ -514,7 +541,7 @@ impl Graphics {
 }
 fn checked_pixels(w: u32, h: u32) -> Result<usize, String> {
     let size = (w as usize).checked_mul(h as usize).ok_or("E2BIG:image")?;
-    if w == 0 || h == 0 || w > 4096 || h > 4096 || size > MAX_PIXELS {
+    if w == 0 || h == 0 || w > 16384 || h > 16384 || size > MAX_PIXELS {
         Err("E2BIG:image".into())
     } else {
         Ok(size)
@@ -525,8 +552,10 @@ fn decode_image(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
+    // Wide high-DPI text strips can exceed 4096 on one axis. Keep the
+    // four-million-pixel and 32 MiB decoder budgets unchanged.
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
     limits.max_alloc = Some(32 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().map_err(|e| e.to_string())?;
@@ -628,6 +657,33 @@ fn read_number(bytes: &[u8], i: &mut usize) -> Result<Option<usize>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn kitty_source_rectangle_intersects_and_survives_refresh() {
+        let mut g = Graphics::default();
+        let data = STANDARD.encode(vec![255u8; 8 * 8 * 4]);
+        let upload = format!("a=t,i=7,f=32,s=8,v=8;{data}");
+        g.kitty(upload.as_bytes(), 0, 0);
+        g.kitty(b"a=p,i=7,x=6,y=3,w=10,h=2,r=1", 0, 0);
+        assert_eq!(g.pictures[0].source_rect(), [6, 3, 2, 2]);
+        assert!((g.pictures[0].cell_width() - 20. / 9.).abs() < 0.001);
+        g.kitty(upload.as_bytes(), 0, 0);
+        assert_eq!(g.pictures[0].source_rect(), [6, 3, 2, 2]);
+        g.kitty(b"a=p,i=7,x=2,y=1", 0, 0);
+        assert_eq!(g.pictures[0].source_rect(), [2, 1, 6, 7]);
+        g.kitty(b"a=p,i=7,x=99,y=99", 0, 0);
+        assert_eq!(g.pictures[0].source_rect(), [8, 8, 0, 0]);
+        assert_eq!(g.errors, 0);
+    }
+    #[test]
+    fn wide_text_rasters_decode_without_raising_the_pixel_budget() {
+        let image = image::RgbaImage::from_pixel(5000, 10, image::Rgba([255, 255, 255, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let (w, h, pixels) = decode_image(png.get_ref()).unwrap();
+        assert_eq!((w, h, pixels.len()), (5000, 10, 5000 * 10 * 4));
+        assert!(checked_pixels(3000, 2000).is_err());
+        assert!(checked_pixels(16385, 1).is_err());
+    }
     #[test]
     fn chunked_rich_frame_is_not_terminal_text() {
         let input = b"a\x1b]777;lumen;e30=\x07z";

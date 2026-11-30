@@ -10,11 +10,19 @@ pub struct Request {
     foreground: String,
     background: Option<String>,
     font: Option<String>,
+    #[serde(default = "default_density")]
+    pixel_ratio: f64,
+}
+fn default_density() -> f64 {
+    3.
 }
 
 pub fn render(request: Request) -> Result<image::RgbaImage, String> {
     use crate::{document, math};
-    if request.source.len() > 32_768 || !(8.0..=128.0).contains(&request.cell_height) {
+    if request.source.len() > 32_768
+        || !(8.0..=128.0).contains(&request.cell_height)
+        || !(1.0..=6.0).contains(&request.pixel_ratio)
+    {
         return Err("Rich block exceeds the supported limits".into());
     }
     let color = &request.foreground;
@@ -69,12 +77,12 @@ pub fn render(request: Request) -> Result<image::RgbaImage, String> {
         _ => return Err("Unsupported rich block".into()),
     };
     let font = request.font.as_deref().unwrap_or("Cascadia Mono");
-    let rendered = math::rasterize_font(format!("#set page(width:{width}pt,height:auto,margin:0pt,fill:{fill})\n#set text(font:{},size:{size}pt,fill:rgb(\"{color}\"))\n#set par(leading:0.55em)\n#let aligned(body)=body\n{body}",math::text_fonts(Some(font))),Some(font))?;
+    let rendered = math::rasterize_scaled(format!("#set page(width:{width}pt,height:auto,margin:0pt,fill:{fill})\n#set text(font:{},size:{size}pt,fill:rgb(\"{color}\"))\n#set par(leading:0.55em)\n#let aligned(body)=body\n{body}",math::text_fonts(Some(font))),Some(font),1.5*request.pixel_ratio)?;
     // OpenTUI reserves whole cell rows. Fill that exact area so image holes do
     // not expose the terminal's default background and glyphs never stretch.
     if let Some(bg) = request.background {
-        let height = ((rendered.height() as f64 / request.cell_height).ceil() * request.cell_height)
-            .round() as u32;
+        let cell_height = request.cell_height * rendered.width() as f64 / (width * 1.5);
+        let height = ((rendered.height() as f64 / cell_height).ceil() * cell_height).round() as u32;
         if rendered.width() as u64 * height as u64 > 4 * 1024 * 1024 {
             return Err("Rich block exceeds pixel budget".into());
         }
@@ -104,6 +112,57 @@ mod tests {
             foreground: "#ffffff".into(),
             background: None,
             font: None,
+            pixel_ratio: 1.,
+        }
+    }
+    #[test]
+    fn supersampling_keeps_layout_and_adds_real_glyph_detail() {
+        let mut low = request(
+            "paragraph",
+            r"中文和分式 $\frac{a+b}{c}+\operatorname{sgn}(x)$",
+        );
+        low.background = Some("#080808".into());
+        let low = render(low).unwrap();
+        let mut high = request(
+            "paragraph",
+            r"中文和分式 $\frac{a+b}{c}+\operatorname{sgn}(x)$",
+        );
+        high.background = Some("#080808".into());
+        high.pixel_ratio = 3.;
+        let high = render(high).unwrap();
+        assert_eq!(high.width(), low.width() * 3);
+        assert_eq!(high.height(), low.height() * 3);
+        let enlarged = image::imageops::resize(
+            &low,
+            high.width(),
+            high.height(),
+            image::imageops::FilterType::Triangle,
+        );
+        assert_ne!(
+            high.as_raw(),
+            enlarged.as_raw(),
+            "Rasterize outlines at higher density; do not upscale the old bitmap"
+        );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn installed_cjk_font_changes_paragraph_heading_and_table_pixels() {
+        assert!(lumen_platform::fonts::resolve("SimSun").is_some());
+        assert!(lumen_platform::fonts::resolve("Microsoft YaHei").is_some());
+        for (kind, source) in [
+            ("paragraph", "中文字体测试 $x^2$"),
+            ("heading", "中文标题 $x^2$"),
+            ("table", "| 中文 | 字体 |\n|---|---|\n|公式|$x^2$|"),
+        ] {
+            let mut a = request(kind, source);
+            a.font = Some("SimSun".into());
+            let mut b = request(kind, source);
+            b.font = Some("Microsoft YaHei".into());
+            assert_ne!(
+                render(a).unwrap().as_raw(),
+                render(b).unwrap().as_raw(),
+                "{kind}"
+            );
         }
     }
     #[test]

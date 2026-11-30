@@ -189,8 +189,12 @@ impl Core {
                     f(WindowSize {
                         num_lines: self.rows,
                         num_cols: self.cols,
-                        cell_width: 9,
-                        cell_height: 20,
+                        // Lcode's image renderer downsamples to the advertised
+                        // pixel size. Reserve 3x raster density while the logical
+                        // terminal grid remains 9x20; other programs keep their
+                        // existing pixel-size contract.
+                        cell_width: if self.application_keys { 27 } else { 9 },
+                        cell_height: if self.application_keys { 60 } else { 20 },
                     })
                     .into_bytes(),
                 ),
@@ -323,15 +327,20 @@ mod tests {
     #[test]
     fn tool_shortcut_scope_survives_chunking_and_returns_to_shell() {
         let mut core = Core::new(80, 24);
+        // OpenTUI asks for the full text area in pixels (CSI 14 t),
+        // then divides by the terminal's logical columns and rows.
+        assert_eq!(core.feed(b"\x1b[14t"), vec![b"\x1b[4;480;720t".to_vec()]);
         let start = b"\x1b]777;lumen;{\"app\":\"opencode\",\"event\":\"start\"}\x07";
         for byte in start {
             core.feed(&[*byte]);
         }
         assert!(core.application_keys);
+        assert_eq!(core.feed(b"\x1b[14t"), vec![b"\x1b[4;1440;2160t".to_vec()]);
         core.feed(b"\x1b[?1049h");
         assert!(core.application_keys);
         core.feed(b"\x1b[?1049l");
         assert!(!core.application_keys);
+        assert_eq!(core.feed(b"\x1b[14t"), vec![b"\x1b[4;480;720t".to_vec()]);
         core.feed(start);
         core.feed(b"\x1b]777;lumen;{\"app\":\"opencode\",\"event\":\"stop\"}\x07");
         assert!(!core.application_keys);

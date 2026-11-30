@@ -1,83 +1,87 @@
-# EVIDENCE — 当前窗格 OpenCode TUI（L 系列）
+# EVIDENCE — Lcode 渲染质量（Q 系列）
 
-日期：2026-11-30（Asia/Shanghai）。本机 Windows x64，Iced/wgpu + ConPTY。
-分支 `feature/pane-opencode-tui`；代码提交 `64a93ba061a2c0802654d83c7170d0ecf942a7a5`；起点 `4775a1a1adcf2f2e011229f34470e8445fde9c0a`。
-历史 dev.4 报告在起点提交保留，不能证明当前版本。
+日期 2026-11-30（Asia/Shanghai），本机 Windows x64，Rust stable 1.91.1，Bun 1.4.4，Iced/wgpu + ConPTY。
+分支 `feature/pane-opencode-tui`；起点 `4f73cbdbe36e79409daee1f14dd9afcbc9ba48d9`（dev.5）。
+本轮 GUI 实测目录为 r4；交付 r5 的全部 9284 个载荷文件与 r4 哈希一致，见 Q4。以下路径相对仓库根目录。
 
-## L1 — 代码、上游与构建
+## Q1 — 根因、公式与栅格化
 
-- OpenCode 2.4.3，提交 `4e517ca4987fd57daffef1b47dd16c31c165b114`；Bun 1.4.4。
-  源 ZIP `../../work/opencode-2.4.3-source.zip`，SHA256
-  `61455037b4841ae09b28ffaa5d7e116d8aed9d17cd2e3cedc0013e0ef03312e5`。
-- 对 pinned ZIP 原有 9282 个 TS/TSX/JSON 文件逐项比较，只有预期的五个文件改变：CLI build.ts、
-  index.ts、standalone.ts、TUI app.tsx、message-parts.tsx。
-  报告 `../../work/lcode-upstream-audit.json`；新增适配器/配置/测试另在仓库。
-- `cargo build --workspace --release --offline --locked -j4`、
-  `cargo clippy --workspace --all-targets --offline --locked -j4 -- -D warnings` 退出 0；
-  日志 `../../work/lcode-build-rust-final2.log`、`lcode-clippy-final2.log`。
-  使用 RUSTUP_TOOLCHAIN=stable（本机 1.91.1），CARGO_TARGET_DIR=native/target，TEMP/TMP=../../work/workspace-test-temp。
-- 构建上游命令和锁文件见 [BUILD](integrations/opencode/BUILD.md)。最后构建日志
-  `../../work/lcode-upstream-build-final.log` 退出 0；独立隔离 `--version` 返回
-  `opencode v2.4.3-lumen.1`，`../../work/lcode-version-final.log` 退出 0。
-- 架构检查 `node tools/check-architecture.mjs` 退出 0，`../../work/lcode-architecture.log`。
+- 旧版实际运行的 30 组语料中 20 组失败，见 `../../work/lcode-quality-before.json`。
+  用户截图的 `operatorname` 缺少 Typst 兼容定义；MiTeX 可转换不等于 Typst 能执行生成的排版表达式。
+- 新增 `crates/lumen-media/src/latex.typ` 受信任兼容层。扩展后 36 组实际 worker 输出通过，
+  `node tools/test-rich-quality.mjs native/target/release/lumen-rich.exe ../../work/lcode-quality-corpus-final`
+  退出 0。`result.json` 记录各 PNG、尺寸和哈希；每张宽 2700 像素，对应逻辑宽 900。
+- worker SHA256 `71ca3a8822388b11b3d7a6957e5a490fc6ac865f0517a35913180df05156fb12`；
+  corpus SHA256 `e9ce99fb572cd589c2b9bdd02c27ed620de1ed5c7a6a4c81414b2ea1ccb56302`。
+- 单测检查高密度图片与旧图插值放大不同、逻辑行高不变、不同中文字体改变像素、根号次数和文本空格保留。
+- 200% 放大截图发现另一个问题：忽略 Kitty 源矩形，整张表格缩进裁剪后的一行。
+  r3 的 `../../work/lcode-quality-zoom-final/lcode-200-percent.png` 留作修复前证据。
+  修复遵循 [Kitty 源矩形说明](https://sw.kovidgoyal.net/kitty/graphics-protocol/#controlling-displayed-image-layout)。
+  针对性测试 `../../work/lcode-quality-crop-tests.log`：5 个相关 core 测试、2 个 widget 测试通过，cargo 退出 0。
 
-## L2 — 组件、源码类型与工作区测试
+## Q2 — 最终 r4 的实际 Lcode 窗口
 
-- `node tools/test-opencode.mjs UPSTREAM BUN RENDERER MEDIA NEW_EVIDENCE`：
-  `../../work/lcode-adapter-final2/result.json`，60 pass/0 fail（6 个真实 OpenTUI 组件场景重复十次），
-  类型检查退出 0，仅覆盖适配器及其依赖范围，不是全上游 monorepo。
-- 最终包的 `platforms/windows/verify.mjs` 退出 0，111 项 Rust 测试，Clippy、Lua、
-  LazyVim、公式排版/稠密/编号/错误、PDF 变更/翻页、图片/布局、浮窗/退出与 60 个 Shell 压力测试。
-  完整日志与分项 JSON：`../../work/lcode-regression-final/verification.log`、`verification.json`。
-- 启动器 Job 回收专门测试：`cargo test -p lumen-platform --bin lumen-opencode --offline --locked -j4`，
-  `../../work/lcode-launcher-test.log` 两项通过；随后最终 verify 再次运行。
+`node platforms/windows/lcode-smoke.mjs ../Lumen-Iced-0.9.0-dev.6-windows-x64-r4/Lumen-Iced.exe ../Lumen-Iced-0.9.0-dev.6-windows-x64-r4 ../../work/lcode-quality-gui-r4`
+退出 0；`result.json` 18 项通过，failure=null。假模型使用独立 loopback 服务、隔离 XDG，不使用个人账户。
+验证真 ConPTY/上游 OpenCode TUI/wgpu；输入由内部事件驱动，不是物理键鼠/IME 验收。
 
-## L3 — 最终实际窗口验收
+- `lcode-resolution.json`：4 个文字块宽 2970，对应 110 列，高清像素通过实际 Kitty 传输。
+- `lcode-font-simsun.png`、`lcode-font-yahei.png`：已有回复更新，标题、段落、表格变换字体。
+- `font-native-pixels.json`：额外比较普通 TUI 中文标题矩形 (48,32,67,16)，449 个像素改变。
+- `lcode-200-percent.png` 已查看：公式放大清楚，顶部裁剪表格保持字号，不再展示缩小的完整表格。
+- 分屏、浮动、PgUp/PgDn、Ctrl+P、退出清理检查通过；/exit 1739 ms 后回到同一个 Shell 并执行命令。
+  该时间包含约 1 秒的检查采样门槛，不是精密性能基准。
 
-- `node platforms/windows/smoke.mjs EXE PACKAGE NEW_DIR`：134 项通过、failure=null、exitStatus=0。
-  `../../work/lcode-regression-final/result.json`，截图在同目录。
-- `node platforms/windows/lcode-smoke.mjs EXE PACKAGE NEW_DIR`：12 项通过、failure=null、exitStatus=0。
-  `../../work/lcode-gui-final/result.json`；截图 02/03/04/05/06/08/07 分别为回复、菜单、分屏、浮窗、
-  缩放、上翻和返回 Shell。读取 PNG 实际像素并检查图片位于输入框上方；翻页检查实际内容改变。
-- 上游收到本地确定性 SSE 模型流。测试 XDG、状态、配置与模型均隔离，不使用用户账号。
-  输入采用应用内部事件和真实 PTY，不能写为物理键鼠/IME 验收。
-- /exit 至 Shell 检测 1713 ms；输入后真正执行标记输出且 PID 未变。
-  如触发后台兜底，`../../work/lcode-gui-final-fixture/bounded-exit.json` 记录 1500 ms 清理界限。
-  这是本进程树有界回收，不是上游全局 finalizer 根因已修复。
+## Q3 — 构建与回归
 
-## L4 — 保留的失败与范围限制
+- `cargo build --workspace --release --offline --locked -j4` 通过；最终日志 `../../work/lcode-quality-build-crop.log`。
+- `cargo clippy --workspace --all-targets --offline --locked -j4 -- -D warnings` 通过，日志 `../../work/lcode-quality-clippy-crop.log`。
+- `tools/test-opencode.mjs` 在真实 OpenTUI Markdown/ImageRenderable 上重复 10 次，70 pass/0 fail；限定类型检查通过。
+  `../../work/lcode-quality-adapter-final/result.json` 绑定 worker、适配器、测试文件哈希，不代表整个上游测试套件。
+- `../../work/lcode-quality-regression-r4/result.json`：134 项真实窗口回归通过，退出 0，failure=null。
+- `platforms/windows/verify.mjs` 最终退出 0：118 项 Rust、Clippy、60 次真实 Shell 首次输入/清理、Lua/LazyVim 检查通过。
+  记录 `../../work/lcode-quality-regression-r4/verification.json`、`verification.log`、`../../work/lcode-quality-verify-final.log`。
+  `exit-latency.json`：split 82.0522 ms、float 59.9832 ms、last 71.9012 ms；不是 Lcode /exit 时间。
+  `opencodePane=true`、18 个窗口检查、70 次适配器测试、36 组公式；旧 Companion/Native 模式的 false 是未执行，不是失败。
+- r3 的 134 项 GUI 仅为历史候选结果，不替代 r4。
+- `node tools/check-architecture.mjs`（RUSTUP_TOOLCHAIN=stable）通过：四个共享包、单向依赖、核心没有 GUI 依赖。最终日志 `../../work/lcode-quality-architecture-final.log`。
+  未设置该变量的一次重复检查触发受限 rustup 更新并退出 1；使用现有 stable 后退出 0。
 
-- Bun install 在限制环境报临时路径 EBADF；宿主旧 Bun 安装曾崩溃。pnpm 常规/hoisted 安装报
-  EPERM workspace link；日志 `../../work/lcode-install*.log`、`lcode-pnpm*.log`。
-  812 个包已物化后通过源码路径映射构建；全新机器安装仍未验证。
-- 全上游 typecheck 报工程引用/rootDir，`lcode-typecheck-2.log`；只有限定适配器检查通过。
-  两次测试入口误用根脚本/错误 tsc 路径已改正，`lcode-stream-test.log`、`lcode-adapter-typecheck-3.log`。
-- `lcode-gui-r1/r2/r3` 失败：图片层级/同步帧位置与退出等待；r4/r5 失败：临时 probe 运行时
-  缺少工具/Neovim bootstrap；r6/r7、exit-r1/r2 失败：正常 UI 后全局清理等待。
-  r8 开发包 12 项通过；最终证据仅采用 L3 中 r2 发行目录上的重跑。
-- 公开 Job API 的裸句柄 Clippy 警告已改用 Child 借用封装，失败日志 `lcode-clippy-final.log`；
-  一次重建碰到仍在运行的测试 EXE 拒绝访问（`lcode-build-rust-9.log`），后续退出再构建通过。
-- 未设置 toolchain 时架构检查尝试写受限 rustup 临时目录失败；改用已安装 stable 后通过。
-  初次 CLI --version 未隔离时宿主日志目录写入被拒绝；后续均隔离，没有成功改写宿主配置。
+## Q4 — 候选与负面记录
 
-## L5 — 发行物与旧版保留
+- r4 EXE SHA256 `7cad8b6172cf3baf4a828f791a4d2b8e2eb364de33fe24d691563af46049c695`。
+- r4 原源指纹 `baf12678a54052e78933a5bcef61532a8fccc4a3b9431157bf0ca9fecf60e846`；
+  r5/最终 verify 源指纹 `ac32722d2dfb04356bd1fb2163d42e19a09e5e6b7e6837c265db1f8f4ae57d7a`。
+- 首次统一 verify 退出 1：scope 单测错误地使用不支持的 CSI 16 t，core 61 pass/1 fail。
+  仅修正 `cfg(test)` 为实际 OpenTUI 使用的 CSI 14 t，正确验证启动/退出时整个文本区的像素尺寸。
+  生产代码不变；后续完整 118 测试通过。`../../work/lcode-quality-verification-correction.json` 记录失误及日志命名 caveat。
+- r5 首次组装误指不存在的 runtime/windows，退出 1；改为已有 0.8.1 运行时种子后退出 0。
+  `../../work/lcode-quality-package-r5-final.log` 和 `../../work/lcode-quality-r4-r5-identity.json` 记录 9284 个载荷零差异；
+  因而沿用 r4 的实际二进制 GUI 证据，未伪称在 r5 路径另跑 GUI。
+- `lcode-quality-math-1.log`、`-math-2.log` 分别记录兼容定义和 text 节点未补齐时的失败；后续修复通过。
+- `lcode-quality-gui-1/result.json` 记录高清图在传输时降回 1 倍的失败；像素协商修复后通过。
+- dev.6 无 r 后缀的首次候选因未设置 RUSTUP_TOOLCHAIN 而触发受限 rustup 更新，封包退出 1；
+  改用已安装 stable 后构建/打包成功。r2/r3 均是中间候选，保留但不交付。
+- r3 的自动检查没有发现源裁剪缩小，截图人工审查才发现；r4 补充源矩形和实际裁剪场景检查。
 
-- 运行目录：`../Lumen-Iced-0.9.0-dev.5-windows-x64-r2`；EXE SHA256 `c4bcffa2eb64ae069d2a57483e4e998dc0b67ad68691d0e1c589ee878e70aacc`。
-- ZIP：`../Lumen-Iced-0.9.0-dev.5-windows-x64-r2.zip`；SHA256 `eb0b91d7685609d8a421ecfbd1d1212ad020cf10e1fb83542c5e60d0efb2ce81`。
-- `platforms/windows/seal.mjs` 仅在最终 GUI/工作区/适配器/源指纹都匹配后封包；
-  包含 test-evidence、依赖许可证和构建 provenance。
-- `../../work/verify-editor-archive.ps1 -Archive ZIP -Report ../../work/lcode-archive-verification.json`
-  退出 0，9420 个文件哈希匹配，额外文件 0；是 ZIP 内容验证，不是解压后的第二台机器验收。
-- 稳定 `iced-v0.8.1` -> `a0b15efe5b1ae86e584fa762beb252d87bb86067`；旧 EXE SHA256
+## Q5 — 旧版保留
+
+`../../work/lcode-quality-preserved.json` 实际核验：
+- `iced-v0.8.1` -> `a0b15efe5b1ae86e584fa762beb252d87bb86067`；旧 EXE
   `16edb23cd5f90d3b5c5e3e2ff03e2c097c5bc1418b0ac9cac470c6012e47272c`。
-  旧 dev.4 r3 EXE SHA256 `da5ce1e6edf5b43873c02871b40de1d1ff70fb4ac2d220f240131ce85dcdc550`。
-  核验范围是这两个 EXE 与稳定标签；不声称重测了旧版全部资产。
+- `iced-v0.9.0-dev.5` -> `4f73cbdbe36e79409daee1f14dd9afcbc9ba48d9`；r2 EXE
+  `c4bcffa2eb64ae069d2a57483e4e998dc0b67ad68691d0e1c589ee878e70aacc`；旧 ZIP
+  `eb0b91d7685609d8a421ecfbd1d1212ad020cf10e1fb83542c5e60d0efb2ce81`。
+核验范围为这些标签与文件，没有声称重测了所有旧版资产。
 
-## L6 — 版本控制与源码备份
+## Q6 — 源码、封包与恢复
 
-代码提交 `64a93ba061a2c0802654d83c7170d0ecf942a7a5`；本证据文档另提交，最终分支 HEAD、标签和文件哈希记录于
-`../../work/lcode-final-identity.json`。本地发行标签 `iced-v0.9.0-dev.5`。
-源码 checkpoint 使用 `node tools/backup-source.mjs HEAD`；准确目录与哈希见
-`../../work/lcode-final-backup.json`，Git bundle 镜像恢复/fsck/分支/稳定标签结果见
-`../../work/lcode-backup-verification.json`。以这些最终实际报告为准；源码 bundle 不包含发行二进制。
-没有本轮 GitHub 推送；源码本地提交、远端备份和发行资产备份不能互相替代。
+- `node platforms/windows/seal.mjs ../Lumen-Iced-0.9.0-dev.6-windows-x64-r5 ../../work/lcode-quality-regression-r4` 退出 0。
+- 交付目录 `../Lumen-Iced-0.9.0-dev.6-windows-x64-r5`；运行入口 `Lumen-Iced.exe`；程序哈希同 Q4。
+- 便携包 `../Lumen-Iced-0.9.0-dev.6-windows-x64-r5.zip`，226978677 字节；SHA256
+  `1c028a02eae7ee871411f2b9f1cbda9f324d2e5d85e741f5eddf6f94f31e318a`，同名 `.sha256` 文件。
+- `../../work/verify-editor-archive.ps1 -Archive ../Lumen-Iced-0.9.0-dev.6-windows-x64-r5.zip -Report ../../work/lcode-quality-archive-verification.json`
+  退出 0：9464 个载荷文件逐一通过 SHA256，额外文件 0。包内 `test-evidence` 包含 GUI、组件、语料、完整 verify 和 r4/r5 同一性记录。
+- 封包后再次核验旧标签与 3 个旧发行文件，仍未变化，报告 `../../work/lcode-quality-preserved-final.json`。
+- 本地源码 checkpoint 与 bundle 恢复核验尚待完成。
+未进行 GitHub 推送；本地提交/源码 bundle 不能代表远端发布或运行资产上传。

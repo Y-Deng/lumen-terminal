@@ -1,6 +1,7 @@
 // Applied to the pinned OpenCode TUI, never to its model/session engine.
 import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"
+import { watchFile, unwatchFile } from "node:fs"
 import { join } from "node:path"
 import {
   BoxRenderable, ImageRenderable, NativeImage, RenderableEvents, TextRenderable,
@@ -9,12 +10,37 @@ import {
 } from "@opentui/core"
 
 export const enabled = !!process.env.LUMEN_RICH_RENDERER && process.env.TERM_PROGRAM === "LumenIced"
+// One subscription per process, not one file poll per reply block. Old replies
+// must invalidate their raster cache even when the terminal size is unchanged.
+let selectedFont: string | undefined
+const fontListeners = new Set<() => void>()
+const fontPath = () => join(process.env.LUMEN_MEDIA_DIR!, "display-font.json")
+async function refreshFont() {
+  const next = await readFile(fontPath(), "utf8")
+    .then(text => { try { return JSON.parse(text).font || undefined } catch { return selectedFont } }, () => selectedFont)
+  if (next === selectedFont) return
+  selectedFont = next
+  for (const listener of fontListeners) listener()
+}
+function subscribeFont(listener: () => void) {
+  if (!fontListeners.size) {
+    watchFile(fontPath(), { interval: 250, persistent: false }, refreshFont)
+    void refreshFont()
+  }
+  fontListeners.add(listener)
+  return () => {
+    fontListeners.delete(listener)
+    if (!fontListeners.size) unwatchFile(fontPath(), refreshFont)
+  }
+}
 type Rich = { kind: "paragraph" | "heading" | "math" | "table" | "image"; source: string }
 export function richBlock(block: MarkdownBlock): Rich | undefined {
   if (block.kind === "table") return { kind: "table", source: block.raw }
   if (block.kind === "code" && /^(math|latex|tex)$/.test(block.lang ?? "") && block.closed)
     return { kind: "math", source: block.text }
   if (block.kind !== "paragraph" && block.kind !== "heading") return
+  const display = /^\s*\\\[([\s\S]+?)\\\]\s*$/.exec(block.raw)
+  if (display) return { kind: "math", source: display[1].trim() }
   const image = /^\s*!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\)\s*$/.exec(block.raw)
   if (image) return { kind: "image", source: image[1] ?? image[2] }
   // The upstream parser still owns fences, lists, quotes, links and all normal prose.
@@ -123,19 +149,21 @@ export function createLumenMarkdownRenderer(
     let dead = false
     const update = () => {
       if (dead || box.width < 3) return
-      const cellWidth = context.resolution ? context.resolution.width / (context.terminalWidth ?? context.width) : 9
-      const cellHeight = context.resolution ? context.resolution.height / (context.terminalHeight ?? context.height) : 20
+      // Lumen's logical grid is 9x20. Its pixel-size reply advertises a 3x
+      // backing surface for lcode so OpenTUI retains supersampled image pixels.
+      // Using that physical size for layout would also triple the text's size.
+      const cellWidth = 9
+      const cellHeight = 20
       const foreground = rgbToHex(parseColor(color())).slice(0, 7)
       const fill = rgbToHex(parseColor(background())).slice(0, 7)
-      const key = `${box.width}:${cellWidth}:${cellHeight}:${foreground}:${fill}`
+      const font = selectedFont
+      const key = `${box.width}:${cellWidth}:${cellHeight}:${foreground}:${fill}:${font}`
       if (key === last) return
       last = key
       const current = ++generation
       if (timer) clearTimeout(timer)
       timer = setTimeout(async () => {
         try {
-          const font = await readFile(join(process.env.LUMEN_MEDIA_DIR!, "display-font.json"), "utf8")
-            .then(text => JSON.parse(text).font || undefined, () => undefined)
           if (dead || current !== generation) return
           const bytes = rich.kind === "image" ? await imageBytes(rich.source) : await raster({
             ...rich, width: Math.round(box.width * cellWidth), cell_height: cellHeight, foreground, background: fill, font,
@@ -170,11 +198,13 @@ export function createLumenMarkdownRenderer(
       }, 120)
     }
     box.onSizeChange = update
+    const unsubscribe = subscribeFont(update)
     context.on("resize", update)
     box.once(RenderableEvents.DESTROYED, () => {
       dead = true; generation++
       if (timer) clearTimeout(timer)
       context.off("resize", update)
+      unsubscribe()
       native?.dispose()
     })
     queueMicrotask(update)

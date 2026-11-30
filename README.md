@@ -1,10 +1,11 @@
 # Lumen — shared native terminal workspace
 
 **`main` 是 Windows、macOS 和 Linux 的共同开发起点。** 本分支
-`feature/pane-opencode-tui` 开发 Windows `0.9.0-dev.5`：Lumen 启动后仍是终端，
+`feature/pane-opencode-tui` 开发 Windows `0.9.0-dev.6`：Lumen 启动后仍是终端，
 输入 `lcode` 在当前窗格运行保留上游界面和快捷键的 OpenCode TUI，公式、表格和图片
 在回复原位置显示，退出返回原 Shell。旧全宽独立聊天模式已从这个开发版本移除。
-Windows 0.8.1 稳定源码和旧发行物保留。
+Windows 0.8.1 稳定源码、dev.5 r2 和旧发行物保留。
+本次修复 Lcode 的低清晰度和字体更新，扩展常用公式语法；具体完成状态以以下证据文档为准。
 
 用法见 [USAGE](docs/USAGE.md)，适配和源码锁定见 [OpenCode 构建说明](integrations/opencode/BUILD.md)。
 本轮最终验证、产物、失败记录与未完成项以 [STATUS](STATUS.md) 和 [EVIDENCE](EVIDENCE.md) 为准。
