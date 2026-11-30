@@ -15,8 +15,9 @@
 
 ## 当前进度与下一步
 
-核心复现/修复、Clippy、release 构建、70 次 OpenTUI 组件和 36 组公式通过。
-最终 GUI、verify、seal 与源码备份进行中；最终完成后必须更新此处和 STATUS/EVIDENCE。
+最终 release、124 项 Rust、138 项 GUI、两条 Lcode 各 22 项、6 项配置共享、70 次 OpenTUI 组件、36 组公式和完整 verify 通过。
+Windows 修复和交付已完成；ZIP 的 9509 个载荷哈希验证通过。下一步按新的用户反馈迭代。
+最终提交/标签、完整源码备份恢复和清洁工作树核验见 ../../work/yazi-clear-final-identity.json，不重做已完成任务。
 旧 dev.8 EXE/ZIP 和 0.8.1 EXE/标签核验未变；见 ../../work/yazi-clear-preservation.json。
 
 ## 下一位 Agent 可直接使用的启动提示词
@@ -24,10 +25,10 @@
 > 在 C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal 继续。先读四份根文档、git status、分支和标签，核对 Y 系列实际结果。
 > 用户报告 Yazi 切换文件后旧图片覆盖文本。已真实捕获：SIXEL 预览由定位+空格擦除，原核心未同步擦图片。不要用按键事件清空所有图层，也不要修改论文。
 > 实现见 tracking.rs/graphics.rs 和四项 core 测试；GUI 清理新增阶段 232..244，避免与已有复合 match 分支重号。
-> 保留所有旧发行物和用户改动，不做 reset/clean。当前候选 ../Lumen-Iced-0.9.0-dev.9-windows-x64；初次组装候选保留在 ../../work/yazi-clear-package-initial。
+> 保留所有旧发行物和用户改动，不做 reset/clean。本轮交付 ../Lumen-Iced-0.9.0-dev.9-windows-x64；初次组装候选保留在 ../../work/yazi-clear-package-initial。
 > PowerShell 设置 RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_TARGET_DIR=(Resolve-Path native/target).Path、TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path、CARGO_INCREMENTAL=0。
 > 上游 ../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114；Bun 1.4.4 在 ../../work/bun144/bun-windows-x64；已编译 OpenCode 2.4.3-lumen.3 通道 latest，使用 ../../work/shared-ui-notices。不要重装依赖或访问真实账号。
-> 先核对 ../../work/yazi-clear-regression/result.json、yazi-clear-lcode/result.json、yazi-clear-shared/result.json 的通过范围，不把启动命令当完成。
+> 先核对 ../../work/yazi-clear-regression-final/result.json、yazi-clear-lcode-final/result.json、yazi-clear-shared-final/result.json 的通过范围，不把启动命令当完成。
 > verify 设置 LUMEN_LCODE_EVIDENCE、LUMEN_LCODE_SHARED_EVIDENCE、LUMEN_LCODE_ADAPTER_EVIDENCE、LUMEN_RICH_EVIDENCE 为上述实际成功目录和 yazi-clear-adapter、yazi-clear-corpus 的绝对路径。
 > 源指纹或二进制变化必须重新核验。最终通过才 seal，并用 ../../work/verify-editor-archive.ps1 逐项验证 ZIP。
 > 更新四文档，记录 commit/tag、源码 bundle 独立恢复和运行 ZIP。最终身份应记录在 ../../work/yazi-clear-final-identity.json，实际存在并核对通过才可宣称完成。无 GitHub 推送任务。
@@ -36,4 +37,4 @@
 ## 仓库外资产
 
 ../../work 为测试与日志；../ 为各版本运行包；../backups 为源码历史备份。
-源码 bundle 不包含运行二进制。当前未提交文件以 git status 为准，不删除来源不明的新改动。
+源码 bundle 不包含运行二进制。最终工作树以 git status 和身份索引为准，不删除来源不明的新改动。

@@ -22,18 +22,55 @@ CARGO_TARGET_DIR=native/target 的绝对路径；TEMP/TMP=../../work/workspace-t
   yazi-clear-resize-after.log 退出 0，before=1、after=0、afterResize=0、afterEnlarge=0、graphicsErrors=0。
   最终 yazi-clear-core-final.log：66 项核心测试通过（新增四项），退出 0。
 
-## Y2 — 构建与回归（进行中）
+## Y2 — 最终构建与回归
 
 - 首次 Clippy 退出 101：../../work/yazi-clear-clippy-preflight.log，测试闭包显式 drop 被 drop_non_drop 拒绝。
   移除多余 drop 后 `cargo clippy --locked --offline --workspace --all-targets -j4 -- -D warnings` 退出 0，
   ../../work/yazi-clear-clippy.log。未禁用 lint。
 - `cargo build --release --locked --offline --workspace -j4` 退出 0：../../work/yazi-clear-build.log。
-- GUI、最终验证和封包结果待实际完成后登记。
+- 最终 release 构建退出 0：yazi-clear-build-r3.log；Clippy 退出 0：yazi-clear-clippy-final.log。
+  组装 yazi-clear-package-r3.log 退出 0，最终 EXE SHA256 为
+  `73e0eb740329dbed628bedd7e5c5e47b14460f2440250410be7f2c24f31c4aa0`。
+- 最终 Lcode yazi-clear-lcode-final / yazi-clear-shared-final 两条路径各 22 项通过、failure=null、exitStatus=0，
+  共享路径 config-parity.json 的 6 项通过；对应两个 *-final.log 退出 0。隔离 XDG、本地假模型，不是实际模型账户验收。
+- yazi-clear-adapter/result.json：70 次 OpenTUI 组件测试及限定类型检查通过；yazi-clear-corpus/result.json：36/36 公式通过，命令均退出 0。
+  helper SHA256 为 `5f3aa7f11fa36a9ed6c8ee61800ca376fc06e9f9f2a3ddf02cd6c0ee6ef74cb7`，最终 verify 会核对其匹配。
+- 已查看最终 GUI 的 85-yazi-floating-text-clear.png 和 86-yazi-directory-clear.png；右侧分别为 No image here / contents.txt，没有旧图覆盖。
+- `node tools/check-architecture.mjs` 退出 0：../../work/yazi-clear-architecture.log，四包单向依赖边界通过。
+- 最终 `node platforms/windows/smoke.mjs <EXE> <runtime> ../../work/yazi-clear-regression-final` 退出 0，
+  result.json：138 项通过、failure=null、exitStatus=0，EXE 哈希同上。
+  覆盖四项新增清理场景及既有 Neovim/Kitty/SIXEL/公式/PDF/浮窗/退出回归；media-pane/split 退出采样 60/80 ms。
+  测试使用内部输入事件、真实 ConPTY 与 wgpu 截图，不代表物理键鼠/IME 验收。
+- 最终 `node platforms/windows/verify.mjs <EXE> <runtime> ../../work/yazi-clear-regression-final` 退出 0，
+  yazi-clear-verify-final.log、yazi-clear-regression-final/verification.json / verification.log。
+  124 项 Rust、Clippy、60 次 Shell 启动压力、Lua/LazyVim、退出延迟和上述 Lcode/公式证据均核验通过，yaziCleanup=true。
+  源指纹 `5c9d71180457313940f10e138b210bc0f039e4b4204805c3c00d90ca3f2224ed`。
+  真实 Shell 退出采样 split/float/last 为 82.799/60.3387/71.5815 ms，不代表所有场景的上界。
+  环境另设 LUMEN_LCODE_EVIDENCE=yazi-clear-lcode-final、LUMEN_LCODE_SHARED_EVIDENCE=yazi-clear-shared-final、
+  LUMEN_LCODE_ADAPTER_EVIDENCE=yazi-clear-adapter、LUMEN_RICH_EVIDENCE=yazi-clear-corpus 的绝对路径。
 - 首次 Lcode 两条路径因沙箱阻止本机服务连接失败：yazi-clear-lcode.log（阶段 1 超时）、yazi-clear-shared.log（EACCES），退出均为 1。
   获得网络权限后共享路径 yazi-clear-shared-r2 通过 22 项和 6 项配置共享检查；此为中间二进制结果，最终需重跑。
 - yazi-clear-lcode-r2.log 退出 1：截图时窗口尺寸为零；没有放宽或跳过截图断言，后续另用新目录重跑。
 - 先前两次未交付组装保存在 ../../work/yazi-clear-package-initial、yazi-clear-package-r2。
   初次候选在审阅中修正测试阶段编号，第二次发现上述缩放残留；最终交付以 Y3 为准。
+
+## Y3 — 封包、版本与备份
+
+- 实现提交 `b2a8f010b489abba86b6f66204578608bd1e5d9f`，feature/pane-opencode-tui。
+- `node tools/backup-source.mjs HEAD` 退出 0，../../work/yazi-clear-code-backup.json。
+  源码备份 ../backups/Lumen-source-b2a8f010b489-2026-11-30T14-01-25-359Z。
+- `../../work/verify-lcode-backup.ps1 -Backup <上项路径> -Restore ../../work/yazi-clear-code-restore.git -Report ../../work/yazi-clear-code-restore.json`
+  退出 0：两个备份文件哈希一致，独立 mirror clone 和 git fsck --full --strict 通过；恢复分支等于实现提交，0.8.1 标签未变。
+- ../../work/yazi-clear-preservation.json：dev.8 EXE/ZIP 与旧交付哈希相同；0.8.1 EXE/标签相同、ZIP 保留（0.8.1 ZIP 本轮未重算哈希）。
+- `node platforms/windows/seal.mjs ../Lumen-Iced-0.9.0-dev.9-windows-x64 ../../work/yazi-clear-regression-final` 退出 0，
+  ../../work/yazi-clear-seal.log；新程序 ../Lumen-Iced-0.9.0-dev.9-windows-x64/Lumen-Iced.exe。
+- 同名 ZIP 为 231887451 字节，SHA256 `a5d46f2c2a4c03f9638c98166dd8b5af9ddc2f3b5db68671eca6bd714a62b379`。
+  `../../work/verify-editor-archive.ps1 -Archive ../Lumen-Iced-0.9.0-dev.9-windows-x64.zip -Report ../../work/yazi-clear-archive-verification.json`
+  退出 0：9509 个载荷逐项通过 SHA256，额外文件 0。包内 test-evidence 含本轮最终截图与回归记录。
+- 最终文档 checkpoint、iced-v0.9.0-dev.9 标签、完整源码备份/独立恢复与清洁工作树的核验索引：
+  ../../work/yazi-clear-final-identity.json；备份详情 yazi-clear-final-backup.json，恢复详情 yazi-clear-final-restore.json。
+  索引通过实际 Git/文件/哈希断言生成，不依赖自引用提交号；以文件中的实测字段为准。
+- 本轮未推送 GitHub。物理键鼠/IME、用户原始论文、自定义 Yazi 插件、Linux/macOS 未验证；没有声称完整上游类型检查通过。
 
 ## 历史：dev.8 OpenCode 配置共享与深色界面（S 系列）
 
