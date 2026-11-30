@@ -25,16 +25,37 @@
 - ../../work/altf-adapter/result.json：真实 OpenTUI 组件 70 pass/0 fail、限定类型检查通过；工具进程
   SHA256 a721ece73ddc82319437af6eb8dd5f95d1744e21af5aafac1fe4b744db72e247。
 - ../../work/altf-corpus/result.json：最终 helper 的 36/36 公式语料通过（重新运行，未沿用旧 helper 的结果）。
-- 既有 GUI 和统一 verify 待最终结果。
+- ../../work/altf-regression/result.json：134 项既有 GUI 回归通过，failure=null，退出 0。
+  最终 EXE SHA256 31da7d3c306192976f5cfc24e9c9f76d8d7d24268c9d3ece7aab813a9e410360。
+- platforms/windows/verify.mjs 退出 0：120 项 Rust、Clippy、60 次真实 Shell 启动/首次输入/清理、Lua/LazyVim 验证通过。
+  ../../work/altf-regression/verification.json、verification.log 和 ../../work/altf-verify.log 记录完整结果。
+  opencodePane=true、20 项 Lcode 检查、70 次适配器测试、36 组公式；旧 Companion/Native 模式未执行。
+- exit-latency.json：Shell split 82.5806 ms、float 65.4239 ms、last 71.6552 ms；Lcode /exit 1739 ms（含采样等待）。
+  这些数值不是 Alt+F 响应延迟基准；Alt+F 是同步切换可见性，不等待子进程结束。
+- 最终源码指纹 de85bed29eef616ce9653f4850d743dc0564d52fa804dcc3013c4bd9657940e9；上游 OpenCode 及适配器源码本轮未改动。
 
 ## A3 — 发行物和旧版
 
 - ../../work/altf-preserved.json 核对 dev.6 标签、EXE 和 ZIP 与上一轮 final-identity 相同，0.8.1 标签未变。
-- 新发行物与逐项 ZIP 核验待完成。
+- platforms/windows/package.mjs 和 seal.mjs 均退出 0，记录 ../../work/altf-package.log、altf-seal.log。
+- 新目录 ../Lumen-Iced-0.9.0-dev.7-windows-x64，启动文件 Lumen-Iced.exe（SHA256 见 A2）。
+- ZIP ../Lumen-Iced-0.9.0-dev.7-windows-x64.zip，227005791 字节；SHA256
+  d9b4f5269c2798cdb6bb5a21992c576aea22c2a76d100fefc79af4973e00a5ff，同名 .sha256 文件记录相同值。
+- ../../work/verify-editor-archive.ps1 退出 0，9466 个载荷文件逐项哈希相同，额外文件 0；
+  报告 ../../work/altf-archive-verification.json。包内 test-evidence 包含最终验证、GUI 截图和本轮失败/修复测试日志。
 
 ## A4 — 源码版本和备份
 
-待本地提交与独立恢复验证；未推送 GitHub。
+- 代码提交 819dee901a0a6b48cc57afb7883dc5de7d11c9af，源码树 6eb50d32c76a685a70add6f8d17233d073bb2797，分支 feature/pane-opencode-tui。
+- node tools/backup-source.mjs HEAD 退出 0；源码 ZIP 与全引用 Git bundle 备份目录
+  ../backups/Lumen-source-819dee901a0a-2026-11-30T11-55-19-275Z。
+- source.zip SHA256 0729555bcd133a555994e5bbf7d6d05cfeaa7b5603eb04eeae7630e2c06a5bde；
+  bundle SHA256 444dda75c81f1a9624f9dcacebc37350fa79dfddcf0c5cd4b66491f7d09071b3。
+- ../../work/verify-lcode-backup.ps1 独立 mirror 恢复与 git fsck --full --strict 通过，恢复分支等于上述提交，
+  0.8.1 标签未变，文件哈希相同；报告 ../../work/altf-code-backup-verification.json。
+- 最终文档 checkpoint/iced-v0.9.0-dev.7 标签/完整文档 bundle 的独立恢复报告与干净工作区状态，
+  统一索引于 ../../work/altf-final-identity.json。实现与文档提交分开记录，文档补充不改变源指纹或运行包。
+未推送 GitHub；源码 bundle 不包括运行资产。
 
 ---
 

@@ -1,7 +1,8 @@
 # HANDOFF — Windows Alt+F 修复
 
 2026-11-30，0.9.0-dev.7，feature/pane-opencode-tui。
-当前：2 项新增单测、release 构建和 36 组公式 worker 语料通过；GUI、封包、源码备份按 STATUS/EVIDENCE A 系列推进。
+当前：120 项 Rust、134 项 GUI、20 项 Lcode、70 次组件检查及 36 组公式语料通过；dev.7 ZIP 的 9466 个载荷逐项核验通过。
+源码实现已提交并独立恢复验证；最终文档、版本标签、完整备份与干净 Git 状态索引见 ../../work/altf-final-identity.json。
 不要使用下方保留的 dev.6 Q 系列历史结果代替 dev.7 验收。
 
 ## 实现和遗留项
@@ -17,7 +18,7 @@
 ## 下一步和可直接执行的提示词
 
 > 在 C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal 继续。
-> 先读 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md，检查 git status、分支和标签；仅按 A 系列判断 dev.7 完成情况。
+> 先读 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md，检查 git status、分支和标签；按 A 系列和 final-identity.json 核对 dev.7 交付。当前任务已完成，后续新改动须重新选择相应验证。
 > 用户反馈 Alt+F 无法收起浮窗；App::key 和 ToggleFloats 已修复，按上述行为维护，不把收起变成终止进程。
 > 本轮程序目录 ../Lumen-Iced-0.9.0-dev.7-windows-x64，GUI 证据 ../../work/altf-lcode 和 ../../work/altf-regression，
 > 适配器 ../../work/altf-adapter，公式语料 ../../work/altf-corpus；查看实际 result.json/verification.json，不以进程启动当作通过。
@@ -29,7 +30,7 @@
 > Bun 1.4.4 路径 ../../work/bun144/bun-windows-x64；本轮未修改/重建上游 OpenCode，只更新本仓库原生程序。
 > 所有验收通过后 seal，使用 ../../work/verify-editor-archive.ps1 核验 ZIP；本地 Git 提交和源码 bundle 独立记录。
 > 保留 dev.6 r5 和 Windows 0.8.1 所有文件/标签，不覆盖用户配置和论文。本轮没有 GitHub 推送要求。
-> 版本和备份如已完成见 A4 与 ../../work/altf-final-identity.json；若出现新的未提交文件，先确认来源，不执行 reset/clean。
+> 版本和备份记录见 A4 与 ../../work/altf-final-identity.json；若出现新的未提交文件，先确认来源，不执行 reset/clean。
 
 ## 仓库外资产
 
