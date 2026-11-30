@@ -83,5 +83,14 @@
 - `../../work/verify-editor-archive.ps1 -Archive ../Lumen-Iced-0.9.0-dev.6-windows-x64-r5.zip -Report ../../work/lcode-quality-archive-verification.json`
   退出 0：9464 个载荷文件逐一通过 SHA256，额外文件 0。包内 `test-evidence` 包含 GUI、组件、语料、完整 verify 和 r4/r5 同一性记录。
 - 封包后再次核验旧标签与 3 个旧发行文件，仍未变化，报告 `../../work/lcode-quality-preserved-final.json`。
-- 本地源码 checkpoint 与 bundle 恢复核验尚待完成。
+- 实现提交 `cb1c5355837d8c40dfc7c12ca8e9a4081af249bd`（分支 `feature/pane-opencode-tui`）；源码树 `a827a9c2f82ca94041e5310b8a26e8bc97e2a33f`。
+- `node tools/backup-source.mjs HEAD` 退出 0，源码备份
+  `../backups/Lumen-source-cb1c5355837d-2026-11-30T09-40-30-625Z`。
+  `lumen-terminal.bundle` SHA256 `5b8c21dc57cdcb5c2665342d72100c4d099ea64f4d0bac7b6be30903656e261f`；
+  `source.zip` SHA256 `317156a76906cc8bc8ec9962abe190aa201aaba5539f101034d1b017e3b19626`。
+- `../../work/verify-lcode-backup.ps1 -Backup <上述备份> -Restore ../../work/lcode-quality-restore.git -Report ../../work/lcode-quality-backup-verification.json`
+  退出 0：两个文件哈希一致，独立 mirror clone 与 `git fsck --full --strict` 通过，恢复分支等于上述提交，0.8.1 标签保持不变。
+- 完整文档 checkpoint 的最终提交/树/`iced-v0.9.0-dev.6` 标签，以及其独立 bundle 恢复报告，统一索引于
+  `../../work/lcode-quality-final-identity.json`；实现提交和文档提交分开记录，不用自引用提交哈希。
+  文档补充不改变 Q4 中的生产源指纹、可执行文件或封包哈希。
 未进行 GitHub 推送；本地提交/源码 bundle 不能代表远端发布或运行资产上传。
