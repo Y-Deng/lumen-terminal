@@ -24,7 +24,12 @@
 
 ## M4 — 本次提交、推送及最终恢复
 
-正在准备；未在本条提前声明 GitHub 上传完成。完成后记录固定检查点、独立远端克隆及最终本地备份。
+- 交接提交 `24b2024d8d78d863e072dca97b723b2b817737c9`，tree=`3744a2b1460c793fd6c4f828af643988abca73f7`；注释标签 `macos-dev-base-2026-12-01` 固定于该提交。本次 diff 只有 8 份 Markdown 文档，未改变 Rust/Lua/TypeScript、Cargo 锁文件或工作流。
+- `git push --atomic --set-upstream origin refs/heads/feature/macos-dev:refs/heads/feature/macos-dev refs/heads/fix/lcode-alt-n:refs/heads/fix/lcode-alt-n refs/tags/iced-v0.9.0-dev.12 refs/tags/iced-v0.9.0-dev.13 refs/tags/iced-v0.9.0-dev.14 refs/tags/iced-v0.9.0-dev.15 refs/tags/macos-dev-base-2026-12-01` exit0（使用 M1 的原生 SSH 配置），日志 ../../work/macos-transfer-push.log。原 fix/lcode-alt-n 分支为 d7fc35c，历史提交全部随分支上传；没有强推或发布二进制附件。
+- `node ../../work/verify-macos-transfer.mjs remote HEAD ../../work/macos-transfer-github-checkpoint.git feature/macos-dev ../../work/macos-transfer-github-checkpoint.json` exit0：全新 GitHub mirror 克隆、fsck --full --strict、检查点提交和源码树相等；dev.12/13/14/15 指向 65c634d/6ff4244/57b91d6/4648c8e；0.8.1 仍为 a0b15ef；远端 main/deprecated-tauri 与 M1 相同。此为源码备份验证，不是 Mac 构建/GUI 通过。
+- `node tools/backup-source.mjs HEAD` 及独立恢复脚本均 exit0：../backups/Lumen-source-24b2024d8d78-2026-12-01T12-50-58-229Z；bundle SHA256=e50de1428c1a79f486677ca65684cfaacb893ce2448095f16d8298cb7cbbbefa，source.zip SHA256=355e7a75939aa31ecf7ae4256e5de899af6c685b1ae14c90a6c942293da8fc89。恢复记录 ../../work/macos-transfer-checkpoint-restore.json。
+- 检查点提交后 git status --short 为空。之后补记本段证据的纯文档提交不移动固定标签；最终 HEAD、远端核验及补充源码备份以本机 ../../work/macos-transfer-final-identity.json 为准。该身份记录不属于 Mac 构建依赖；完整备份和验证过的固定检查点已由上述记录定位。
+- 上传后的 GitHub Actions 不属于本次验收完成声明；即使 CI 编译通过，也不能替代实际 Mac 桌面、运行时和签名验证。
 
 ## 历史：Windows dev.15 Alt+N 任务（以下“不推送”仅描述当时任务）
 
