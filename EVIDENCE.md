@@ -51,6 +51,13 @@
 - ../../work/verify-editor-archive.ps1 -Archive ZIP -Report ../../work/lcode-fix-archive-verification.json：exit0，9579个载荷文件逐一哈希匹配，extraFiles=0。
 - 升级必须从新目录启动并重新打开Neovim/Lcode；旧运行窗口不会自动更新。候选目录保留为中间输入，不能冒充最终封包。
 
+## F7 — 本地提交、标签和独立恢复备份
+
+- 分支fix/lcode-tabs-and-discovery；修复提交6ff4244d3c7defe974124440b9223daf394fafa8，tree=241bf1edad5251b04d6cd72f5934d1d5584d9a82；本地注释标签iced-v0.9.0-dev.13指向该提交。旧标签未移动。本轮没有GitHub推送。
+- node tools/backup-source.mjs HEAD：exit0，../backups/Lumen-source-6ff4244d3c7d-2026-12-01T07-55-56-645Z。source.zip SHA256=68049f45b2fca9dfa93bf5ccf90f866d1dca5cd45b5eecafaa2026794318b29b；lumen-terminal.bundle SHA256=4f206129302c67d20365892317224fadc75cafd2cadab143fbe04213261a7672。
+- ../../work/verify-lcode-fix-backup.ps1：exit0。两文件哈希重算一致；独立git clone --mirror到../../work/lcode-fix-source-restore.git，git fsck --full --strict通过，修复分支/发行标签读回同一提交，0.8.1/dev.12标签不变。报告lcode-fix-source-restore.json。
+- 该备份包含源码和Git历史，不包含运行资产；资产身份见F6。后续纯文档提交和额外备份的实际HEAD/恢复身份在../../work/lcode-fix-final-identity.json记录，发行标签不移动。最终git状态也在那里记录，未提交/未跟踪文件不得从旧聊天推断。
+
 ## 历史记录（以下不是 dev.13 本轮结果）
 
 # EVIDENCE — Neovim 与 Lcode 联动
