@@ -36,7 +36,7 @@ dependency installation or the whole upstream monorepo typecheck as passed.
 From the prepared upstream root, with Bun 1.4.4 first in PATH:
 
 ```powershell
-$env:OPENCODE_VERSION='2.4.3-lumen.5'
+$env:OPENCODE_VERSION='2.4.3-lumen.6'
 $env:OPENCODE_CHANNEL='latest'
 $env:OPENCODE_TARGET='windows-x64'
 bun --tsconfig-override ./lumen.tsconfig.json packages/cli/script/build.ts --single --skip-install --skip-web-ui --outdir=lumen-dist

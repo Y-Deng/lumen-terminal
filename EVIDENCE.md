@@ -1,3 +1,33 @@
+# EVIDENCE — GitHub 源码备份与 Mac 交接
+
+2026-12-01，Asia/Shanghai；Windows x64，本次没有 Mac 执行环境。M 系列是本轮核验；下方 K/I 等为历史，除明确写明重算哈希外未重新运行。
+
+## M1 — 起点与远端
+
+- 起点 fix/lcode-alt-n，HEAD d7fc35ca87bcfe12d4445338216461c242a6febd，git status 干净。新建 feature/macos-dev，无应用代码修改。
+- GitHub 连接器核验 Y-Deng/lumen-terminal：private，default_branch=main，有 push 权限。使用 Windows 原生 OpenSSH 后 ls-remote/fetch 均 exit0。
+- 远端 main=6f9a1e6b60176057c2a447cf009f857d6695bdb2，deprecated-tauri=9a3a172cc64a9f8c9887d676355b9e6095139f1a，均保留。fix/display-clarity=157bdab85634e6ac8fea0bb25123e378d8362fd6，本地起点领先其 9 个提交，dev.12–15 标签尚未上传。
+- 首次用 GIT_SSH_COMMAND='ssh -o ...'，Git for Windows 的 sh.exe 报 NtCreateDirectoryObject 0xC0000022，exit1；改用 GIT_SSH=C:/Windows/System32/OpenSSH/ssh.exe、GIT_SSH_VARIANT=ssh 和 git -c core.sshCommand=C:/Windows/System32/OpenSSH/ssh.exe 后成功。不是 GitHub 登录失败，未输出凭据。
+
+## M2 — 修改前源码备份及旧包身份
+
+- node tools/backup-source.mjs HEAD exit0：../backups/Lumen-source-d7fc35ca87bc-2026-12-01T12-46-19-814Z；源码 ZIP SHA256=46d2baa7a17c36800e3d00d23d08e2c621a38f53d41cc691952c1edee1de234d，bundle SHA256=7948559d4661cb32fead4b774ff3fe8d1112f45c92809c9ad95e6ae5affe2d0e。
+- node ../../work/verify-macos-transfer.mjs backup ../../work/macos-source-baseline-backup.json ../../work/macos-transfer-baseline-restore.git fix/lcode-alt-n ../../work/macos-transfer-baseline-restore.json exit0：独立 clone --mirror、fsck --full --strict、分支和稳定/当前标签匹配；源码 ZIP/bundle 哈希通过。脚本/恢复镜像为本地辅助文件，不是 Mac 必需源码。
+- 本次重算 Windows 0.8.1 EXE=16edb23cd5f90d3b5c5e3e2ff03e2c097c5bc1418b0ac9cac470c6012e47272c，dev.15 EXE=1bc0b45f0b84aaab8d06368b4474ad39f650d59f3cb5a7bb921062da6a68fb99，dev.15 ZIP=5fb83350cec8a19747763cdf30b55349c9399e1b3cfeff5eecf60b4639c4192e，与历史一致。记录 ../../work/macos-transfer-preserved.json。只证明资产身份未变，不是重新 GUI 验收。
+
+## M3 — 本轮检查范围
+
+- 设置 RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true 后 node tools/check-architecture.mjs exit0，日志 ../../work/macos-transfer-architecture.log；五包依赖、轻量契约、核心无 GUI/GPU 和无旧代码导入检查通过。
+- node --test tools/opencode/patches.test.mjs exit0，2/2 通过，日志 ../../work/macos-transfer-patches.log。只覆盖补丁失败路径，不是完整 Lcode/上游测试。
+- 已读取 K3 对应 verification.json 及最终身份记录；本轮未重跑编译、完整 Windows GUI、Mac/Linux、物理键鼠/IME 或真实模型账户。
+- macOS 源码检查：crates/lumen-platform/src/macos/mod.rs 的 PDF 函数明确返回未实现错误；platforms/macos 只有 README，没有已验证的运行时组装/签名入口。
+
+## M4 — 本次提交、推送及最终恢复
+
+正在准备；未在本条提前声明 GitHub 上传完成。完成后记录固定检查点、独立远端克隆及最终本地备份。
+
+## 历史：Windows dev.15 Alt+N 任务（以下“不推送”仅描述当时任务）
+
 # EVIDENCE — Lcode Alt+N 新建终端
 
 2026-12-01，Asia/Shanghai；fix/lcode-alt-n；Windows x64、Rust1.91.1、Node24.19.0、Bun1.4.4。相对路径基于仓库；K为本轮，I/F等为历史。

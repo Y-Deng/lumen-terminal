@@ -1,24 +1,43 @@
-# HANDOFF — Lcode Alt+N 新建终端
+# HANDOFF — 在另一台 Mac 继续 Lumen 开发
 
-2026-12-01；fix/lcode-alt-n；目标Windows 0.9.0-dev.15。先查STATUS与EVIDENCE的K系列，I等历史不替代本轮验收。
+2026-12-01，Asia/Shanghai。私有仓库 https://github.com/Y-Deng/lumen-terminal，最新入口 feature/macos-dev，固定起点标签 macos-dev-base-2026-12-01；源码基于 Windows dev.15，不是可交付的 Mac 版本。上传/备份核验见 EVIDENCE M 系列。
 
-## 实现与边界
+## 从新机器开始
 
-apps/lumen-desktop/src/app.rs将Alt+N移至capture_keys判断前，位于设置/关闭确认处理之后，拒绝Ctrl/Logo修饰，清除模式后调用现有NewPane。Workspace::insert决定平铺/浮窗；不改变普通Lcode快捷键、原进程或渲染。
+```sh
+git clone --branch feature/macos-dev git@github.com:Y-Deng/lumen-terminal.git
+cd lumen-terminal
+git status --short
+git log -3 --oneline
+git switch -c feature/macos-runtime
+```
 
-新增2项Rust单测；acceptance/lcode_alt_n.rs在真实Lcode未发送草稿状态分别新建平铺/浮动shell，执行echo、exit，核对原草稿/进程恢复。标准Lcode流程增加5项检查；inline专项也经过该流程。verify/seal要求两种服务路径均有Alt+N证据。
+没有配置 GitHub SSH 时可使用 HTTPS 地址和本机凭据管理器，不要把 Token 写进 URL/聊天。这里显式指定分支：main 尚未合入最近的 Windows 迭代。
 
-## 下一步与遗留
+安装 Xcode Command Line Tools、Rust/rustup、Node 22+。使用仓库锁定的 Rust 1.91.1，记录 sw_vers、uname -m、rustc -Vv 和 node --version，再按 [macOS 入口](platforms/macos/README.md) 执行检查/构建。不要照抄 Windows 的离线/TEMP/CARGO_TARGET_DIR 设置。
 
-构建/最终验证通过：Lcode两路径各34、inline20、GUI138、Rust131、Clippy/Lua/LazyVim。seal和ZIP逐文件9601项核验已通过（K4）；运行包已完成。旧包已保留；功能提交4648c8ed09e884c6d2b83687802543c51f23669a、标签iced-v0.9.0-dev.15及源码备份已保存并独立恢复/fsck通过（K5）。本轮已完成，后续按新反馈继续。没有GitHub推送授权；物理按键与跨平台仍另行验收。
+## 下一步优先顺序
 
-## 可直接执行的启动提示词
+1. 在实际 Mac 重跑当前工作区 check/test/Clippy，保存日志；先修目标平台编译问题。
+2. 组装与 arm64/x86_64 匹配的开发运行时，验证 Shell、分屏、浮窗和退出；当前底层会检查内置 nvim/yazi 启动器，只有 GUI 二进制不足以完整启动。
+3. 接入 Neovim/Yazi 原生文件和 Lua 动态扩展，验证公式、图片、缩放/折行/滚动及清理；接入 Lcode 时使用固定上游和共享配置，不改系统 OpenCode。
+4. 实现 macOS PDF 与后台子进程清理，再完善 .app、签名公证和真实输入验收。
+5. 架构审查的输入路由、启动层、媒体服务、适配器状态/契约、验收清单拆分仍未实施。可独立小步开展，不与整个平台移植混成一次大改。
 
-> 在 C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal 接手；先读四文档、git status --short、branch --show-current、log -3。当前fix/lcode-alt-n；开发0.9.0-dev.15，起点84f99c5；不要改用户真实OpenCode配置/服务、论文或已有窗口。
-> PowerShell设RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_INCREMENTAL=0、CARGO_TARGET_DIR=(Resolve-Path native/target).Path、TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path。Bun ../../work/bun144/bun-windows-x64/bun.exe，Node24.19.0，Rust1.91.1。
-> 本轮仅改桌面键路由/提示与验收，不改OpenCode生产适配层。复用固定上游../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114/packages/cli/lumen-inline-dist-r2/cli-windows-x64/bin/opencode.exe，2.4.3-lumen.6；provenance ../../work/lcode-inline-notices-r1。不得改历史包/标签。
-> 证据前缀../../work/lcode-alt-n-*：before-r2旧代码exit101；unit-r2新增2项exit0。build-r2最终exit0；own首轮11项后失败（小浮窗草稿开头滚出视口），验收恢复全尺寸后再核对两端。最终own-r2/shared-r2（各34）、inline-r2（20）、gui-r2（138）、clarity-r2（4）、verify（131 Rust与其他回归）已exit0，结果见K3。标准lcode-smoke预期34项，LUMEN_LCODE_INLINE_CHECK=1专项20项；正常验收取消该变量。只使用隔离XDG/Temp与本机provider。
-> 正式新目录../Lumen-Iced-0.9.0-dev.15-windows-x64-r2由platforms/windows/package.mjs生成，输入seed0.8.1、native/target/release/lumen-iced.exe、../../work/iced03-plugins和上述skin/notices。禁止覆盖已有发行目录。
-> 完整verify需LUMEN_LCODE_EVIDENCE、LUMEN_LCODE_SHARED_EVIDENCE、LUMEN_LCODE_ADAPTER_EVIDENCE、LUMEN_RICH_EVIDENCE、LUMEN_CLARITY_EVIDENCE、LUMEN_INLINE_EVIDENCE指向当前且哈希匹配的证据；参数最终EXE/运行时/GUI目录。seal后用../../work/verify-editor-archive.ps1核验所有ZIP载荷。四文档已记录完成结果；本地提交/标签/备份及独立恢复已完成，最终纯文档HEAD和补充备份见lcode-alt-n-final-identity.json。本轮不推送GitHub。
+## 实现所有权与遗留限制
 
-> 最终EXE SHA256=1bc0b45f0b84aaab8d06368b4474ad39f650d59f3cb5a7bb921062da6a68fb99；ZIP SHA256=5fb83350cec8a19747763cdf30b55349c9399e1b3cfeff5eecf60b4639c4192e。源码/提交/标签/本地备份最终身份见../../work/lcode-alt-n-final-identity.json，不覆盖旧包。
+五个 Cargo 包共用一个 Cargo.lock。界面在 apps/lumen-desktop；VT、Kitty/SIXEL、锚点/布局在 lumen-core；媒体/公式在 lumen-media；OS 能力在 lumen-platform/src/macos 与 unix；轻量契约在 lumen-protocol。Lua/TypeScript 集成继续共享，不复制 Windows 核心。
+
+Neovim 负责源码展开、extmarks 和行高；终端负责锚点定位和绘制。Lcode 保留上游 TUI，正文用原生字符、公式用测量后的图片；并非独立聊天客户端。保留 Kitty/SIXEL 不同清理语义和旧协议兼容。
+
+历史 Windows 验证见 EVIDENCE K1–K5。本次没有 Mac 主机执行结果。开发运行时下载/组装尚未有一键 Mac 脚本；Lcode 干净依赖安装及 macOS 上游编译也未验收。原 Windows 工作目录、依赖缓存、运行包和截图不在 GitHub 源码中。
+
+## 下一位 Agent 可直接使用的启动提示词
+
+> 在当前克隆的 Y-Deng/lumen-terminal 仓库开发 macOS 版本。先读 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md、platforms/macos/README.md 和 docs/ARCHITECTURE.md，检查 git status、分支与提交。最新交接基于 feature/macos-dev / macos-dev-base-2026-12-01，功能代码为 Windows 0.9.0-dev.15；不要从较旧 main 开始，不把 Windows 或旧 CI 结果称为当前 Mac 验证。创建/复用 feature/macos-* 分支，不覆盖发行标签和旧运行物。
+>
+> 先确认 Mac 架构、Xcode 命令行工具、Rust 1.91.1、Node 22+，实际执行锁文件约束下的检查、测试和构建，记录退出码。Rust 编译与完整 GUI 启动分别验收。只能使用目标系统/架构的 Neovim、Yazi、Lua 扩展和 OpenCode 二进制；Mac 运行时组装、PDF 后端及稳健子进程清理仍待实现。不要改用户系统 Neovim/OpenCode 配置、凭据或已有服务，用隔离状态测试。
+>
+> 保留 Iced 和同一套核心，macOS 差异落在 lumen-platform/src/macos 和 platforms/macos，POSIX 通用代码放 unix。先达到基础终端和分屏/浮窗可用，再验证 Neovim 公式/图片和 Lcode 同位置富媒体；补全 PDF、Retina/Metal、中文 IME、剪贴板、快捷键、滚动/退出清理，最后打包。上一轮解耦仅为建议；若实施，单独提交并保持协议兼容。
+>
+> 持续更新四份文档，明确实现、通过、失败、阻塞和未验证。以真实失败重现和运行结果支持结论；不把构建成功当作桌面功能通过。未经新要求不发布稳定版、不移动 Windows 0.8.1/dev.15 标签，不上传运行包或个人秘密。

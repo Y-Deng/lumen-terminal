@@ -1,7 +1,12 @@
 # Lumen — shared native terminal workspace
 
-**`main` 是 Windows、macOS 和 Linux 的共同开发起点。** 本分支
-`fix/lcode-alt-n` 开发 Windows `0.9.0-dev.15`：修复 Lcode 中 `Alt+N` 被捕获，
+**2026-12-01：在另一台 Mac 开发，请克隆 `feature/macos-dev` 分支。**
+这是基于最新 Windows `0.9.0-dev.15` 的源码交接起点，固定检查点为
+`macos-dev-base-2026-12-01`；`main` 仍是较早的共享工作区版本，尚未合入后续迭代。
+见 [Mac 开发启动](platforms/macos/README.md) 和 [交接提示词](HANDOFF.md)。
+**当前 macOS 版本未完成编译/桌面验证和运行包组装，没有已交付的 Mac 程序。**
+
+当前功能代码保留 `fix/lcode-alt-n` 的 Windows `0.9.0-dev.15`：修复 Lcode 中 `Alt+N` 被捕获，
 现在可直接新建平铺/浮动终端，保留原进程和草稿，无需先按 Ctrl+G。
 继续保留 dev.14：含行内公式的 Lcode 段落
 改用原生文字排版，仅公式使用高密度图片，按实际墨迹边界和基线预留高度。
