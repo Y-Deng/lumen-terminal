@@ -52,6 +52,13 @@
 - opencodeTui=false表示没有另跑独立官方TUI探测；自有与共享Lcode真实TUI均已测。Linux/macOS、真实模型账户及多显示器未验收。
 - node platforms/windows/seal.mjs FINAL_R2_RUNTIME ../../work/lcode-inline-gui-r2：exit0，日志lcode-inline-seal.log。../../work/verify-editor-archive.ps1 -Archive ZIP -Report ../../work/lcode-inline-archive-verification.json：exit0，9595载荷文件SHA256全部匹配，extraFiles=0。ZIP大小237112308字节，SHA256=67f32e59ed99a890373854620781d315e5d142527f2181023c04d2885aa714c9，另有.sha256文件。交付路径为 ../Lumen-Iced-0.9.0-dev.14-windows-x64-r2/Lumen-Iced.exe，无r2后缀目录和candidate为中间产物，不交付。
 
+## I7 — 本地版本控制与可恢复备份
+
+- 功能提交57b91d6dd8f78eb74fb975bb59ec4b1d4f4ba989，分支fix/lcode-inline-layout，tree=c335de33bc400f49fc75df272c9bd005088cb3d3。本地注释标签iced-v0.9.0-dev.14指向该提交；旧标签未移动，本轮未推送GitHub。
+- node tools/backup-source.mjs HEAD：exit0，../backups/Lumen-source-57b91d6dd8f7-2026-12-01T08-40-05-802Z。source.zip SHA256=0cc28ae0d163fbeb9f56a9b39b3bf3c2780395750f5f64f1878c793e0334b198；lumen-terminal.bundle SHA256=2088c1c14d18b4bba232946094689997c37ddaeb0e6cebb77783058f1a17d012。
+- ../../work/verify-lcode-inline-backup.ps1 -Backup BACKUP -Restore ../../work/lcode-inline-source-restore.git -Report ../../work/lcode-inline-source-restore.json：exit0，ZIP/bundle哈希重算一致，独立clone --mirror后fsck --full --strict通过，分支和dev.14标签恢复到相同提交，0.8.1/dev.13标签未变。
+- 源码备份不含运行资产；运行包已另行保留并核验（I6）。后续纯文档提交及补充备份的最终HEAD、恢复报告和实际工作区状态写入 ../../work/lcode-inline-final-identity.json；发行标签不移动。
+
 ## 历史记录（以下不是 dev.14 本轮结果）
 
 # EVIDENCE — Lcode 标签切换与浮窗选区联动修复

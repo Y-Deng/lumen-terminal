@@ -12,7 +12,7 @@
 
 ## 交付状态
 
-最终自有/共享路径各29项、配置6项、准确120/200%专项15项、四档清晰度已通过（I5）。最终138项Windows GUI、129项Rust、Clippy、Lua/LazyVim、60次Shell启动和退出延迟已通过（I6）；封包及9595个载荷文件哈希核验通过。正式目录为 ../Lumen-Iced-0.9.0-dev.14-windows-x64-r2；此前无r2后缀目录仅中间产物，未交付。
+最终自有/共享路径各29项、配置6项、准确120/200%专项15项、四档清晰度已通过（I5）。最终138项Windows GUI、129项Rust、Clippy、Lua/LazyVim、60次Shell启动和退出延迟已通过（I6）；封包及9595个载荷文件哈希核验通过。正式目录为 ../Lumen-Iced-0.9.0-dev.14-windows-x64-r2，ZIP同名加.zip。当前没有未完成的本轮开发/验证项。此前无r2后缀目录和candidate为中间产物，未交付。
 
 ## 阻塞、未实现和未验证
 
@@ -24,4 +24,4 @@
 
 ## 版本与备份
 
-功能和运行包已完成，本地提交/标签/源码备份正在保存；没有GitHub推送。包含上一轮英文/CJK拼写设置，未丢弃该改动。最终身份索引将记录于 ../../work/lcode-inline-final-identity.json。
+功能和运行包已完成；本地提交57b91d6dd8f78eb74fb975bb59ec4b1d4f4ba989、注释标签iced-v0.9.0-dev.14、源码ZIP及全引用bundle均已保存，独立恢复/fsck通过（I7）。没有GitHub推送。包含上一轮英文/CJK拼写设置，未丢弃该改动。后续纯文档提交、补充备份及工作区状态见 ../../work/lcode-inline-final-identity.json。
