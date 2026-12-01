@@ -1,6 +1,7 @@
 -- Neovim owns rendering requests, measured layout and source concealment.
 -- Lumen receives bounded private raster IDs, never LaTeX to interpret (protocol v3).
 local M = { generation = 0 }
+local display = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)), 'metrics.lua'))
 local cache, order, worker, epoch, callback = {}, {}, nil, 0, nil
 local next_slot = 0
 local CACHE_LIMIT, SLOT_COUNT, SLOT_BASE = 384, 480, 0xf0000
@@ -86,30 +87,30 @@ end
 -- All math rasters use an 18pt em at 1.5 pixels/pt (27px). Display them at
 -- one 18px logical em, regardless of their total bounding-box height.
 -- Reserve space for the measured image; never squeeze tall math into one row.
-M.scale = 2/3
-M.baseline = 15 -- Cascadia Mono 14px in a 20px terminal row.
+M.scale = display.math_raster_scale
+M.baseline = display.text_baseline
 -- Small descenders (e.g. D_g) can fit at the same em within one terminal row.
 -- Move at most three logical pixels, never shrink the font or crop the raster.
 function M.baseline_offset(result, scale)
   scale=scale or M.scale
-  if type(result.baseline)~="number" or result.height*scale>20 then return 0 end
+  if type(result.baseline)~="number" or result.height*scale>display.cell_height then return 0 end
   local top=M.baseline-result.baseline*scale
-  local offset=math.max(-top,math.min(0,20-top-result.height*scale))
+  local offset=math.max(-top,math.min(0,display.cell_height-top-result.height*scale))
   return math.abs(offset)<=3 and offset or 0
 end
 function M.measure(result, inline, minimum_rows, scale)
   scale = scale or M.scale
   local padding = inline and 2 or 6
-  local rows = math.max(minimum_rows or 1, math.ceil((result.height*scale+padding)/20))
+  local rows = math.max(minimum_rows or 1, math.ceil((result.height*scale+padding)/display.cell_height))
   local above = 0
   if inline and type(result.baseline)=="number" then
     local target=M.baseline+M.baseline_offset(result,scale)
-    above=math.max(0,math.ceil((result.baseline*scale-target)/20))
+    above=math.max(0,math.ceil((result.baseline*scale-target)/display.cell_height))
     -- LuaJIT ceil(-fraction) can return IEEE -0. JSON "-0" is not a u16.
     if above==0 then above=0 end
-    rows=math.max(minimum_rows or 1,math.ceil((target+(result.height-result.baseline)*scale-0.000001)/20))
+    rows=math.max(minimum_rows or 1,math.ceil((target+(result.height-result.baseline)*scale-0.000001)/display.cell_height))
   end
-  local columns = math.max(1, math.ceil((result.width*scale+padding)/9))
+  local columns = math.max(1, math.ceil((result.width*scale+padding)/display.cell_width))
   return rows, columns, above
 end
 function M.text(anchor, cols)

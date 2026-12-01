@@ -7,6 +7,7 @@ publish.workspace = true
 description = "GUI-independent terminal grid, graphics protocols and workspace model"
 
 [dependencies]
+lumen-protocol.workspace = true
 lumen-media.workspace = true
 alacritty_terminal.workspace = true
 serde.workspace = true

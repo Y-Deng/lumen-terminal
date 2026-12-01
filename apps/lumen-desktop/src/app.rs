@@ -56,7 +56,12 @@ mod tests {
                     true,
                 );
                 app.locked = locked;
-                app.panes.get_mut(&1).unwrap().core.application_keys = application;
+                app.panes
+                    .get_mut(&1)
+                    .unwrap()
+                    .core
+                    .presentation
+                    .capture_keys = application;
                 app.zoom = Some(1);
                 key(&mut app, "f", keyboard::Modifiers::ALT);
                 assert!(
@@ -66,7 +71,7 @@ mod tests {
                 assert!(app.zoom.is_none());
                 let float = app.focus().unwrap();
                 let core = &mut app.panes.get_mut(&float).unwrap().core;
-                core.application_keys = application;
+                core.presentation.capture_keys = application;
                 core.feed(b"SAVED_FLOAT");
                 app.zoom = Some(float);
                 key(&mut app, "f", keyboard::Modifiers::ALT);
@@ -109,7 +114,12 @@ mod tests {
             dir.path().join("layout.json"),
             true,
         );
-        app.panes.get_mut(&1).unwrap().core.application_keys = true;
+        app.panes
+            .get_mut(&1)
+            .unwrap()
+            .core
+            .presentation
+            .capture_keys = true;
         for modifier in [keyboard::Modifiers::CTRL, keyboard::Modifiers::LOGO] {
             key(&mut app, "f", keyboard::Modifiers::ALT | modifier);
             assert!(app.workspace().floats.is_empty());
@@ -978,7 +988,7 @@ impl App {
         let application_keys = self
             .focus()
             .and_then(|id| self.panes.get(&id))
-            .is_some_and(|p| p.core.application_keys);
+            .is_some_and(|p| p.core.presentation.capture_keys);
         if !(self.locked ^ application_keys) {
             if modifiers.control() && !modifiers.alt() {
                 match c.as_str() {
@@ -1298,7 +1308,7 @@ impl App {
         let application_keys = self
             .focus()
             .and_then(|id| self.panes.get(&id))
-            .is_some_and(|p| p.core.application_keys);
+            .is_some_and(|p| p.core.presentation.capture_keys);
         let mode = if self.locked ^ application_keys {
             "LOCKED".into()
         } else {
@@ -1488,7 +1498,7 @@ impl App {
         };
         let mut body = column![];
         if floating {
-            let title = if p.core.application_keys {
+            let title = if p.core.presentation.capture_keys {
                 "OpenCode".to_owned()
             } else if !p.core.title.trim().is_empty() {
                 p.core.title.clone()

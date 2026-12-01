@@ -1,6 +1,7 @@
+import {inputsFingerprint} from './opencode/inputs.mjs';
 // Record the built executable and ship upstream plus installed dependency notices.
 import {readFile,readdir,stat,mkdir,cp,writeFile} from 'node:fs/promises';
-import {resolve,join} from 'node:path';
+import {resolve,join,dirname} from 'node:path';
 import {createHash} from 'node:crypto';
 const [source,output]=process.argv.slice(2).map(p=>resolve(p));
 if(!output)throw Error('Usage: opencode-notices.mjs PINNED_UPSTREAM NEW_OUTPUT');
@@ -27,6 +28,7 @@ async function packages(dir){
 }
 await packages(join(source,'node_modules'));
 await writeFile(join(output,'npm-inventory.json'),JSON.stringify({scope:'Installed build dependency superset; includes development packages, not a runtime reachability claim',packages:inventory},null,2));
-const executable=join(source,'packages/cli/lumen-dist/cli-windows-x64/bin/opencode.exe');
-await writeFile(join(output,'build.json'),JSON.stringify({upstream:'anomalyco/opencode',version:'2.4.3-lumen.3',channel:'latest',commit:'4e517ca4987fd57daffef1b47dd16c31c165b114',sourceArchiveSha256:'61455037b4841ae09b28ffaa5d7e116d8aed9d17cd2e3cedc0013e0ef03312e5',bun:'1.4.4',platform:'windows-x64',executableSha256:await sha(executable),adapterSha256:await sha(join(root,'integrations/opencode/lumen-markdown.ts')),prepareSha256:await sha(join(root,'tools/prepare-opencode.mjs')),lockSha256:await sha(join(root,'integrations/opencode/build/pnpm-lock.yaml'))},null,2));
+const executable=process.argv[4]?resolve(process.argv[4]):join(source,'packages/cli/lumen-dist/cli-windows-x64/bin/opencode.exe');
+const version=JSON.parse(await readFile(join(dirname(executable),'../package.json'),'utf8')).version;
+await writeFile(join(output,'build.json'),JSON.stringify({inputsSha256:await inputsFingerprint(),upstream:'anomalyco/opencode',version,channel:'latest',commit:'4e517ca4987fd57daffef1b47dd16c31c165b114',sourceArchiveSha256:'61455037b4841ae09b28ffaa5d7e116d8aed9d17cd2e3cedc0013e0ef03312e5',bun:'1.4.4',platform:'windows-x64',executableSha256:await sha(executable),adapterSha256:await sha(join(root,'integrations/opencode/lumen-markdown.ts')),prepareSha256:await sha(join(root,'tools/prepare-opencode.mjs')),lockSha256:await sha(join(root,'integrations/opencode/build/pnpm-lock.yaml'))},null,2));
 console.log(JSON.stringify({output,dependencies:inventory.length}));

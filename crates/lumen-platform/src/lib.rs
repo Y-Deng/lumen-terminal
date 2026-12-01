@@ -4,7 +4,6 @@ pub mod fonts;
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
-pub mod opencode;
 pub mod paths;
 pub mod session;
 mod shell;

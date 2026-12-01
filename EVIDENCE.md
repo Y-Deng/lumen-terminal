@@ -1,3 +1,80 @@
+# EVIDENCE — 显示与应用适配边界收敛
+
+本轮 R 系列：2026-12-01，Asia/Shanghai；分支 refactor/render-boundaries，版本 0.9.0-dev.10。
+起点 21053772dafee3701d9dd791fcf5abe1b44f6146。以下路径相对项目根目录；历史 Y/S/A/Q 报告不代替本轮验证。
+环境实测：Windows NT 10.0.26200.0 x64；rustc/cargo 1.91.1；Node v24.19.0；Bun 1.4.4。
+
+## R1 — 实现与边界
+
+- integrations/display-metrics.json 为单一显示契约，lumen-protocol/build.rs 生成 Rust 常量，Neovim metrics.lua 和 Lcode 读取/嵌入同一份数据。
+- lumen-core/preview_layout.rs 统一最终基线、缩放、平移、背景和裁剪矩形；Iced widget 仅转换类型和绘制。
+- presentation.rs 归一化通用控制消息和旧 OpenCode 标记；键位捕获与图片密度独立，退出 alternate screen、reset、stop 复位。
+- 原 opencode.rs 归档到 legacy/opencode-api/client.rs，仓库无活跃调用；两个常规旧 API 单测退出活跃集合，新增两个控制协议测试。124 是本轮实跑结果，非复用旧数字。
+- formula/legacy.rs 隔离 v1/v2 解码/排版，保留兼容；core 仍依赖媒体库，未宣称移除 Typst。
+- tools/opencode/{patches,patch-engine}.mjs 分组和验证补丁；打包/验证来源哈希包含导入的补丁模块与共享显示参数。
+
+## R2 — 实际命令和结果
+
+工作目录 outputs/lumen-terminal。Rust 命令环境：RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_INCREMENTAL=0、
+CARGO_TARGET_DIR 指向 native/target；TEMP/TMP 指向 ../../work/workspace-test-temp。
+
+| 命令/对象 | 本轮结果 | 日志/报告 |
+| --- | --- | --- |
+| cargo check --workspace --offline -j 4 | 退出 0 | ../../work/render-boundaries-check-initial.log |
+| cargo fmt --all --check；git diff --check | 通过（无格式错误；README 换行提示不影响退出） | 本轮命令输出 |
+| node tools/check-architecture.mjs | 退出 0；五包单向依赖、轻量契约、无 GUI 的布局核心 | ../../work/render-boundaries-architecture.log |
+| cargo test --locked --workspace --offline -j 4 | 退出 0；124 passed；完整 verify 再次通过 | ../../work/render-boundaries-unit.log |
+| cargo clippy --locked --workspace --all-targets --offline -j 4 -- -D warnings | 退出 0 | ../../work/render-boundaries-clippy.log |
+| cargo build --locked --workspace --release --offline -j 4 | 退出 0 | ../../work/render-boundaries-release.log |
+| node --test tools/opencode/patches.test.mjs | 退出 0；2 项，包含后置失配不写入 | ../../work/render-boundaries-patch-unit.log |
+| node tools/test-opencode-patches.mjs UPSTREAM ../../work/render-boundaries-patches | 退出 0；11 处补丁，真实 7 文件往返和幂等 | ../../work/render-boundaries-patches/result.json |
+| node tools/test-opencode.mjs … | 退出 0；70 次真实 OpenTUI 组件测试和限定范围类型检查 | ../../work/render-boundaries-adapter/result.json |
+| node tools/test-rich-quality.mjs … | 退出 0；36/36 公式 | ../../work/render-boundaries-corpus/result.json |
+| node platforms/windows/smoke.mjs EXE RUNTIME ../../work/render-boundaries-gui | 退出 0；138 GUI 检查 | ../../work/render-boundaries-gui/result.json |
+| node platforms/windows/lcode-smoke.mjs EXE RUNTIME ../../work/render-boundaries-lcode-r2 | 退出 0；22 检查，使用自有后台 | ../../work/render-boundaries-lcode-r2/result.json |
+| 同命令、evidence 为 render-boundaries-shared，附官方 CLI 参数 | 退出 0；22 检查、6 项配置共享，服务保留 | ../../work/render-boundaries-shared/config-parity.json |
+| node platforms/windows/verify.mjs EXE RUNTIME ../../work/render-boundaries-gui | 退出 0；Lua/LazyVim、60 次启动压力、协议/显示/退出回归 | ../../work/render-boundaries-gui/verification.json、verification.log |
+
+EXE=../Lumen-Iced-0.9.0-dev.10-windows-x64/Lumen-Iced.exe；RUNTIME 为其目录。
+UPSTREAM=../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114。
+OpenCode 2.4.3-lumen.4/latest 用 Bun 1.4.4 构建：从上游根执行 --tsconfig-override ./lumen.tsconfig.json
+packages/cli/script/build.ts --single --skip-install --skip-web-ui --outdir=lumen-refactor-dist；设置 OPENCODE_VERSION、OPENCODE_CHANNEL、OPENCODE_TARGET=windows-x64。
+已先检查输出路径位于该临时源目录且不存在，未覆盖旧构建目录。退出 0，日志 ../../work/render-boundaries-opencode-build.log。
+来源清单 ../../work/render-boundaries-notices/build.json；不等于干净机器依赖安装或整个上游类型检查通过。
+
+verify 设置 LUMEN_LCODE_EVIDENCE/LUMEN_LCODE_SHARED_EVIDENCE/LUMEN_LCODE_ADAPTER_EVIDENCE/LUMEN_RICH_EVIDENCE，
+分别指向上述 lcode-r2、shared、adapter、corpus 目录的绝对路径。
+verification 中 opencodePane=true 是当前 Lcode 路径；opencodeCompanion/opencodeNative=false 是已退休的旧实验，
+opencodeTui=false 表示未额外运行原版 CLI 专用可选探针，不代表 Lcode 窗口未测。
+三个独立 Shell 退出样本：split 60.3623 ms、float 49.4612 ms、last 49.7149 ms（exit-latency.json），不是统计性能保证。
+已查看截图 58-baseline-wrap-split.png、85-yazi-floating-text-clear.png，以及 lcode-r2/lcode-02-reply.png；基线、清理与原位置富媒体可见。
+
+## R3 — 运行产物与保留范围
+
+- 独立运行目录 ../Lumen-Iced-0.9.0-dev.10-windows-x64；EXE SHA256：c7a2a6c84ee7be5d70ffda6d5c54b1e63697d615991ac82f6388e68fc85256be。
+- seal.mjs 和 ../../work/verify-editor-archive.ps1 均退出 0；ZIP 9510 个载荷哈希全部一致、无额外文件。
+- ZIP：../Lumen-Iced-0.9.0-dev.10-windows-x64.zip；SHA256：316b33ebfa118aae511f9c6a9ffb1bff89e691ed51ff7e56d1f01d47efe04a12。
+- 报告 ../../work/render-boundaries-archive-verification.json，封包日志 ../../work/render-boundaries-seal.log。
+- 保留核验 ../../work/render-boundaries-preservation.json：0.8.1 EXE、dev.9 EXE/ZIP 哈希未变，0.8.1 与 dev.9 标签与修改前 bundle 一致。
+- 修改前完整 Git bundle 和源码 ZIP：../backups/Lumen-source-21053772dafe-2026-12-01T01-55-04-371Z；bundle verify 退出 0。
+- 当前实现的本地提交与独立恢复备份正在归档，最终补充实际结果；本轮未推送 GitHub。
+
+## R4 — 失败、解除条件和未验证
+
+- 首次 Lcode 测试 ../../work/render-boundaries-lcode/result.json：0 检查、stage 1 超时；测试脚本退出 1（应用本身退出 0，不作通过依据）。
+  私有日志 ../../work/render-boundaries-lcode-fixture/data/opencode/log/opencode.log 显示本机服务连接 EACCES；PTY 已返回 DSR。
+  申请并获得本会话网络权限后，同一个 EXE 和运行包在新目录 r2 中通过 22 项，未为该环境限制修改程序代码。
+- 未隔离的官方 CLI --version 探针因用户日志目录 PermissionDenied 未成功；组合命令未独立保存其退出码，不能据此声称通过。
+  后续 config-parity 在隔离目录中成功读取官方 2.4.3 和 skin 2.4.3-lumen.4，并通过共享验证。
+- 开发阶段系统 python.exe 别名不可执行（退出 1），改用已有 Node 完成文件处理；不依赖新增 Python 安装。
+- 不涉及真实模型账户、用户论文、任意第三方配置、物理键鼠/IME、Linux/macOS 桌面；这些未验证。
+- 未迁移 Neovim UI/RPC，未根治所有潜在布局竞态；上游退出 finalizer 兜底和 LaTeX 兼容限制保持。
+- 本轮没有运行整个 OpenCode 上游检查；旧报告中的依赖安装/整仓类型检查失败仍为历史结果。
+
+<!-- HISTORICAL-EVIDENCE -->
+
+# 以下为历史结果，本轮不以其代替验证
+
 # EVIDENCE — Yazi 预览残留修复
 
 ## Y1 — 真实复现、修复和核心测试

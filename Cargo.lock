@@ -2367,7 +2367,7 @@ checksum = "7f66e8d5d03f609abc3a39e6f08e4164ebf1447a732906d39eb9b99b7919ef39"
 
 [[package]]
 name = "lumen-core"
-version = "0.9.0-dev.9"
+version = "0.9.0-dev.10"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -2375,6 +2375,7 @@ dependencies = [
  "flate2",
  "image",
  "lumen-media",
+ "lumen-protocol",
  "mitex",
  "serde",
  "serde_json",
@@ -2384,7 +2385,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-iced"
-version = "0.9.0-dev.9"
+version = "0.9.0-dev.10"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -2394,6 +2395,7 @@ dependencies = [
  "lumen-core",
  "lumen-media",
  "lumen-platform",
+ "lumen-protocol",
  "serde",
  "serde_json",
  "tempfile",
@@ -2402,12 +2404,13 @@ dependencies = [
 
 [[package]]
 name = "lumen-media"
-version = "0.9.0-dev.9"
+version = "0.9.0-dev.10"
 dependencies = [
  "base64 0.22.1",
  "comemo",
  "image",
  "lumen-platform",
+ "lumen-protocol",
  "mitex",
  "serde",
  "serde_json",
@@ -2419,17 +2422,26 @@ dependencies = [
 
 [[package]]
 name = "lumen-platform"
-version = "0.9.0-dev.9"
+version = "0.9.0-dev.10"
 dependencies = [
  "fontdb",
  "image",
  "libc",
+ "lumen-protocol",
  "portable-pty",
  "serde_json",
  "tempfile",
  "ttf-parser",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "lumen-protocol"
+version = "0.9.0-dev.10"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

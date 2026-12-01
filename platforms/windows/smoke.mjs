@@ -9,7 +9,7 @@ if(!directory)throw Error('Usage: node platforms/windows/smoke.mjs EXE RUNTIME N
 if(await stat(directory).then(()=>true,()=>false))throw Error('Use a NEW test directory');
 const hash=createHash('sha256').update(await readFile(executable)).digest('hex');
 const runtimeHashes={};
-for(const file of ['bin/lumen-media.exe','bin/nvim.exe','integrations/nvim/bootstrap.lua','integrations/nvim/lumen.lua','integrations/nvim/media.lua','integrations/nvim/math.lua','integrations/nvim/windows.lua','integrations/nvim/tex.lua','integrations/nvim/lineheight.lua'])runtimeHashes[file]=createHash('sha256').update(await readFile(join(runtime,file))).digest('hex');
+for(const file of ['bin/lumen-media.exe','bin/nvim.exe','integrations/display-metrics.json','integrations/nvim/display.lua','integrations/nvim/metrics.lua','integrations/nvim/bootstrap.lua','integrations/nvim/lumen.lua','integrations/nvim/media.lua','integrations/nvim/math.lua','integrations/nvim/windows.lua','integrations/nvim/tex.lua','integrations/nvim/lineheight.lua'])runtimeHashes[file]=createHash('sha256').update(await readFile(join(runtime,file))).digest('hex');
 const result=spawnSync(executable,['--runtime-dir',runtime,'--self-test',directory],{windowsHide:true,encoding:'utf8',timeout:420000,maxBuffer:2*1024*1024});
 const report=JSON.parse(await readFile(join(directory,'result.json'),'utf8').catch(()=>{throw Error(`No report: ${result.error??result.stderr??result.status}`);}));
 report.executableSha256=hash;report.exitStatus=result.status;report.acceptanceMode='internal events + real PTY + wgpu screenshots; not OS keyboard/IME';

@@ -57,8 +57,9 @@ fn image_placement(im: &lumen_core::graphics::Picture) -> Option<(Rectangle, Rec
     ))
 }
 
-pub const CELL_W: f32 = 9.;
-pub const CELL_H: f32 = 20.;
+#[cfg(any(test, target_os = "windows"))]
+pub use lumen_protocol::TEXT_BASELINE;
+pub use lumen_protocol::{CELL_H, CELL_W};
 pub struct TerminalView<'a> {
     pub id: Id,
     pub core: &'a Core,
@@ -437,100 +438,35 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         draw_images(renderer, 2);
         if content.display_offset == 0 {
             for placement in self.core.formulas.placements(&self.core.term) {
-                let overlay = placement.overlay;
-                let i = &overlay.item;
-                let area = Rectangle {
-                    x: origin.x + placement.col as f32 * CELL_W,
-                    y: origin.y + placement.row as f32 * CELL_H,
-                    width: i.width as f32 * CELL_W,
-                    height: placement.height as f32 * CELL_H,
-                };
-                let slice = Rectangle {
-                    x: origin.x + placement.clip_col as f32 * CELL_W,
-                    y: area.y - placement.above as f32 * CELL_H,
-                    width: placement.clip_width as f32 * CELL_W,
-                    height: area.height + placement.above as f32 * CELL_H,
-                };
-                let Some(math_clip) = slice.intersection(&grid_clip) else {
+                let Some(geometry) = placement.geometry(
+                    lumen_core::preview_layout::Point {
+                        x: origin.x,
+                        y: origin.y,
+                    },
+                    model_rect(grid_clip),
+                ) else {
                     continue;
                 };
-                for math_clip in preview_clips(math_clip, origin, i.clips.as_deref()) {
-                    let raster = &overlay.raster;
-                    if i.kind == "image" && i.content_rows > 0 {
-                        let full_height = i.content_rows as f32 * CELL_H;
-                        let fit = ((area.width - 12.) / raster.width as f32)
-                            .min((full_height - 6.) / raster.height as f32);
-                        let scale = if i.viewer { fit * i.zoom } else { fit.min(1.) };
-                        if scale <= 0. {
-                            continue;
-                        }
-                        let w = raster.width as f32 * scale;
-                        let h = raster.height as f32 * scale;
-                        let x = area.x + 6. + (area.width - 12. - w).min(0.) * i.pan_x;
-                        let y = area.y - i.clip_top as f32 * CELL_H
-                            + 3.
-                            + (full_height - 6. - h).min(0.) * i.pan_y;
-                        renderer.with_layer(math_clip, |renderer| {
-                            renderer.fill_quad(
-                                renderer::Quad {
-                                    bounds: area,
-                                    ..Default::default()
-                                },
-                                crate::render_cache::color(overlay.background),
-                            );
-                            renderer.draw_image(
-                                image::Image::new(images.get(&raster.handle)),
-                                Rectangle {
-                                    x,
-                                    y,
-                                    width: w,
-                                    height: h,
-                                },
-                                math_clip,
-                            );
-                        });
-                        continue;
-                    }
-                    let Some(mut raster_bounds) = measured_preview_bounds(
-                        Rectangle {
-                            // A partial row reservation clips the image; it must not
-                            // change the font size or vertically re-center the fragment.
-                            height: if i.raster_scale.is_some() {
-                                i.height as f32 * CELL_H
-                            } else {
-                                area.height
-                            },
-                            ..area
-                        },
-                        Size::new(raster.width as f32, raster.height as f32),
-                        &i.kind,
-                        i.inline,
-                        i.raster_scale,
-                        i.baseline,
-                        i.baseline_offset,
-                    ) else {
-                        continue;
-                    };
-                    if i.align_left {
-                        raster_bounds.x = area.x + 6.;
-                    }
-                    renderer.with_layer(math_clip, |renderer| {
+                for clip in geometry.clips {
+                    let clip = iced_rect(clip);
+                    renderer.with_layer(clip, |renderer| {
                         renderer.fill_quad(
                             renderer::Quad {
-                                bounds: slice,
+                                bounds: iced_rect(geometry.background),
                                 ..Default::default()
                             },
-                            crate::render_cache::color(overlay.background),
+                            crate::render_cache::color(placement.overlay.background),
                         );
                         renderer.draw_image(
-                            image::Image::new(images.get(&raster.handle)),
-                            raster_bounds,
-                            math_clip,
+                            image::Image::new(images.get(&placement.overlay.raster.handle)),
+                            iced_rect(geometry.image),
+                            clip,
                         );
                     });
                 }
             }
         }
+
         if self.focused
             && content.display_offset == 0
             && content.cursor.shape != CursorShape::Hidden
@@ -603,9 +539,24 @@ impl<'a> From<TerminalView<'a>> for Element<'a, Message> {
     }
 }
 
-/// Position against Neovim's full text area, not the visible clip: clipping or
-/// scrolling must not recenter a raster. Inline slots and legacy images retain
-/// their original left alignment; a display equation includes its rendered tag.
+// Iced conversions only. All preview layout decisions live in lumen-core.
+fn model_rect(r: Rectangle) -> lumen_core::preview_layout::Rect {
+    lumen_core::preview_layout::Rect {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+    }
+}
+fn iced_rect(r: lumen_core::preview_layout::Rect) -> Rectangle {
+    Rectangle {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+    }
+}
+#[cfg(any(test, target_os = "windows"))]
 pub(crate) fn rich_preview_bounds(
     area: Rectangle,
     raster: Size,
@@ -613,34 +564,19 @@ pub(crate) fn rich_preview_bounds(
     inline: bool,
     raster_scale: Option<f32>,
 ) -> Option<Rectangle> {
-    if raster.width <= 0. || raster.height <= 0. {
-        return None;
-    }
-    let pad = if inline { 1. } else { 6. };
-    let scale =
-        ((area.width - pad * 2.) / raster.width).min(raster_scale.unwrap_or_else(|| {
-            ((area.height - if inline { 2. } else { 6. }) / raster.height).min(1.)
-        }));
-    if scale <= 0. {
-        return None;
-    }
-    let width = raster.width * scale;
-    let height = raster.height * scale;
-    Some(Rectangle {
-        x: area.x
-            + if kind == "math" && !inline {
-                (area.width - width) / 2.
-            } else {
-                pad
-            },
-        y: area.y + (area.height - height) / 2.,
-        width,
-        height,
-    })
+    lumen_core::preview_layout::rich_preview_bounds(
+        model_rect(area),
+        lumen_core::preview_layout::Size {
+            width: raster.width,
+            height: raster.height,
+        },
+        kind,
+        inline,
+        raster_scale,
+    )
+    .map(iced_rect)
 }
-
-/// Match the prose baseline, not the center of the allocated padding. Extending
-/// or clipping a reservation must never move or resize the glyphs.
+#[cfg(any(test, target_os = "windows"))]
 pub(crate) fn measured_preview_bounds(
     area: Rectangle,
     raster: Size,
@@ -650,37 +586,37 @@ pub(crate) fn measured_preview_bounds(
     baseline: Option<f32>,
     baseline_offset: f32,
 ) -> Option<Rectangle> {
-    let mut bounds = rich_preview_bounds(area, raster, kind, inline, raster_scale)?;
-    if inline && kind == "math" {
-        if let Some(baseline) = baseline {
-            bounds.y =
-                area.y + TEXT_BASELINE + baseline_offset - baseline * bounds.height / raster.height;
-        }
-    }
-    Some(bounds)
+    lumen_core::preview_layout::measured_preview_bounds(
+        model_rect(area),
+        lumen_core::preview_layout::Size {
+            width: raster.width,
+            height: raster.height,
+        },
+        kind,
+        inline,
+        raster_scale,
+        baseline,
+        baseline_offset,
+    )
+    .map(iced_rect)
 }
-
-pub(crate) const TEXT_BASELINE: f32 = 15.;
-
+#[cfg(test)]
 fn preview_clips(
     clip: Rectangle,
     origin: Point,
     regions: Option<&[crate::formula::ClipRect]>,
 ) -> Vec<Rectangle> {
-    let Some(regions) = regions else {
-        return vec![clip];
-    };
-    regions
-        .iter()
-        .filter_map(|r| {
-            clip.intersection(&Rectangle {
-                x: origin.x + r.col as f32 * CELL_W,
-                y: origin.y + r.row as f32 * CELL_H,
-                width: r.width as f32 * CELL_W,
-                height: r.height as f32 * CELL_H,
-            })
-        })
-        .collect()
+    lumen_core::preview_layout::preview_clips(
+        model_rect(clip),
+        lumen_core::preview_layout::Point {
+            x: origin.x,
+            y: origin.y,
+        },
+        regions,
+    )
+    .into_iter()
+    .map(iced_rect)
+    .collect()
 }
 
 fn cell_width(cell: &Cell) -> f32 {
@@ -708,7 +644,7 @@ fn draw_glyph(
         text::Text {
             content: value,
             bounds: Size::new(cell_width(cell) + 1., CELL_H),
-            size: 14.into(),
+            size: lumen_protocol::FONT_SIZE.into(),
             line_height: text::LineHeight::Absolute(CELL_H.into()),
             font: Font {
                 family: iced::font::Family::Name(if matches!(cell.c as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x323af) {

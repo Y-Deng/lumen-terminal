@@ -14,7 +14,7 @@ pub struct Request {
     pixel_ratio: f64,
 }
 fn default_density() -> f64 {
-    3.
+    lumen_protocol::RICH_PIXEL_RATIO as f64
 }
 
 pub fn render(request: Request) -> Result<image::RgbaImage, String> {

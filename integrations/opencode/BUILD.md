@@ -6,16 +6,17 @@ Download `https://codeload.github.com/anomalyco/opencode/zip/4e517ca4987fd57daff
 Archive SHA256: `61455037b4841ae09b28ffaa5d7e116d8aed9d17cd2e3cedc0013e0ef03312e5`.
 Use Bun 1.4.4. Do not edit the system-wide OpenCode install.
 
-From Lumen, `node tools/prepare-opencode.mjs ABSOLUTE_UPSTREAM_DIR` copies
-the adapter, its tests, pinned pnpm lock/workspace, TS workspace source mappings,
-and applies scoped upstream patches: TextPart Markdown blocks, normal TUI
+From Lumen, `node tools/prepare-opencode.mjs ABSOLUTE_UPSTREAM_DIR --check`
+validates every patch without writing. Without `--check` it copies the adapter,
+shared display metrics, tests, pinned pnpm lock/workspace and TS source mappings,
+then applies scoped upstream patches: TextPart Markdown blocks, normal TUI
 completion receipt, owned-server stdin lease closure, and console-stream shutdown
 (pipe output still drains before exit). The Windows launcher has a bounded
 owned-job cleanup fallback; see NOTICE.md. The deeper upstream global finalizer
 hang remains unresolved, so do not describe it as fixed within upstream Effect/Bun.
 The skin uses channel `latest` to share OpenCode's database, service registration
 and TUI preferences. It discovers an existing service without replacing it for
-the `-lumen.3` version suffix; otherwise its owned backend inherits saved service
+the `-lumen.4` version suffix; otherwise its owned backend inherits saved service
 environment settings. The launcher passes user CLI arguments through unchanged.
 Test both paths with `platforms/windows/lcode-smoke.mjs`: the optional fourth
 argument is the official 2.4.3 executable, used with isolated fixture directories.
@@ -35,7 +36,7 @@ dependency installation or the whole upstream monorepo typecheck as passed.
 From the prepared upstream root, with Bun 1.4.4 first in PATH:
 
 ```powershell
-$env:OPENCODE_VERSION='2.4.3-lumen.3'
+$env:OPENCODE_VERSION='2.4.3-lumen.4'
 $env:OPENCODE_CHANNEL='latest'
 $env:OPENCODE_TARGET='windows-x64'
 bun --tsconfig-override ./lumen.tsconfig.json packages/cli/script/build.ts --single --skip-install --skip-web-ui --outdir=lumen-dist
@@ -52,9 +53,18 @@ to the matching package. `bun --tsconfig-override ../../lumen.tsconfig.json test
 `node ../../node_modules/@typescript/native/bin/tsc -p ../../lumen-adapter.tsconfig.json`
 checks the adapter scope; this is not an all-upstream typecheck.
 
-Run `node tools/opencode-notices.mjs UPSTREAM NEW_NOTICES_DIR` from Lumen after
-building. It records binary/adapter/lock hashes and copies the upstream MIT
+Run `node tools/opencode-notices.mjs UPSTREAM NEW_NOTICES_DIR [BUILT_EXE]` from Lumen after
+building. It records binary/adapter/lock and transitive patch/metrics hashes and copies the upstream MIT
 license and installed dependency notices (a superset including build tools).
 Pass this directory as the final argument of `platforms/windows/package.mjs`.
 All integration scripts, locks and tests are source-controlled; large downloaded
 source, dependencies, binaries and test accounts stay outside Git.
+
+Patch ownership is explicit in `tools/opencode/patches.mjs`: presentation,
+lifecycle, canonical service and build. `patch-engine.mjs` requires unique exact
+contexts, accepts already-applied patches and checks all files before writing.
+It does not silently accept a missing replacement. Run the small failure-path
+tests with `node --test tools/opencode/patches.test.mjs`, and the pinned-file
+roundtrip with `node tools/test-opencode-patches.mjs PREPARED_UPSTREAM NEW_EVIDENCE`.
+The latter reconstructs pristine contexts from the exact seven files; it does
+not establish that dependency installation works on a clean machine.

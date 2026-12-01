@@ -1,16 +1,13 @@
 # Lumen — shared native terminal workspace
 
 **`main` 是 Windows、macOS 和 Linux 的共同开发起点。** 本分支
-`feature/pane-opencode-tui` 开发 Windows `0.9.0-dev.9`：Lumen 启动后仍是终端，
-输入 `lcode` 在当前窗格运行保留上游界面和快捷键的 OpenCode TUI，公式、表格和图片
-在回复原位置显示，退出返回原 Shell。旧全宽独立聊天模式已从这个开发版本移除。
-Windows 0.8.1 稳定源码、dev.8 和旧发行物保留。
-本次修复 Yazi 切到文本或目录后仍残留图片的问题；保留 dev.8 的 OpenCode 配置共享与深色界面。
-具体完成状态与验证边界以以下证据文档为准。
-
-用法见 [USAGE](docs/USAGE.md)，适配和源码锁定见 [OpenCode 构建说明](integrations/opencode/BUILD.md)。
-本轮最终验证、产物、失败记录与未完成项以 [STATUS](STATUS.md) 和 [EVIDENCE](EVIDENCE.md) 为准。
-只在 Windows x64 本机验证；没有将本轮结果扩展为 Linux/macOS、真实模型账户或物理键鼠/IME 验收。
+`refactor/render-boundaries` 开发 Windows `0.9.0-dev.10`，收拢显示参数、
+预览几何和应用控制边界，保留 Iced、终端内核及原有操作方式。
+输入 `lcode` 仍在当前窗格运行 OpenCode TUI，富媒体在回复原位置显示，退出返回 Shell。
+Windows 0.8.1 稳定版、dev.9 及其他旧发行物保留；当前进度和验证结果以
+[STATUS](STATUS.md) 和 [EVIDENCE](EVIDENCE.md) 为准。
+本轮不包含 Neovim 原生 UI/RPC 迁移，也不代表所有图片定位问题都已解决。
+只在 Windows x64 验证；Linux/macOS、真实模型账户和物理键鼠/IME 不在本轮验收范围。
 
 ## 各平台验证状态（下表为历史结果，本轮未重跑其他平台）
 
@@ -22,17 +19,18 @@ Windows 0.8.1 稳定源码、dev.8 和旧发行物保留。
 | Linux x86_64 | Ubuntu 24.04 CI 已通过工作区全目标编译检查和 100 项 Rust 测试，覆盖真实 PTY 和 Poppler PDF。旧版 0.7.7 在 WSL2/WSLg 上有[独立验收记录](docs/history/LINUX_0.7.7_SOURCE.md)。 | 共享工作区的发行包及 X11、Wayland 桌面验收待完成。 |
 | macOS（Apple Silicon） | macOS 26 arm64 CI 已通过工作区全目标编译检查和 96 项 Rust 测试。 | 实际桌面交互待验证。PDF 后端、后台进程清理和 `.app` 打包待完成。 |
 
-四个 Cargo 包共享一份核心实现和锁文件：
+五个 Cargo 包共享一份核心实现和锁文件：
 
 | 目录 | 职责 |
 | --- | --- |
 | `apps/lumen-desktop` | 三端共用的 Iced 界面、事件和 GPU 绘制适配 |
+| `crates/lumen-protocol` | 逻辑字符格、基线、栅格密度和应用控制消息的轻量共享契约 |
 | `crates/lumen-core` | 终端网格、Kitty/SIXEL、动画、公式定位、分屏布局；不依赖 Iced/wgpu |
 | `crates/lumen-media` | 公式/图片/GIF、缓存格式和独立解码进程 |
 | `crates/lumen-platform` | Windows/Linux/macOS 系统能力与工具启动器 |
 | `integrations`、`tests/neovim` | 三端共用的 Neovim/Yazi 集成和编辑器回归 |
 | `platforms/windows`、`linux`、`macos` | 各平台构建、打包、验收入口和缺口 |
-| `legacy/tauri` | 旧 Tauri 归档，不参与当前 workspace 构建 |
+| `legacy/tauri`、`legacy/opencode-api` | 旧 Tauri 和独立 OpenCode API 客户端归档，不参与当前构建 |
 
 ```sh
 cargo build --workspace --locked

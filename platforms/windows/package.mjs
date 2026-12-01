@@ -1,3 +1,4 @@
+import {inputsFingerprint} from '../../tools/opencode/inputs.mjs';
 // Separate native assembly only. Never overwrite or mutate a stable release.
 import {cp,mkdir,readFile,readdir,writeFile,stat} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -19,7 +20,7 @@ const opencode=resolve(process.argv[6]??join(root,'../../work/opencode-4e517ca49
 const notices=resolve(process.argv[7]??join(root,'../../work/lcode-notices-r1'));
 const provenance=JSON.parse(await readFile(join(notices,'build.json'),'utf8'));
 const hashFile=async p=>createHash('sha256').update(await readFile(p)).digest('hex');
-if(provenance.executableSha256!==await hashFile(opencode)||provenance.adapterSha256!==await hashFile(join(root,'integrations/opencode/lumen-markdown.ts'))||provenance.prepareSha256!==await hashFile(join(root,'tools/prepare-opencode.mjs'))||provenance.lockSha256!==await hashFile(join(root,'integrations/opencode/build/pnpm-lock.yaml')))throw Error('OpenCode build provenance is stale');
+if(provenance.inputsSha256!==await inputsFingerprint()||provenance.executableSha256!==await hashFile(opencode)||provenance.adapterSha256!==await hashFile(join(root,'integrations/opencode/lumen-markdown.ts'))||provenance.prepareSha256!==await hashFile(join(root,'tools/prepare-opencode.mjs'))||provenance.lockSha256!==await hashFile(join(root,'integrations/opencode/build/pnpm-lock.yaml')))throw Error('OpenCode build provenance is stale');
 if(process.platform!=='win32'||process.arch!=='x64')throw Error('Windows x64 assembly only');
 if(destination===source||destination.startsWith(source+'\\')||source.startsWith(destination+'\\'))throw Error('Stable and native directories must be independent');
 if(await stat(destination).then(()=>true,()=>false))throw Error('Destination already exists; choose a NEW directory');
@@ -36,6 +37,7 @@ await cp(exe,join(destination,'Lumen-Iced.exe'),{errorOnExist:true,force:false})
 for(const folder of ['bin','conpty','nvim','yazi','integrations','third-party'])await cp(join(source,folder),join(destination,folder),{recursive:true,errorOnExist:true,force:false});
 // Only the NEW native package receives the isolated native math integration.
 await cp(join(root,'integrations/nvim'),join(destination,'integrations/nvim'),{recursive:true,force:true});
+await cp(join(root,'integrations/display-metrics.json'),join(destination,'integrations/display-metrics.json'),{force:true});
 await cp(launcher,join(destination,'bin/nvim.exe'),{force:true});
 await cp(yazi,join(destination,'bin/yazi.exe'),{force:true});
 await cp(join(root,'integrations/yazi'),join(destination,'integrations/yazi'),{recursive:true,force:true});

@@ -1,25 +1,21 @@
-# STATUS — Yazi 预览残留修复
+# STATUS — 显示与应用适配边界收敛
 
-2026-11-30，Windows 0.9.0-dev.9；本轮 Y 系列，S/A/Q 系列为历史记录。
+2026-12-01；refactor/render-boundaries；Windows 0.9.0-dev.10。
 
 ## 已完成和已验证
 
-- 真实复现 PNG→文本图片残留；修复空格覆盖 SIXEL 的清理，保留未覆盖区域和 Kitty 图层（Y1）。
-- 浮窗缩小时裁剪屏幕外 SIXEL；真实 Yazi 探针在切换、缩小、再放大后均无残留（Y1）。
-- 最终 release、124 项 Rust、Clippy、60 次启动压力、Lua/LazyVim 和退出延迟通过（Y2）。
-- 最终 138 项 GUI 检查通过，包括图片→文本/目录、浮窗/缩放快速切换、Neovim/Kitty/SIXEL/公式/PDF/退出；已查看最终清理截图（Y2）。
-- Lcode 两条路径各 22 项、配置共享 6 项、OpenTUI 组件 70 次、公式 36 组通过（Y2）。
-- 实现提交 b2a8f010b489abba86b6f66204578608bd1e5d9f 已做源码备份和独立恢复；旧版哈希和标签核验未变（Y3）。
+- 显示契约、共享预览几何、应用控制边界、旧实现归档与上游补丁分组已实现（R1）。
+- 124 项 Rust、Clippy、release、2 项补丁测试、11 处补丁的 7 文件检查、70 次组件测试、36 组公式通过（R2）。
+- 138 项实际 PTY/Iced GUI 检查；两条 Lcode 各 22 项和 6 项共享配置检查通过。完整 Lua/LazyVim、60 次启动压力及退出回归通过（R2）。
+- 新 Windows 目录和 ZIP 已生成，9510 个载荷哈希通过；旧发行物与两个旧标签核验未变（R3）。
 
-## 交付与版本
+## 进行中
 
-程序 ../Lumen-Iced-0.9.0-dev.9-windows-x64/Lumen-Iced.exe；同名 ZIP 的 9509 个载荷哈希校验通过（Y3）。
-Windows 0.8.1、dev.8 及其他旧发行物保留。本轮修复和 Windows 交付已完成，无剩余实现或封包工作。
-最终文档提交、标签和完整源码备份核验索引为 ../../work/yazi-clear-final-identity.json（Y3）。
+- 本地源码 checkpoint、完整 Git 备份及独立恢复验证正在收尾；当前修改属于本轮，以 git status 为准。
 
-## 阻塞、未验证与已知限制
+## 阻塞、未实现与未验证
 
-无待用户解除的阻塞。失败捕获、窗口零尺寸和首次网络限制均记录于 Y1/Y2；最终回归通过。
-物理键鼠/IME、用户原始论文、任意 Yazi 自定义插件、Linux/macOS 本轮未验证。
-旧 OpenCode/LaTeX 兼容限制保持；此前上游整仓类型检查失败为历史结果，本轮未重跑。
-本轮未推送 GitHub；源码备份与运行 ZIP 分开核验，不代表远端资产备份。最终工作树状态见上述身份索引及实际 git status。
+- 无待用户处理的阻塞。首次 Lcode 失败源于沙箱网络 EACCES，授权后同一包已通过；原始失败报告保留（R4）。
+- 未迁移 Neovim UI/RPC，未声称所有布局竞态消失；core 仍依赖媒体库和 Typst，旧 v1/v2 仍兼容。
+- Linux/macOS、物理键鼠/IME、真实模型账户和用户论文未验证；未推送或合并 GitHub。
+- Windows 0.8.1、dev.9 和所有旧发行物保留；Y/S/A/Q 为历史记录。

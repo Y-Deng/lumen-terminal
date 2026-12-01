@@ -7,6 +7,7 @@ publish.workspace = true
 description = "Shared math, image and preview-cache implementation plus isolated decoder"
 
 [dependencies]
+lumen-protocol.workspace = true
 lumen-platform.workspace = true
 serde.workspace = true
 serde_json.workspace = true

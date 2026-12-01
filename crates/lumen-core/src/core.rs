@@ -30,7 +30,7 @@ pub struct Core {
     pub cols: u16,
     pub rows: u16,
     pub title: String,
-    pub application_keys: bool,
+    pub presentation: crate::presentation::Presentation,
     synchronized: Vec<Token>,
     synchronized_bytes: usize,
     synchronized_since: Option<std::time::Instant>,
@@ -59,7 +59,7 @@ impl Core {
             cols,
             rows,
             title: String::new(),
-            application_keys: false,
+            presentation: crate::presentation::Presentation::default(),
             synchronized: vec![],
             synchronized_bytes: 0,
             synchronized_since: None,
@@ -112,15 +112,8 @@ impl Core {
             let point = self.term.grid().cursor.point;
             match token {
                 Token::Rich(v) => {
-                    if let Ok(control) = serde_json::from_slice::<serde_json::Value>(&v) {
-                        if control["app"] == "opencode" {
-                            match control["event"].as_str() {
-                                Some("start") => self.application_keys = true,
-                                Some("stop") => self.application_keys = false,
-                                _ => {}
-                            }
-                            continue;
-                        }
+                    if self.presentation.receive(&v) {
+                        continue;
                     }
                     if self.term.mode().contains(TermMode::ALT_SCREEN) {
                         self.formulas.receive(&v, self.cols, self.rows);
@@ -156,7 +149,7 @@ impl Core {
                     );
                     if v == b"\x1bc" || alt != self.term.mode().contains(TermMode::ALT_SCREEN) {
                         if v == b"\x1bc" {
-                            self.application_keys = false;
+                            self.presentation = Default::default();
                             self.graphics.clear();
                             self.inactive_graphics.clear();
                             self.saved_primary = None;
@@ -166,7 +159,7 @@ impl Core {
                                 self.saved_primary = primary;
                                 self.graphics.clear();
                             } else {
-                                self.application_keys = false;
+                                self.presentation = Default::default();
                                 self.saved_primary = None;
                                 self.inactive_graphics.clear();
                             }
@@ -189,12 +182,8 @@ impl Core {
                     f(WindowSize {
                         num_lines: self.rows,
                         num_cols: self.cols,
-                        // Lcode's image renderer downsamples to the advertised
-                        // pixel size. Reserve 3x raster density while the logical
-                        // terminal grid remains 9x20; other programs keep their
-                        // existing pixel-size contract.
-                        cell_width: if self.application_keys { 27 } else { 9 },
-                        cell_height: if self.application_keys { 60 } else { 20 },
+                        cell_width: self.presentation.cell_pixels().0,
+                        cell_height: self.presentation.cell_pixels().1,
                     })
                     .into_bytes(),
                 ),
@@ -334,17 +323,37 @@ mod tests {
         for byte in start {
             core.feed(&[*byte]);
         }
-        assert!(core.application_keys);
+        assert!(core.presentation.capture_keys);
         assert_eq!(core.feed(b"\x1b[14t"), vec![b"\x1b[4;1440;2160t".to_vec()]);
         core.feed(b"\x1b[?1049h");
-        assert!(core.application_keys);
+        assert!(core.presentation.capture_keys);
         core.feed(b"\x1b[?1049l");
-        assert!(!core.application_keys);
+        assert!(!core.presentation.capture_keys);
         assert_eq!(core.feed(b"\x1b[14t"), vec![b"\x1b[4;480;720t".to_vec()]);
         core.feed(start);
         core.feed(b"\x1b]777;lumen;{\"app\":\"opencode\",\"event\":\"stop\"}\x07");
-        assert!(!core.application_keys);
+        assert!(!core.presentation.capture_keys);
         assert!(!core.plain_text().contains("opencode"));
+    }
+    #[test]
+    fn presentation_contract_preserves_order_and_resets_on_terminal_exit() {
+        let mut core = Core::new(80, 24);
+        let start = lumen_protocol::PresentationControl::start(false, 3.);
+        let packet = format!(
+            "\x1b]777;lumen;{}\x07\x1b[14t",
+            serde_json::to_string(&start).unwrap()
+        );
+        let mut responses = vec![];
+        for byte in packet.bytes() {
+            responses.extend(core.feed(&[byte]));
+        }
+        assert_eq!(responses, vec![b"\x1b[4;1440;2160t".to_vec()]);
+        assert!(!core.presentation.capture_keys);
+        core.feed(b"\x1b[?1049h\x1b[?1049l");
+        assert_eq!(core.feed(b"\x1b[14t"), vec![b"\x1b[4;480;720t".to_vec()]);
+        core.feed(packet.as_bytes());
+        core.feed(b"\x1bc");
+        assert_eq!(core.presentation.cell_pixels(), (9, 20));
     }
     #[test]
     fn batched_handshake_preserves_response_order() {

@@ -7,10 +7,10 @@ import {root} from './integrity.mjs';
 const cargo=(...args)=>execFileSync('cargo',args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:8e6});
 const metadata=JSON.parse(cargo('metadata','--locked','--no-deps','--format-version','1'));
 const allowed={
-  'lumen-platform':[], 'lumen-media':['lumen-platform'],
-  'lumen-core':['lumen-media'], 'lumen-iced':['lumen-core','lumen-media','lumen-platform'],
+  'lumen-protocol':[], 'lumen-platform':['lumen-protocol'], 'lumen-media':['lumen-platform','lumen-protocol'],
+  'lumen-core':['lumen-media','lumen-protocol'], 'lumen-iced':['lumen-core','lumen-media','lumen-platform','lumen-protocol'],
 };
-assert.equal(metadata.workspace_members.length,4);
+assert.equal(metadata.workspace_members.length,5);
 for(const pkg of metadata.packages){
   assert.ok(pkg.name in allowed,'Unexpected workspace member '+pkg.name);
   assert.deepEqual(pkg.dependencies.filter(d=>d.path).map(d=>d.name).sort(),allowed[pkg.name].sort());
@@ -18,6 +18,12 @@ for(const pkg of metadata.packages){
 }
 const tree=cargo('tree','--locked','-p','lumen-core','-e','normal','--prefix','none');
 assert.ok(!/^(iced(?:_\w+)?|wgpu(?:-\w+)?|tauri(?:-\w+)?) v/m.test(tree),'Shared core depends on a GUI/GPU');
+const protocolTree=cargo('tree','--locked','-p','lumen-protocol','-e','normal','--prefix','none');
+assert.ok(!/^(lumen-(?:core|media|platform)|iced|wgpu|typst|portable-pty) v/m.test(protocolTree),'Display contract acquired runtime dependencies');
+const core=await readFile(join(root,'crates/lumen-core/src/core.rs'),'utf8');
+assert.ok(!/opencode|lcode|if self\.presentation\.capture_keys.*cell_/i.test(core.split('#[cfg(test)]')[0]),'Application identity leaked into VT processing');
+const geometry=await readFile(join(root,'crates/lumen-core/src/preview_layout.rs'),'utf8');
+assert.ok(!/iced::|wgpu::/.test(geometry),'Preview geometry depends on a frontend');
 async function check(dir){
   for(const e of await readdir(dir,{withFileTypes:true})){
     const p=join(dir,e.name);
@@ -26,4 +32,4 @@ async function check(dir){
   }
 }
 await check(join(root,'apps'));await check(join(root,'crates'));
-console.log('PASS: four workspace packages, one-way dependencies, no Iced/wgpu/Tauri in core, no legacy source imports');
+console.log('PASS: five workspace packages; lightweight shared display contract; app-neutral VT core; GUI-independent preview geometry; no legacy source imports');

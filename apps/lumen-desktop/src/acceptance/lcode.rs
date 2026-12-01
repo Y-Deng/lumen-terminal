@@ -38,7 +38,7 @@ impl Smoke {
                 let _ = app.update(Message::Write(1, b"lcode\r".to_vec()));
                 self.next();
             }
-            1 if delay && alt && app.panes[&1].core.application_keys => {
+            1 if delay && alt && app.panes[&1].core.presentation.capture_keys => {
                 self.pass("lcode starts the original OpenCode TUI in the current PTY");
                 Self::key(app, "p", iced::keyboard::Modifiers::CTRL);
                 self.next();
@@ -260,7 +260,7 @@ impl Smoke {
                 if !app.workspaces[app.active].show_floats
                     || app.workspaces[app.active].focus != Some(1)
                     || app.panes[&1].session.as_ref().and_then(|s| s.pid) != self.pid
-                    || !app.panes[&1].core.application_keys
+                    || !app.panes[&1].core.presentation.capture_keys
                 {
                     return self.finish(
                         app,
@@ -356,7 +356,7 @@ impl Smoke {
             }
             20 if delay
                 && !alt
-                && !app.panes[&1].core.application_keys
+                && !app.panes[&1].core.presentation.capture_keys
                 && text.matches("PS ").count() >= 2 =>
             {
                 self.exit_timings_ms

@@ -24,8 +24,15 @@ fn command(root: &Path) -> Result<Command, String> {
     Ok(cmd)
 }
 fn marker(active: bool) {
-    let event = if active { "start" } else { "stop" };
-    print!("\x1b]777;lumen;{{\"app\":\"opencode\",\"event\":\"{event}\"}}\x07");
+    let control = if active {
+        lumen_protocol::PresentationControl::start(true, lumen_protocol::RICH_PIXEL_RATIO)
+    } else {
+        lumen_protocol::PresentationControl::stop()
+    };
+    print!(
+        "\x1b]777;lumen;{}\x07",
+        serde_json::to_string(&control).unwrap()
+    );
     let _ = std::io::stdout().flush();
 }
 #[cfg(windows)]

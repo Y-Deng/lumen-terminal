@@ -1,40 +1,39 @@
-# HANDOFF — Yazi 预览残留修复
+# HANDOFF — 显示与应用适配边界收敛
 
-2026-11-30，feature/pane-opencode-tui，Windows 0.9.0-dev.9。
-起点 dev.8 / 3283ad1ab088696fe85a2a568859eea0dcde24af；具体结果以 Y 系列证据为准。
+2026-12-01；refactor/render-boundaries；Windows 0.9.0-dev.10；起点 21053772dafe。
+当前实现和运行包验证已完成（R1–R3）；本地提交、源码备份正在收尾，当前有本轮改动，先查 git status。
 
-## 实现与遗留
+## 遗留问题与下一步
 
-- crates/lumen-core/src/tracking.rs：字符实际写入网格后清除对应 SIXEL 像素，处理宽字符右边界和延迟换行。
-- crates/lumen-core/src/graphics.rs：复用矩形相减，保留未覆盖像素；文字输出不删除 Kitty 图片。
-- anchors.rs 缩小 alternate screen 时裁剪屏幕外 SIXEL，保留 Kitty；真实 resize 探针已通过。
-- core.rs 新增四项回归；acceptance/yazi_probe.rs 可捕获隔离真实 Yazi 的 PTY 输出。
-- Windows GUI 新增图片→文本/目录、浮窗、缩放快速切换的图层与截图检查；退出前恢复图片，以保留退出清理验证。
-- 仍有完整 LaTeX 宏包、嵌套 Markdown、图片文本拖选、上游退出 finalizer 和跨平台/物理输入等历史缺口。
-- 本轮未修改用户论文、全局配置或 Yazi 偏好；无需清空用户缓存。
+1. 保持当前行为；独立分支原型验证 Neovim UI/RPC + multigrid/extmark 位置事件，先比较侧栏、补全、禅模式和分屏，再决定是否迁移。
+2. 私有 v3 的屏幕观察器与锚点仍保留，不能宣称所有错位已消除。v1/v2 位于 formula/legacy.rs，尚未删除。
+3. core 仍依赖媒体库；进一步解耦资源加载/旧排版需要兼容性审计。不要为减少文件数合并 Kitty 与 SIXEL 生命周期。
+4. OpenCode 公共插件目前不能替代所有段落/表格渲染；继续维护明确命名的补丁，保留上游界面、配置和进程所有权。
+5. Linux/macOS 本轮未验证；macOS PDF/进程清理/打包等原缺口仍在，不把 Windows 成功写成三端完成。
 
-## 当前进度与下一步
+## 恢复与验证入口
 
-最终 release、124 项 Rust、138 项 GUI、两条 Lcode 各 22 项、6 项配置共享、70 次 OpenTUI 组件、36 组公式和完整 verify 通过。
-Windows 修复和交付已完成；ZIP 的 9509 个载荷哈希验证通过。下一步按新的用户反馈迭代。
-最终提交/标签、完整源码备份恢复和清洁工作树核验见 ../../work/yazi-clear-final-identity.json，不重做已完成任务。
-旧 dev.8 EXE/ZIP 和 0.8.1 EXE/标签核验未变；见 ../../work/yazi-clear-preservation.json。
+项目：C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal。
+程序：../Lumen-Iced-0.9.0-dev.10-windows-x64/Lumen-Iced.exe；必须保留完整目录，不能只复制 EXE。
+包：同名 ZIP；核验报告 ../../work/render-boundaries-archive-verification.json，9510 个载荷通过。
+修改前源码备份在 ../backups/Lumen-source-21053772dafe-2026-12-01T01-55-04-371Z。
+测试、日志和临时上游在 ../../work；它们不自动包含在 Git 源码备份内。运行 ZIP 含 test-evidence。
 
-## 下一位 Agent 可直接使用的启动提示词
+## 下一位 Agent 可直接执行的启动提示词
 
-> 在 C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal 继续。先读四份根文档、git status、分支和标签，核对 Y 系列实际结果。
-> 用户报告 Yazi 切换文件后旧图片覆盖文本。已真实捕获：SIXEL 预览由定位+空格擦除，原核心未同步擦图片。不要用按键事件清空所有图层，也不要修改论文。
-> 实现见 tracking.rs/graphics.rs 和四项 core 测试；GUI 清理新增阶段 232..244，避免与已有复合 match 分支重号。
-> 保留所有旧发行物和用户改动，不做 reset/clean。本轮交付 ../Lumen-Iced-0.9.0-dev.9-windows-x64；初次组装候选保留在 ../../work/yazi-clear-package-initial。
-> PowerShell 设置 RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_TARGET_DIR=(Resolve-Path native/target).Path、TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path、CARGO_INCREMENTAL=0。
-> 上游 ../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114；Bun 1.4.4 在 ../../work/bun144/bun-windows-x64；已编译 OpenCode 2.4.3-lumen.3 通道 latest，使用 ../../work/shared-ui-notices。不要重装依赖或访问真实账号。
-> 先核对 ../../work/yazi-clear-regression-final/result.json、yazi-clear-lcode-final/result.json、yazi-clear-shared-final/result.json 的通过范围，不把启动命令当完成。
-> verify 设置 LUMEN_LCODE_EVIDENCE、LUMEN_LCODE_SHARED_EVIDENCE、LUMEN_LCODE_ADAPTER_EVIDENCE、LUMEN_RICH_EVIDENCE 为上述实际成功目录和 yazi-clear-adapter、yazi-clear-corpus 的绝对路径。
-> 源指纹或二进制变化必须重新核验。最终通过才 seal，并用 ../../work/verify-editor-archive.ps1 逐项验证 ZIP。
-> 更新四文档，记录 commit/tag、源码 bundle 独立恢复和运行 ZIP。最终身份应记录在 ../../work/yazi-clear-final-identity.json，实际存在并核对通过才可宣称完成。无 GitHub 推送任务。
-> 物理键鼠/IME、用户原始文档、任意自定义 Yazi 插件和 Linux/macOS 本轮未验证；不要扩大结论。
-
-## 仓库外资产
-
-../../work 为测试与日志；../ 为各版本运行包；../backups 为源码历史备份。
-源码 bundle 不包含运行二进制。最终工作树以 git status 和身份索引为准，不删除来源不明的新改动。
+> 在上述项目继续。先读 TASK/STATUS/EVIDENCE/HANDOFF，并实际检查分支、HEAD、标签与 git status；不要仅凭聊天宣称已推送。
+> 本次保留 Iced/Alacritty/portable-pty，增加轻量 lumen-protocol；统一参数 integrations/display-metrics.json。
+> preview_layout.rs 负责最终几何，widget.rs 只绘制。presentation.rs 保留旧 marker 兼容；新 launcher 发通用消息。
+> 归档 legacy/opencode-api 不参与编译；旧协议在 formula/legacy.rs。不要恢复已弃用的顶层聊天模式。
+> Windows 稳定 0.8.1、dev.9 与全部旧发行物不得覆盖或删除；不修改用户论文或全局模型配置。
+> PowerShell 设置 RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_INCREMENTAL=0，CARGO_TARGET_DIR=(Resolve-Path native/target).Path，TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path。
+> 先按变更运行 cargo fmt/check/test/clippy、node tools/check-architecture.mjs 和 node --test tools/opencode/patches.test.mjs。
+> OpenCode 临时源为 ../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114，Bun 在 ../../work/bun144/bun-windows-x64/bun.exe；先读 integrations/opencode/BUILD.md，不重装已可用依赖。
+> 本次 build 输出 packages/cli/lumen-refactor-dist/cli-windows-x64/bin/opencode.exe，版本 2.4.3-lumen.4/latest，来源 ../../work/render-boundaries-notices/build.json。
+> 先 --check 全部补丁再应用；新增构建输出目录必须解析并确认在临时上游之内，不覆盖旧目录。
+> 当前通过证据：render-boundaries-gui、render-boundaries-lcode-r2、render-boundaries-shared、render-boundaries-adapter、render-boundaries-corpus；首次 render-boundaries-lcode 是失败记录。
+> Lcode 测试需要连接 127.0.0.1。若 EACCES，申请网络权限后只用隔离本地模拟模型重跑，不修改真实账号；本会话已获授权不代表新会话自动继承。
+> 包装入口 platforms/windows/package.mjs；用 0.8.1 运行包作种子、../../work/iced03-plugins、匹配新 EXE 和 OpenCode notices，输出全新目录。
+> 新二进制要重新跑 smoke.mjs、lcode-smoke.mjs（自有后台及附官方 CLI 两条路径）、verify.mjs，再 seal.mjs 和 ../../work/verify-editor-archive.ps1。源/二进制指纹变化不得复用旧成功记录。
+> 参考 EVIDENCE R2 设置四个 LUMEN_*_EVIDENCE 变量；保留失败日志并更新四文档，源码备份与运行 ZIP 分别核验。
+> 物理键鼠/IME、用户原始文档、任意第三方插件、Linux/macOS 以及整个 OpenCode 上游类型检查没有本轮通过结论。

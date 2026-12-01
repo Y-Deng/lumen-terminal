@@ -1,3 +1,4 @@
+import {inputsFingerprint} from './opencode/inputs.mjs';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve,join,dirname} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -19,6 +20,6 @@ const log=await run('tui',bun,['--tsconfig-override','../../lumen.tsconfig.json'
 await run('typecheck',process.execPath,['../../node_modules/@typescript/native/bin/tsc','-p','../../lumen-adapter.tsconfig.json']);
 const count=Number(log.match(/\b(\d+) pass\b/)?.[1]);
 if(count<70||!log.includes('0 fail'))throw Error('Adapter test count missing');
-const result={scope:'Lumen adapter and real OpenTUI Markdown/ImageRenderables, ten repeats; not the complete upstream test suite',count,typecheck:true,exitStatus:0,rendererSha256:await hash(renderer),adapterSha256:await hash(join(root,'integrations/opencode/lumen-markdown.ts')),testsSha256:await hash(join(root,'tests/opencode/lumen-markdown.test.ts'))};
+const result={inputsSha256:await inputsFingerprint(),scope:'Lumen adapter and real OpenTUI Markdown/ImageRenderables, ten repeats; not the complete upstream test suite',count,typecheck:true,exitStatus:0,rendererSha256:await hash(renderer),adapterSha256:await hash(join(root,'integrations/opencode/lumen-markdown.ts')),testsSha256:await hash(join(root,'tests/opencode/lumen-markdown.test.ts'))};
 await writeFile(join(output,'result.json'),JSON.stringify(result,null,2));
 console.log(JSON.stringify(result));

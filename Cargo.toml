@@ -1,16 +1,17 @@
 [workspace]
 resolver = "2"
-members = ["apps/lumen-desktop", "crates/lumen-core", "crates/lumen-media", "crates/lumen-platform"]
+members = ["apps/lumen-desktop", "crates/lumen-core", "crates/lumen-media", "crates/lumen-platform", "crates/lumen-protocol"]
 default-members = ["apps/lumen-desktop", "crates/lumen-media", "crates/lumen-platform"]
 exclude = ["legacy/tauri/src-tauri"]
 
 [workspace.package]
-version = "0.9.0-dev.9"
+version = "0.9.0-dev.10"
 edition = "2021"
 rust-version = "1.91"
 publish = false
 
 [workspace.dependencies]
+lumen-protocol = { path = "crates/lumen-protocol" }
 lumen-core = { path = "crates/lumen-core" }
 lumen-media = { path = "crates/lumen-media" }
 lumen-platform = { path = "crates/lumen-platform" }

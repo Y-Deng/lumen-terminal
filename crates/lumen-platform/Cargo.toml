@@ -7,6 +7,7 @@ publish.workspace = true
 description = "OS adapters, PTY lifecycle and isolated bundled tool launchers"
 
 [dependencies]
+lumen-protocol.workspace = true
 portable-pty.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true

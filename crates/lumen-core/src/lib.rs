@@ -4,5 +4,7 @@ pub mod core;
 pub mod formula;
 pub mod graphics;
 pub mod layout;
+pub mod presentation;
+pub mod preview_layout;
 pub mod raster;
 pub mod tracking;

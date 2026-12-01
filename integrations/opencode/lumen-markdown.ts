@@ -3,6 +3,7 @@ import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"
 import { watchFile, unwatchFile } from "node:fs"
 import { join } from "node:path"
+import display from "./lumen-display.json"
 import {
   BoxRenderable, ImageRenderable, NativeImage, RenderableEvents, TextRenderable,
   parseColor, rgbToHex, type ColorInput, type MarkdownBlock, type MarkdownOptions,
@@ -152,8 +153,8 @@ export function createLumenMarkdownRenderer(
       // Lumen's logical grid is 9x20. Its pixel-size reply advertises a 3x
       // backing surface for lcode so OpenTUI retains supersampled image pixels.
       // Using that physical size for layout would also triple the text's size.
-      const cellWidth = 9
-      const cellHeight = 20
+      const cellWidth = display.cell_width
+      const cellHeight = display.cell_height
       const foreground = rgbToHex(parseColor(color())).slice(0, 7)
       const fill = rgbToHex(parseColor(background())).slice(0, 7)
       const font = selectedFont
@@ -166,7 +167,7 @@ export function createLumenMarkdownRenderer(
         try {
           if (dead || current !== generation) return
           const bytes = rich.kind === "image" ? await imageBytes(rich.source) : await raster({
-            ...rich, width: Math.round(box.width * cellWidth), cell_height: cellHeight, foreground, background: fill, font,
+            ...rich, width: Math.round(box.width * cellWidth), cell_height: cellHeight, pixel_ratio: display.rich_pixel_ratio, foreground, background: fill, font,
           })
           if (dead || current !== generation) return
           const loaded = NativeImage.decode(bytes)

@@ -1,3 +1,4 @@
+import {inputsFingerprint} from '../../tools/opencode/inputs.mjs';
 if(process.platform!=='win32')throw Error('Windows acceptance only; see platforms/linux and platforms/macos');
 // Produce reproducible test evidence tied to the source and the tested EXE.
 import {readFile,writeFile,cp} from 'node:fs/promises';
@@ -85,14 +86,12 @@ const lazyReport=JSON.parse(await readFile(join(evidence,'lazyvim.json'),'utf8')
 if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyReport.error);
 if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
 const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked','--offline','--workspace','-j','4','isolated_opencode_input','--','--ignored','--nocapture'],{LUMEN_PROBE_RUNTIME:runtime,LUMEN_PROBE_DIR:join(evidence,'opencode')}) : '';
-const companion=process.env.LUMEN_OPENCODE_TEST_SESSION ? run('cargo',['test','--locked','--offline','-p','lumen-platform','live_v2_read_only_preview','--','--ignored','--nocapture']) : '';
-if(companion)await writeFile(join(evidence,'opencode-companion.log'),companion);
-const native=process.env.LUMEN_NATIVE_TEST_DIR ? run('cargo',['test','--locked','--offline','--workspace','-j','4','live_native_','--','--ignored','--nocapture','--test-threads=1']) : '';
-if(native)await writeFile(join(evidence,'opencode-native.log'),native);
+if(process.env.LUMEN_OPENCODE_TEST_SESSION||process.env.LUMEN_NATIVE_TEST_DIR)
+  throw Error('Retired OpenCode API client tests are archived in legacy/opencode-api; use Lcode TUI acceptance');
 const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,sparseLineHeight:true,errorRecovery:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
 if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
-summary.opencodeCompanion=!!companion;
-summary.opencodeNative=!!native;
+summary.opencodeCompanion=false;
+summary.opencodeNative=false;
 summary.startupHandshake=true;
 summary.yaziCleanup=yaziCleanup;
 if(process.env.LUMEN_LCODE_EVIDENCE){
@@ -103,7 +102,7 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
   await cp(dir,join(evidence,'lcode'),{recursive:true,filter:p=>!p.endsWith('.bin')&&!p.includes('temp')&&!p.includes('photos')});
   const adapterDir=resolve(process.env.LUMEN_LCODE_ADAPTER_EVIDENCE??'missing-adapter-evidence');
   const adapter=JSON.parse(await readFile(join(adapterDir,'result.json'),'utf8'));
-  if(adapter.exitStatus!==0||adapter.count<60||!adapter.typecheck||adapter.rendererSha256!==lcode.runtimeHashes['bin/lumen-rich.exe']||adapter.adapterSha256!==sha256(await readFile(join(root,'integrations/opencode/lumen-markdown.ts')))||adapter.testsSha256!==sha256(await readFile(join(root,'tests/opencode/lumen-markdown.test.ts'))))throw Error('OpenCode adapter tests stale');
+  if(adapter.inputsSha256!==await inputsFingerprint()||adapter.exitStatus!==0||adapter.count<60||!adapter.typecheck||adapter.rendererSha256!==lcode.runtimeHashes['bin/lumen-rich.exe']||adapter.adapterSha256!==sha256(await readFile(join(root,'integrations/opencode/lumen-markdown.ts')))||adapter.testsSha256!==sha256(await readFile(join(root,'tests/opencode/lumen-markdown.test.ts'))))throw Error('OpenCode adapter tests stale');
   await cp(adapterDir,join(evidence,'lcode-adapter'),{recursive:true});
   summary.opencodePane=true;
   summary.opencodeChecks=lcode.passed.length;

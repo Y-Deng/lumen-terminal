@@ -8,6 +8,7 @@ default-run = "lumen-iced"
 description = "Shared Iced desktop application for Lumen"
 
 [dependencies]
+lumen-protocol.workspace = true
 lumen-core.workspace = true
 lumen-media.workspace = true
 lumen-platform.workspace = true

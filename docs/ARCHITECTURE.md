@@ -2,13 +2,15 @@
 
 The development workspace starts at Windows `iced-v0.8.1`, with selected OS
 adapters imported from Linux commit `94e28369c5f63d67c2d2d75aa54665433ac21538`.
-Version `0.9.0-dev.1` identifies a development refactor, not a new stable release.
+Version `0.9.0-dev.10` continues that shared workspace; it is a development
+refactor, not a replacement for the preserved Windows stable releases.
 
 ## Source ownership
 
 ```text
 Cargo.toml / Cargo.lock          one workspace, one dependency lock
 apps/lumen-desktop/              Iced events, windows, widgets, GPU image cache
+crates/lumen-protocol/           lightweight display/control contracts (no OS/GPU)
 crates/lumen-core/               VT grid, Kitty/SIXEL, animation, anchors, layout
 crates/lumen-media/              math rasterization, images/GIF, cache, decoder
 crates/lumen-platform/           OS boundary and bundled tool launchers
@@ -17,12 +19,15 @@ crates/lumen-platform/           OS boundary and bundled tool launchers
   src/macos/                    macOS state/probes; explicit PDF limitation
   src/unix/                     POSIX shell and resource limits shared by Unix
 integrations/nvim/              one Lua preview implementation for all systems
+integrations/display-metrics.json single logical-cell/baseline/raster-density source
+integrations/opencode/          pinned upstream TUI rich-block adapter
 integrations/yazi/              shared Yazi configuration with OS opener rules
 tests/neovim/                   shared editor regression fixtures
 platforms/{windows,linux,macos}/ platform build/package/test instructions
 tools/                         shared architecture/integrity/backup tools
 assets/                        shared first-party application assets
 legacy/tauri/                   historical Tauri source, excluded from workspace
+legacy/opencode-api/            archived standalone chat/API client experiment
 ```
 
 The local ignored `native/target` directory may still contain old build caches.
@@ -55,6 +60,10 @@ flowchart TD
   Platform --> Windows[windows]
   Platform --> Linux[linux]
   Platform --> Mac[macos]
+  Desktop --> Protocol[lumen-protocol]
+  Core --> Protocol
+  Media --> Protocol
+  Platform --> Protocol
 ```
 
 `lumen-platform` never imports core/media/application code. It returns ordinary
@@ -69,6 +78,41 @@ texture handle. Each desktop terminal view creates/reuses its own handles and
 prunes them when the model releases the source. Animation frames keep identity
 between positions; changing pixels creates a new identity. This preserves the
 image-cache lifecycle while allowing another frontend later.
+
+## Display and application boundaries
+
+`integrations/display-metrics.json` is the package contract, not a user font
+settings file. `lumen-protocol/build.rs` derives Rust constants from it; the Lua
+adapter reads it relative to its source, and the OpenCode build embeds the same
+JSON. Logical cells and baselines stay independent of image sampling density
+and Iced's window/DPI transform. Fonts remain in the existing user settings.
+
+The `PresentationControl` OSC message independently negotiates shortcut capture
+and pixel reporting density. `lumen-core/presentation.rs` normalizes old OpenCode
+markers for retained packages; the VT core does not select geometry by product
+name. Stop, terminal reset and leaving the alternate screen restore defaults.
+
+Neovim still owns parsing, extmarks, source expansion and row reservations.
+`Formulas::placements` resolves anchors in the actual terminal grid, and
+`Placement::geometry` in `preview_layout.rs` determines the final image/background/clip
+rectangles. Iced converts those rectangles and draws them without redoing formula
+baseline, viewer pan or viewport layout. The private v3 protocol and its screen
+observer are retained; this is **not** a Neovim RPC/UI migration or a claim that
+all possible layout races have been eliminated.
+
+V1/V2 inline decoding/typesetting lives in `formula/legacy.rs`; compatibility is
+retained. Core still depends on media for private asset loading and legacy
+rendering. Do not describe it as free of Typst dependencies.
+
+Lcode continues to use the upstream TUI. `tools/opencode/patches.mjs` names
+presentation, lifecycle, service and build patches separately. Preparation
+validates the full plan before writing; `--check` does not mutate the upstream
+tree. The exact upstream version remains pinned. Public code-block plugin hooks
+alone do not replace the paragraph/table renderer. Build provenance includes
+the imported patch modules and shared metrics, not just the entry script.
+
+Kitty and SIXEL keep separate scrolling/erase semantics. Sharing resource and
+draw contracts does not mean treating the protocols' lifetimes as identical.
 
 The tool-launcher binaries `lumen-nvim` and `lumen-yazi` live in the platform
 package. They retain one argument/configuration implementation, select executable
