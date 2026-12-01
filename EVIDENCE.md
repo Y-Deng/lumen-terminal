@@ -39,6 +39,13 @@
 - 运行程序：../Lumen-Iced-0.9.0-dev.15-windows-x64-r2/Lumen-Iced.exe（EXE身份见K3）。便携ZIP同名加.zip，237272245字节，SHA256=5fb83350cec8a19747763cdf30b55349c9399e1b3cfeff5eecf60b4639c4192e，另有.sha256。
 - 原dev.14/0.8.1保持不变；须启动新版Lumen，旧进程不会热更新。当前不含r2的dev.15目录为中间产物，未交付。
 
+## K5 — 本地版本控制与源码备份
+
+- 分支fix/lcode-alt-n；功能提交4648c8ed09e884c6d2b83687802543c51f23669a，tree=d89724f32ea805c49fa4c4b823c027ed2acb8bd7；本地注释标签iced-v0.9.0-dev.15指向该提交。旧标签未移动，本轮未推送GitHub。
+- node tools/backup-source.mjs HEAD：exit0，../backups/Lumen-source-4648c8ed09e8-2026-12-01T09-05-28-283Z；source.zip SHA256=4e19469d24b966db09f364f7bc689d0455461e17e2f7b15ee9a633fd8a6250c3；全引用bundle SHA256=604225911ec862c59daa2765de21d36388d02827ba4770b540ac3f512589e2ac。
+- ../../work/verify-alt-n-backup.ps1 -Backup BACKUP -Restore ../../work/lcode-alt-n-source-restore.git -Report ../../work/lcode-alt-n-source-restore.json：exit0。备份哈希匹配；独立clone --mirror、fsck --full --strict通过；分支/发行标签恢复到相同提交，dev.14与0.8.1标签未变。此备份仅源码/Git历史，运行资产另见K4。
+- 后续纯文档提交和补充备份的最终HEAD、独立恢复报告、实际工作区状态见../../work/lcode-alt-n-final-identity.json；发行标签不移动。
+
 ## 历史记录（以下不是dev.15本轮结果）
 
 # EVIDENCE — Lcode 原生正文与行内公式排版

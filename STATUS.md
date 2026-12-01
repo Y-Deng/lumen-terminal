@@ -11,7 +11,7 @@
 
 ## 交付状态
 
-自有/共享服务各34项、配置6项、inline专项20项、GUI138项、Rust131项、Clippy/Lua/LazyVim和启动/退出压力均通过（K2–K3）。正式程序及ZIP已完成，9601个载荷文件核验通过（K4）。最终目录../Lumen-Iced-0.9.0-dev.15-windows-x64-r2；无r2为中间产物。仅本地源码版本备份正在保存。
+自有/共享服务各34项、配置6项、inline专项20项、GUI138项、Rust131项、Clippy/Lua/LazyVim和启动/退出压力均通过（K2–K3）。正式程序及ZIP已完成，9601个载荷文件核验通过（K4）。最终目录../Lumen-Iced-0.9.0-dev.15-windows-x64-r2；无r2为中间产物。本地源码提交/标签和可恢复备份亦已完成（K5）；本轮没有未完成开发/验证项。
 
 ## 阻塞、未实现与未验证
 
@@ -19,4 +19,4 @@
 
 ## 版本与备份
 
-开发分支fix/lcode-alt-n，正在保存本地提交、标签和可恢复源码备份；没有GitHub推送。dev.14和0.8.1保留。最终身份索引为../../work/lcode-alt-n-final-identity.json，未提交文件以实际git status为准。
+分支fix/lcode-alt-n；功能提交4648c8ed09e884c6d2b83687802543c51f23669a、标签iced-v0.9.0-dev.15已保存，源码ZIP/全引用bundle经独立恢复与fsck通过（K5）。没有GitHub推送。dev.14和0.8.1保留。后续文档HEAD、补充备份与工作区状态见../../work/lcode-alt-n-final-identity.json，未提交文件以该记录和实际git status为准。
