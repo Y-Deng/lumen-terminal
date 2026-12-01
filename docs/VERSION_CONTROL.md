@@ -1,3 +1,8 @@
+# Neovim / Lcode context checkpoint — 2026-12-01 (local only)
+
+Branch `feature/nvim-lcode-context`, source commit `65c634d92028699a06ce07e167e7bbcadcfa7b38`, annotated tag `iced-v0.9.0-dev.12`. This feature has **not been pushed**. The source/history backup has been restored independently and checked with `git fsck`; see [EVIDENCE N6](../EVIDENCE.md). The Windows ZIP is separately hash-verified; old 0.8.1/dev.11 packages remain unchanged. Final documentation commit, backup and clean-state identity: `../../work/context-final-identity.json` relative to the repository root.
+
+The records below describe earlier tasks, not this feature's upload status.
 # Version control and recovery
 
 ## 2026-12-01 source backup

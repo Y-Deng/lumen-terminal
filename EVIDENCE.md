@@ -50,6 +50,15 @@
 
 ## 历史结果（本轮不据此宣称通过）
 
+## N6 — 本地版本控制与可恢复备份
+
+- 功能提交65c634d92028699a06ce07e167e7bbcadcfa7b38，分支feature/nvim-lcode-context，本地注释标签iced-v0.9.0-dev.12指向该提交。本轮没有push，不声称GitHub已包含此功能。
+- node tools/backup-source.mjs HEAD退出0：../backups/Lumen-source-65c634d92028-2026-12-01T07-24-00-059Z；source.zip SHA256=0a8641f806c45755ca9a29ea5c859fa4245e812dac6cb7773e9facb33ff9c766，lumen-terminal.bundle SHA256=fc68b84a4cf3f5b6ba233d031af6c981fa77c11b509859969c8598792a5f2fd9。分别重算匹配。
+- 独立git clone --bare到../../work/context-source-restore.git后git fsck --full退出0；HEAD和发行标签都读回相同功能提交。报告context-source-restore.json，日志context-source-restore.log。
+- 此备份包含源码及完整Git历史，不含运行时；运行包和ZIP身份见N5。后续纯文档提交与其额外备份另记../../work/context-final-identity.json，发行标签不移动。
+
+## 历史清晰度及更早记录
+
 # EVIDENCE — 界面显示清晰度
 
 2026-12-01，Asia/Shanghai；fix/display-clarity；0.9.0-dev.11；Windows x64，Rust 1.91.1，Node 24.19.0，Bun 1.4.4。

@@ -12,7 +12,7 @@
 
 ## 版本控制与备份
 
-本轮未推送GitHub。源码实现、发行包已就绪；本地提交与源码备份核验将在完成后记录于EVIDENCE N6及../../work/context-final-identity.json。运行包不替代源码历史备份。
+本轮未推送GitHub。源码提交65c634d92028699a06ce07e167e7bbcadcfa7b38，标签iced-v0.9.0-dev.12；源码ZIP与完整Git bundle已校验、独立恢复和fsck通过（N6）。后续纯文档提交/额外备份身份见../../work/context-final-identity.json。运行包不替代源码历史备份；最终工作区状态也由该文件记录。
 
 ## 阻塞、未验证和已知问题
 
