@@ -118,6 +118,7 @@ OpenCode 的完整交互验证范围见本次发行报告，不将协议单测�
 不要只复制 EXE。需要 Windows x64、可用的 wgpu 图形后端；目前仅在开发机验收。
 在 PowerShell 中直接输入 `nvim 文件名` 或 `yazi 文件夹`。
 Yazi 用 `j/k` 或方向键选择图片，`q` 退出；本版通过实际终端协商使用 SIXEL 预览。
+安装 [PowerShell 目录跟随配置](YAZI_SHELL.md) 后，直接输入 `yazi`：`q` 退出并让当前终端切换到浏览目录，`Q`（Shift+q）退出并保留启动目录。配置仅作用于 Lumen 的 PowerShell 窗格。
 自带 Neovim 0.12.6 和 Yazi 26.9.1，使用独立启动器，不读取系统 Neovim/Yazi 配置。
 普通 PowerShell 仍正常加载用户的 Shell profile；验收模式才使用 `-NoProfile`。
 
