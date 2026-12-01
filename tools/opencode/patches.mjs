@@ -36,4 +36,17 @@ export const build = [
   {id:'build.tsconfig',file:'packages/cli/script/build.ts',
    before:'tsconfig: "./tsconfig.json"',after:'tsconfig: "../../lumen.tsconfig.json"'},
 ];
-export const patches = [...presentation,...lifecycle,...service,...build];
+export const editor = [
+  {id:'editor.import',file:'packages/tui/src/app.tsx',
+   prepend:'import { startLumenEditorBridge } from "./plugin/lumen-editor"\n'},
+  {id:'editor.bridge',file:'packages/tui/src/app.tsx',
+   before:'  const promptRef = usePromptRef()',
+   after:'  const promptRef = usePromptRef()\n  onMount(() => onCleanup(startLumenEditorBridge(\n    () => ({ directory: location.current?.directory ?? data.location.default().directory, title: route.data.type === "session" ? (data.session.get(route.data.sessionID)?.title ?? route.data.sessionID) : "New session", ready: dialog.stack.length === 0 && promptRef.current?.focused === true && promptRef.current?.mode === "normal" }),\n    text => promptRef.current?.appendEditorContext?.(text) ?? false,\n  )))'},
+  {id:'editor.prompt-type',file:'packages/tui/src/component/prompt/index.tsx',
+   before:'  set(prompt: PromptInfo): void',
+   after:'  set(prompt: PromptInfo): void\n  appendEditorContext?(text: string): boolean'},
+  {id:'editor.prompt-append',file:'packages/tui/src/component/prompt/index.tsx',scopeAfter:'  const ref: PromptRef = {',
+   before:'    set(prompt) {',
+   after:'    appendEditorContext(text) {\n      if (disabled() || store.mode !== "normal" || dialog.stack.length || !input || input.isDestroyed) return false\n      input.gotoBufferEnd()\n      input.insertText((input.plainText ? "\\n\\n" : "") + text)\n      input.gotoBufferEnd()\n      input.focus()\n      return true\n    },\n    set(prompt) {'},
+];
+export const patches = [...presentation,...lifecycle,...service,...build,...editor];

@@ -35,3 +35,10 @@ extract text from pixels. Unsupported rendering retains source and an error.
 
 Only operation inside Lumen is supported. Browser/Web UI assets are omitted
 from this CLI build. Other terminals and macOS/Linux are not release-validated.
+
+The editor bridge adds a draft-only append method to the original composer.
+Each TUI advertises its current directory and a unique inbox in its pane's private
+temporary media directory. Neovim sends an explicitly selected snapshot to one
+matching TUI; acknowledgements, limits and expiry prevent blind retries. It does
+not call a model, start a server, save the editor buffer or submit the prompt.
+The inbox and descriptor are removed when the TUI unmounts.

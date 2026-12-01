@@ -17,9 +17,12 @@ const run=async(name,command,args)=>{
   return log;
 };
 const log=await run('tui',bun,['--tsconfig-override','../../lumen.tsconfig.json','test','./test/lumen-markdown.test.ts','--rerun-each','10']);
+const editorLog=await run('editor',bun,['--tsconfig-override','../../lumen.tsconfig.json','test','./test/lumen-editor.test.ts','--rerun-each','10']);
+const editorCount=Number(editorLog.match(/\b(\d+) pass\b/)?.[1]);
+if(editorCount!==40||!editorLog.includes('0 fail'))throw Error('Editor bridge regression tests missing');
 await run('typecheck',process.execPath,['../../node_modules/@typescript/native/bin/tsc','-p','../../lumen-adapter.tsconfig.json']);
 const count=Number(log.match(/\b(\d+) pass\b/)?.[1]);
 if(count<70||!log.includes('0 fail'))throw Error('Adapter test count missing');
-const result={inputsSha256:await inputsFingerprint(),scope:'Lumen adapter and real OpenTUI Markdown/ImageRenderables, ten repeats; not the complete upstream test suite',count,typecheck:true,exitStatus:0,rendererSha256:await hash(renderer),adapterSha256:await hash(join(root,'integrations/opencode/lumen-markdown.ts')),testsSha256:await hash(join(root,'tests/opencode/lumen-markdown.test.ts'))};
+const result={inputsSha256:await inputsFingerprint(),scope:'Lumen adapter and real OpenTUI Markdown/ImageRenderables, ten repeats; not the complete upstream test suite',count,editorCount,editorTestsSha256:await hash(join(root,'tests/opencode/lumen-editor.test.ts')),typecheck:true,exitStatus:0,rendererSha256:await hash(renderer),adapterSha256:await hash(join(root,'integrations/opencode/lumen-markdown.ts')),testsSha256:await hash(join(root,'tests/opencode/lumen-markdown.test.ts'))};
 await writeFile(join(output,'result.json'),JSON.stringify(result,null,2));
 console.log(JSON.stringify(result));

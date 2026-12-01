@@ -7,7 +7,8 @@
   "references": [],
   "files": [
     "packages/tui/src/plugin/lumen-markdown.ts",
-    "packages/tui/test/lumen-markdown.test.ts"
+    "packages/tui/test/lumen-markdown.test.ts",
+    "packages/tui/src/plugin/lumen-editor.ts"
   ],
   "include": [],
   "exclude": []

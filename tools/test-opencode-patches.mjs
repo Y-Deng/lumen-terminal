@@ -23,5 +23,5 @@ assert.deepEqual(applied,prepared,'Refactor changed the pinned upstream behavior
 assert.deepEqual(await preparePatchPlan(upstream,patches),prepared,'Patches are not idempotent');
 const hashes={};for(const [file,text] of prepared)hashes[file]=sha256(text);
 const result={patches:patches.length,files:prepared.size,pristineRoundtrip:true,preparedIdempotent:true,exitStatus:0,hashes,
-  scope:'Exact seven pinned upstream files, reconstructed pristine contexts; not a clean dependency installation'};
+  scope:'Exact pinned upstream files, reconstructed pristine contexts; not a clean dependency installation'};
 await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));

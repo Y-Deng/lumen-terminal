@@ -61,8 +61,42 @@ impl Smoke {
                     self.since = Instant::now();
                     return Task::none();
                 }
-                let _ = app.update(Message::Write(1, b"LUMEN_RICH_ACCEPTANCE\r".to_vec()));
-                self.next();
+                let _ = app.update(Message::Write(1, b"LUMEN_RICH_ACCEPTANCE".to_vec()));
+                let fixture =
+                    std::path::PathBuf::from(std::env::var_os("LUMEN_LCODE_FIXTURE").unwrap());
+                std::fs::write(fixture.join("editor-ready"), "ready").unwrap();
+                self.stage = 60;
+                self.since = Instant::now();
+            }
+            60 if delay => {
+                let fixture =
+                    std::path::PathBuf::from(std::env::var_os("LUMEN_LCODE_FIXTURE").unwrap());
+                if !fixture.join("editor-delivered.json").is_file() {
+                    return Task::none();
+                }
+                let provider =
+                    std::fs::read_to_string(fixture.join("provider.jsonl")).unwrap_or_default();
+                if provider.contains("\"event\":\"request\"") {
+                    return self.finish(app, Some("Editor context submitted without Enter".into()));
+                }
+                if !text.contains("UNSAVED_CONTEXT") || !text.contains("LUMEN_RICH_ACCEPTANCE") {
+                    return self.finish(
+                        app,
+                        Some("Editor context or original draft missing in real TUI".into()),
+                    );
+                }
+                self.pass("Real Neovim visual shortcut appends an unsaved Unicode selection while preserving the existing Lcode draft");
+                self.pass(
+                    "Editor context remains a draft: zero provider requests before explicit Enter",
+                );
+                self.stage = 61;
+                self.since = Instant::now();
+                return self.capture("lcode-editor-draft.png");
+            }
+            61 if delay => {
+                let _ = app.update(Message::Write(1, b"FOLLOWUP_QUESTION\r".to_vec()));
+                self.stage = 5;
+                self.since = Instant::now();
             }
             5 if self.since.elapsed() > Duration::from_secs(6) && images >= 5 => {
                 let pixels: Vec<_> = app.panes[&1].core.graphics.pictures.iter().map(|p| serde_json::json!({"width":p.width,"height":p.height,"columns":p.columns,"rows":p.rows})).collect();
@@ -314,14 +348,38 @@ impl Smoke {
                 self.since = Instant::now();
             }
             14 if delay => {
+                self.cursor_steps = 0;
                 let _ = app.update(Message::DisplayZoom(1));
                 self.next();
             }
+            15 if self.since.elapsed() > Duration::from_secs(3)
+                && images == 0
+                && self.cursor_steps < 32 =>
+            {
+                // A long selected context fills this viewport after zoom. Scroll
+                // down through that user message to bring the reply into view.
+                let _ = app.update(Message::Write(1, b"\x1b[<65;10;5M".to_vec()));
+                self.cursor_steps += 1;
+                self.since = Instant::now();
+                return self.capture(&format!("lcode-zoom-search-{}.png", self.cursor_steps));
+            }
             15 if self.since.elapsed() > Duration::from_secs(3) && images > 0 => {
                 self.pass("Display zoom reflows the running rich TUI");
-                self.stage = 21;
+                self.stage = 62;
+                self.cursor_steps = 0;
                 self.since = Instant::now();
                 return self.capture("lcode-06-zoom.png");
+            }
+            62 if delay && text.contains("LUMEN_REPLY_END") => {
+                // Establish the reply end before testing PageUp/PageDown, even
+                // when a long editor selection precedes that reply.
+                self.stage = 21;
+                self.since = Instant::now();
+            }
+            62 if delay && self.cursor_steps < 8 => {
+                let _ = app.update(Message::Write(1, b"\x1b[6~".to_vec()));
+                self.cursor_steps += 1;
+                self.since = Instant::now();
             }
             21 if delay => {
                 self.frame = text;

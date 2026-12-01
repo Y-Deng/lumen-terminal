@@ -102,6 +102,11 @@ if(process.env.LUMEN_CLARITY_EVIDENCE){
   summary.displayClarity=true;
 }
 if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
+const editorLua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_lcode.lua'],{TERM_PROGRAM:'LumenIced',LUMEN_SOURCE:root,LUMEN_TEST_REPORT:join(evidence,'editor-neovim.json')});
+const editorResult=JSON.parse(await readFile(join(evidence,'editor-neovim.json'),'utf8'));
+if(editorResult.error!==null||editorResult.passed.length!==12)throw Error('Neovim editor selection regression failed');
+await writeFile(join(evidence,'editor-neovim.log'),editorLua);
+summary.editorSelectionChecks=editorResult.passed.length;
 summary.opencodeCompanion=false;
 summary.opencodeNative=false;
 summary.startupHandshake=true;
@@ -119,6 +124,10 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
   summary.opencodePane=true;
   summary.opencodeChecks=lcode.passed.length;
   summary.opencodeAdapterTests=adapter.count;
+  const editor=JSON.parse(await readFile(join(dir,'editor-context.json'),'utf8'));
+  if(!editor.ok||!editor.diskUnchanged||!editor.modified||editor.exitStatus!==0||lcode.passed.length<26||adapter.editorCount!==40||adapter.editorTestsSha256!==sha256(await readFile(join(root,'tests/opencode/lumen-editor.test.ts'))))throw Error('Editor context live or adapter regression missing');
+  summary.editorContext=true;
+  summary.editorAdapterTests=adapter.editorCount;
   if(process.env.LUMEN_LCODE_SHARED_EVIDENCE){
     const sharedDir=resolve(process.env.LUMEN_LCODE_SHARED_EVIDENCE);
     const shared=JSON.parse(await readFile(join(sharedDir,'result.json'),'utf8'));
@@ -126,6 +135,8 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
     if(shared.failure!==null||shared.exitStatus!==0||shared.passed.length<22||shared.executableSha256!==executableSha256||parity.passed.length!==6||!parity.serviceSurvived||!shared.savedServiceEnv||!lcode.savedServiceEnv||!lcode.canonicalOwnedFallback||parity.skinSha256!==lcode.runtimeHashes['opencode/opencode.exe'])throw Error('Shared OpenCode config/service acceptance failed or stale');
     for(const [file,expected] of Object.entries(shared.runtimeHashes))if(sha256(await readFile(join(runtime,file)))!==expected)throw Error('Shared OpenCode runtime changed: '+file);
     await cp(sharedDir,join(evidence,'lcode-shared'),{recursive:true,filter:p=>!p.endsWith('.bin')&&!p.includes('temp')&&!p.includes('photos')});
+    const sharedEditor=JSON.parse(await readFile(join(sharedDir,'editor-context.json'),'utf8'));
+    if(!sharedEditor.ok||sharedEditor.exitStatus!==0||shared.passed.length<26)throw Error('Shared service editor context acceptance missing');
     summary.opencodeSharedConfigChecks=parity.passed.length;
     summary.opencodeSharedService=true;
   }

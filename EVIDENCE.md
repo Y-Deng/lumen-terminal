@@ -1,3 +1,55 @@
+# EVIDENCE — Neovim 与 Lcode 联动
+
+2026-12-01，Asia/Shanghai；feature/nvim-lcode-context；Windows x64；Rust 1.91.1、Node 24.19.0、Bun 1.4.4。路径相对仓库根目录；N 是本轮结果，后续 D/G/R/Y/S/A/Q 均为历史记录。
+
+## N1 — 实现与复现范围
+
+- integrations/nvim/lcode.lua 与 bootstrap.lua：真实缓冲区选区、文件/行列、同目录目标、快捷键/命令。
+- integrations/opencode/lumen-editor.ts + tools/opencode/patches.mjs：每个 TUI 自有 inbox、过期/大小/目录/模式校验、ack 和重复请求保护；原生 PromptRef 追加，不替换输入框。
+- lcode 2.4.3-lumen.5，仅在 Lumen 内启用。所有端到端测试使用隔离 XDG/临时目录和本机 provider，不调用真实账户。
+
+## N2 — 已通过的局部检查
+
+- Neovim --headless -u NONE -n -i NONE -l tests/neovim/nvim_lcode.lua：退出0、12项通过。../../work/lcode-context-neovim-r3.{log,json}。
+- node tools/test-opencode.mjs UPSTREAM BUN RENDERER MEDIA ../../work/context-adapter：退出0。70次原有富媒体组件测试、40次新桥接测试、TypeScript适配层检查；result.json 绑定源文件/二进制哈希。不是整个上游测试。
+- node tools/test-rich-quality.mjs RENDERER ../../work/context-corpus：退出0，36/36公式实际worker栅格化通过。
+- node --test tools/opencode/patches.test.mjs：退出0、2项通过；context-patch-unit.log。15个补丁/8个上游文件的往返及幂等通过，context-patch-roundtrip/result.json；不是干净环境依赖安装。
+- node tools/check-architecture.mjs：退出0，context-architecture.log。
+- cargo build --release --locked --workspace -j 4：context-build-r6.log 退出0。当前测试 EXE SHA256 14bdf74150d2dc4400486cbe42499f975953149119e4621faedce7ab0d78724e。
+- Bun 从现有固定上游依赖构建：context-opencode-build.log 退出0，context-notices/build.json 绑定实际 skin/适配器/锁文件；没有声称 fresh install 通过。
+
+## N3 — 实际联动与完整验收进度
+
+真实 Neovim Visual 模式按映射键 coc，向实际 ConPTY/OpenCode 草稿发送中文路径、行列、未保存内容。context-lcode-r1/lcode-editor-draft.png 已人工查看；原草稿、快照、文件位置完整，Enter前provider日志无请求；Enter后请求含FOLLOWUP_QUESTION。文件仍为original disk content。该局部成功不代表完整回归通过。
+
+最终 context-lcode-r5 与 context-shared 各26项全部通过，failure=null、exitStatus=0。两条路径都验证了原草稿保留、Enter前无请求、主动Enter后完整内容+FOLLOWUP_QUESTION进入provider，以及TUI退出后descriptor/inbox消失。shared/config-parity.json另有6项通过，serviceSurvived=true。正式包中Lua插件、bootstrap、launcher、worker、skin的manifest哈希与实际联动测试输入一致；GUI EXE哈希与最终包一致。
+
+## N4 — 失败与纠正记录
+
+- lcode-context-neovim-r1：结束中文字符的字节列是末字节，旧断言及Unicode列换算不正确；修正为getregionpos字节范围与charidx码点列。
+- r2：Tab块选区断言误把屏幕宽度当字节数；实际getregion正确输出alpha 中 / beta+Tab，纠正测试。r3十二项通过。
+- 首次架构检查遗漏RUSTUP_TOOLCHAIN=stable，rustup写临时文件被拒绝；设置后通过。没有改变系统Rust配置。
+- context-lcode-r1/r2：完整回归stage15超时，选区已送达；缩放视口被长用户消息占满。
+- r3补充lcode-zoom-search-1.png，实际截图确认视口在用户消息，向上滚动方向错误；人工终止该测试。r4改为向下滚动后缩放图片已实际显示（lcode-06-zoom.png），但后续PageUp需先回到回复末尾；该轮人工终止，未记为通过。
+- context-build-r4：测试EXE仍占用时构建失败（os error 5）；终止自有测试会话后r5/r6重建通过。
+- 所有失败/中断证据保留在work，不把启动命令、截图存在或部分通过写作整体完成。
+- 中断测试后的CIM监听进程查询受沙箱限制失败；改用本机HTTP直接探测，r3/r4测试模型端口均ECONNREFUSED，见context-interrupted-fixture-cleanup.json；未声称全系统进程枚举成功。
+
+## N5 — 最终包验收，2026-12-01
+
+- node platforms/windows/smoke.mjs EXE RUNTIME ../../work/context-gui：退出0，138项检查、failure=null；内部事件+真实ConPTY/wgpu截图，不是OS键鼠输入验收。
+- LUMEN_DISPLAY_CLARITY=1单独运行smoke：context-clarity/result.json退出0、4项通过；100/120/150/200%应用缩放，不代表跨显示器DPI已验证。
+- node platforms/windows/verify.mjs FINAL_EXE FINAL_RUNTIME ../../work/context-gui：退出0；verification.json/log绑定sourceSha256=77d407793170e1f79af261d10c1885f5e08fb9d02a7b92516cea6b846f465011与当前EXE。126项Rust、Clippy、Lua/LazyVim、60次Shell启动压力通过；split/float/last退出65.77/49.52/49.78ms。独立官方TUI probe未重跑（opencodeTui=false）；实际Lcode两路径已测。
+- 随包bin/nvim.exe在全新隔离LazyVim配置中加载bootstrap，normal/visual映射与:LcodeSend存在，实际Visual按键派发产生预期无目标提示，磁盘内容未改变；context-lazyvim-shortcut.{lua,json,log}退出0。headless不等于物理键盘。
+- cargo fmt --all -- --check、git diff --check、Node验证/封包脚本语法检查退出0。补丁最终往返报告context-patch-roundtrip-final/result.json：15补丁/8文件、幂等与原文恢复通过。
+- node platforms/windows/package.mjs ...：context-package-final.log退出0。node platforms/windows/seal.mjs FINAL_RUNTIME ../../work/context-gui：context-seal.log退出0。
+- ../../work/verify-editor-archive.ps1：退出0，context-archive-verification.json中9529个载荷文件哈希全匹配、extraFiles=0。
+- 程序：../Lumen-Iced-0.9.0-dev.12-windows-x64/Lumen-Iced.exe；SHA256=14bdf74150d2dc4400486cbe42499f975953149119e4621faedce7ab0d78724e。
+- ZIP：../Lumen-Iced-0.9.0-dev.12-windows-x64.zip；SHA256=95772b5de79e9b0b55518a47e2af577bed59cf9e15cab3f34d4335d8c664ad10，232142695字节。候选目录不作为交付包。
+- 旧0.8.1 EXE SHA256=16edb23cd5f90d3b5c5e3e2ff03e2c097c5bc1418b0ac9cac470c6012e47272c；dev.11 EXE=aec7cae3a106309dc76d8c146e9234923820b28e1904f6586d1b99eca01315f2；dev.11 ZIP=872e415cff6b901bc0a2e046e68ff1e74aca456e45d9e91c6f74d5f76756d42d，均与历史记录相同。
+
+## 历史结果（本轮不据此宣称通过）
+
 # EVIDENCE — 界面显示清晰度
 
 2026-12-01，Asia/Shanghai；fix/display-clarity；0.9.0-dev.11；Windows x64，Rust 1.91.1，Node 24.19.0，Bun 1.4.4。

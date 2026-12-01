@@ -5,6 +5,7 @@ import {resolve,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {configParity} from '../../tests/opencode/config-parity.mjs';
+import {sendEditorFixture} from '../../tests/opencode/editor-live.mjs';
 const [exe,runtime,evidence,official]=process.argv.slice(2).map(x=>resolve(x));
 if(!evidence)throw Error('Usage: lcode-smoke.mjs EXE RUNTIME NEW_EVIDENCE');
 if(await stat(evidence).then(()=>true,()=>false))throw Error('Use a new evidence directory');
@@ -17,7 +18,8 @@ const body=await readFile(reply,'utf8');
 const photo='![preview](photos/01-red.png)';
 await writeFile(reply,body.replace(photo,'').replace('中文字体',photo+'\n\n中文字体'));
 const provider=spawn(process.execPath,['tests/opencode/provider.mjs','0',join(service,'provider.jsonl'),reply],{windowsHide:true,stdio:['ignore','pipe','pipe']});
-let app,parity;
+let app,parity,editorTask;
+const editorAbort=new AbortController();
 try {
   const port=await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(Error('Provider startup timed out')),10000);
@@ -31,6 +33,7 @@ try {
   for(const key of ['OPENCODE_CONFIG','OPENCODE_CONFIG_DIR','OPENCODE_CONFIG_CONTENT','OPENCODE_DB','OPENCODE_TUI_CHANNEL','OPENCODE_PASSWORD','OPENCODE_SERVER_PASSWORD','LUMEN_FIXTURE_KEY'])delete env[key];
   if(official)parity=await configParity({official,skin:join(runtime,'opencode/opencode.exe'),fixture:service,env});
   app=spawn(exe,['--runtime-dir',runtime,'--self-test',evidence],{windowsHide:true,stdio:['ignore','pipe','pipe'],env});
+  editorTask=sendEditorFixture({service,runtime,env,signal:editorAbort.signal}).catch(error=>({error:String(error)}));
   let logs='';app.stdout.on('data',b=>logs+=b);app.stderr.on('data',b=>logs+=b);
   const timeout=setTimeout(()=>app.kill(),240000);
   const [exitStatus]=await once(app,'exit');clearTimeout(timeout);
@@ -43,6 +46,14 @@ try {
   for(const file of ['bin/lcode.exe','bin/lumen-rich.exe','opencode/opencode.exe'])report.runtimeHashes[file]=await hash(join(runtime,file));
   report.providerRequests=(await readFile(join(service,'provider.jsonl'),'utf8').catch(()=>'' )).trim().split('\n').filter(Boolean).map(JSON.parse);
   if(exitStatus===0&&report.failure===null){
+    const editor=await editorTask;
+    if(editor.error)throw Error(editor.error);
+    const submitted=JSON.stringify(report.providerRequests.filter(r=>r.event==='request').map(r=>r.user));
+    for(const token of ['LUMEN_RICH_ACCEPTANCE','UNSAVED_CONTEXT','FOLLOWUP_QUESTION','context 中文 [x].tex','L1:C1','unsaved buffer snapshot'])if(!submitted.includes(token))throw Error('Submitted context missing: '+token);
+    for(const p of [editor.descriptor,editor.inbox])if(await stat(p).then(()=>true,()=>false))throw Error('Editor bridge survived TUI exit: '+p);
+    await writeFile(join(evidence,'editor-context.json'),JSON.stringify(editor,null,2));
+    report.passed.push('Explicit Enter submits the original draft, selected file positions/content and subsequently typed question');
+    report.passed.push('TUI exit removes its editor descriptor and inbox');
     const requests=report.providerRequests.filter(r=>r.event==='request');
     if(!requests.length||requests.some(r=>!r.authorized))throw Error('Saved service.env did not reach the local provider');
     report.savedServiceEnv=true;
@@ -56,4 +67,4 @@ try {
   if(exitStatus===0&&report.failure===null&&parity)await parity.finish(evidence);
   console.log(JSON.stringify({evidence,checks:report.passed.length,failure:report.failure,exitStatus}));
   if(exitStatus!==0||report.failure!==null)process.exitCode=1;
-} finally {app?.kill();provider.kill();parity?.stop();}
+} finally {editorAbort.abort();app?.kill();provider.kill();parity?.stop();}

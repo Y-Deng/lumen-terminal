@@ -12,8 +12,10 @@ if(!process.argv.includes('--check')){
   await writePatchPlan(upstream,plan);
   for(const [source,target] of [
     ['integrations/opencode/lumen-markdown.ts','packages/tui/src/plugin/lumen-markdown.ts'],
+    ['integrations/opencode/lumen-editor.ts','packages/tui/src/plugin/lumen-editor.ts'],
     ['integrations/display-metrics.json','packages/tui/src/plugin/lumen-display.json'],
     ['tests/opencode/lumen-markdown.test.ts','packages/tui/test/lumen-markdown.test.ts'],
+    ['tests/opencode/lumen-editor.test.ts','packages/tui/test/lumen-editor.test.ts'],
   ])await copyFile(join(root,source),join(upstream,target));
   for(const name of ['pnpm-lock.yaml','pnpm-workspace.yaml','lumen.tsconfig.json','lumen-adapter.tsconfig.json'])
     await copyFile(join(root,'integrations/opencode/build',name),join(upstream,name));

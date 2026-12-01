@@ -1,28 +1,22 @@
-# STATUS — 界面显示清晰度
+# STATUS — Neovim 与 Lcode 联动
 
-2026-12-01；fix/display-clarity；Windows 0.9.0-dev.11。
+2026-12-01；feature/nvim-lcode-context；Windows 0.9.0-dev.12。
 
-## 本次备份状态
+## 已完成并验证
 
-源码提交 c14aad131a03ac9e2c782ee7de7bdcdd0746913a 及八个 dev.4–dev.11 标签已上传并读回核验。旧远端引用未变；运行包按用户要求仅本地保留。最终文档提交/完整备份与恢复结果以 ../../work/clarity-github-backup-20261201/final.json 为准。[核验记录](docs/ICED_0.9.0_DEV11_GITHUB_BACKUP.md)。
+- 同目录选区桥接、原生输入框草稿追加、<leader>coc 和 :LcodeSend 已实现，未保存内容可以发送，不保存论文、不自动提交（N1）。
+- 12项Neovim选区/通信检查、40次桥接测试、70次富媒体组件测试、TypeScript检查、36/36公式语料通过；随包LazyVim自动加载及Visual快捷键调用另行通过（N2、N5）。
+- 自有后端与复用官方服务两条实际Lcode链路各26项通过，配置/会话共享6项通过。Enter前没有模型请求，后续输入与位置/内容一并发送，退出清理描述符和inbox（N3）。
+- 126项Rust测试、Clippy、138项Windows GUI检查、4档缩放、60次Shell启动压力及退出延迟检查通过（N5）。
+- 新目录和ZIP已封装，9529个载荷文件全部哈希匹配、无多余文件。0.8.1及dev.11保留，旧EXE及dev.11 ZIP哈希未变（N5）。
 
-## 清晰度开发已完成与已验证（本次未重跑运行测试）
+## 版本控制与备份
 
-- 恢复默认 sRGB 界面混合及边界像素对齐；按实际窗口 DPI × 应用缩放对齐终端字形原点，字号/格子/用户设置不变（D1）。
-- 126 项 Rust 单测、Clippy、release 构建、架构检查通过（D2）。
-- 四档应用缩放的前后实际 wgpu 截图完成；120% 对照中发灰/发胀的笔画边缘减轻（人工观察，不是主观评分的量化）（D2）。
-- 138 项完整 GUI 检查、两条 Lcode 各 22 项、6 项共享配置、70 次组件测试、36/36 公式、60 次 Shell 启动压力及退出验证通过（D2）。
-- Windows 完整运行包 ZIP 的 9519 个载荷哈希核对通过，无多余文件（D3）。
+本轮未推送GitHub。源码实现、发行包已就绪；本地提交与源码备份核验将在完成后记录于EVIDENCE N6及../../work/context-final-identity.json。运行包不替代源码历史备份。
 
-## 最终记录
+## 阻塞、未验证和已知问题
 
-清晰度实现与运行包验收已完成。原始包身份在 ../../work/clarity-final-identity.json；本次 GitHub 后续核验在 ../../work/clarity-github-backup-20261201/remote-final.json 和 final.json。接手须核对实际文件及 git status。
-
-## 阻塞、未实现、未验证和已知问题
-
-- 无待用户处理的阻塞；源码已推送，运行包附件按用户选择未上传。
-- 本次显示器实际 DPI 为 100%；应用缩放 100/120/150/200% 已截图，其他物理显示器及跨显示器拖动未实测。纯计算测试覆盖 0.75–3.75 倍组合比例。
-- 灰度抗锯齿仍不同于 Windows ClearType；未改变位图原始分辨率，不声称低分辨率原图会增加细节。
-- Linux/macOS、物理键鼠/IME、真实模型账户及任意第三方插件未验证。
-- OpenCode 共享服务异常重连仍可能调用 ensure/stop；本轮未修复，不能以正常路径测试通过声称消除该风险。之前恢复记录在 ../../work/opencode-service-recovery-20261201/README.md。
-- Neovim UI/RPC 迁移、彻底消除所有位置竞态仍未完成。R/Y/S/A/Q 为历史记录。
+- 当前功能无待处理阻塞。中途失败/中断和修正保留在N4；缩放后长用户消息改变了视口，最终验收定位实际回复后通过。
+- Linux/macOS、OS物理键盘/IME、真实模型账户及跨机器/远程编辑器未验证。使用的是真实Neovim/OpenCode/ConPTY/wgpu和本机模拟模型。
+- 不自动切换Lumen窗格；Neovim :pwd 需与Lcode当前目录一致；旧Lcode无接收入口；选择大于约64KiB会提示缩小。
+- 历史OpenCode共享服务异常重连所有权风险未修复。既有Neovim定位竞态和UI/RPC迁移未宣称全部解决。
