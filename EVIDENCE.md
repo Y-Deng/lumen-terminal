@@ -1,3 +1,46 @@
+# EVIDENCE — Lcode Alt+N 新建终端
+
+2026-12-01，Asia/Shanghai；fix/lcode-alt-n；Windows x64、Rust1.91.1、Node24.19.0、Bun1.4.4。相对路径基于仓库；K为本轮，I/F等为历史。
+
+## K1 — 原因、修复与单测
+
+- app.rs旧Alt+N分支位于!(locked ^ application_keys)内部；Lcode capture_keys=true、locked=false时该分支不运行。现将Alt+N作为Lumen保留键，在设置/确认弹窗之后、捕获判断之前处理；沿用NewPane和Workspace::insert，浮窗仍创建浮窗。
+- cargo test --locked --offline -p lumen-iced alt_n_ -j4：lcode-alt-n-before-r2.log，exit101、1通过/1失败；application=true、locked=false断言应有2窗格实际1。更早before日志还复现标签模式拦截Alt+N。
+- 新增真实GUI验收第一次编译读取App私有locked字段，exit101（lcode-alt-n-unit.log）；移除该无须访问的测试断言，仍通过真实未按Ctrl+G的测试输入验证。
+- lcode-alt-n-unit-r2.log：exit0、2项通过（0.12秒）。涵盖应用捕获/透传组合、平铺/浮动、模式和最大化清理、设置/确认弹窗、Ctrl/Logo额外修饰及Ctrl+P保留。此时只证明单测，不代表真实GUI或物理键盘通过。
+
+## K2 — 构建、真实运行和交付
+
+- cargo build --release --locked --offline --workspace -j4：最终lcode-alt-n-build-r2.log exit0、16.93秒；EXE SHA256=1bc0b45f0b84aaab8d06368b4474ad39f650d59f3cb5a7bb921062da6a68fb99。r1生产修复相同，r2只调整验收视口等待。
+- 首轮lcode-alt-n-own真实运行已通过11项，包括Alt+N新建两种布局、真实echo执行；随后验收失败exit1，内部application exitStatus=0不代表通过。原因是小浮窗内长草稿开头滚出可视区，测试误将可见网格当作完整输入。result.json及lcode-alt-n-floating.png保留。自测调整为退出后先恢复原平铺视口、等待重绘，再验证草稿两端；最终是否完整通过另记。
+- node tools/test-opencode.mjs UPSTREAM BUN RENDERER MEDIA ../../work/lcode-alt-n-adapter：exit0，100次富媒体组件、40次编辑器桥接、TypeScript通过。node tools/test-rich-quality.mjs RENDERER ../../work/lcode-alt-n-corpus：exit0，36/36。worker SHA256=76182dfbb1852a31c67a03b1618f3a088aeaa0960bb81e684da9766f116b2a05。
+- 本轮不修改或重建OpenCode skin，复用2.4.3-lumen.6及lcode-inline-notices-r1；实际inputsSha256与旧来源一致。本轮不声明重新网络安装上游依赖。
+- node tools/check-architecture.mjs、cargo fmt --all -- --check、git diff --check均exit0。
+- lcode-alt-n-preserved.json：重算0.8.1和dev.14 EXE、dev.14 ZIP均匹配旧值；旧发行物保留，历史标签未移动。
+- package.mjs最终组装exit0：../Lumen-Iced-0.9.0-dev.15-windows-x64-r2，9286载荷文件；源码指纹5677b20d48bd41adbb79f8f80972025b988ad27b0ec4ac0acabad4e63e6f4518与实际重算一致。无r2后缀为测试视口修正前的中间版本，不交付。
+- lcode-alt-n-own-r2/result.json：最终EXE，34项exit0、failure=null；包括新增5项Alt+N平铺/浮窗、真实Shell命令、退出后原进程/草稿恢复；完整原草稿/选区/后续问题在主动Enter后由本机provider核验。
+- lcode-alt-n-shared-r2：34项exit0、failure=null；config-parity.json另6项通过，serviceSurvived=true。复用服务也验证两种Alt+N终端、草稿保留和退出不停止共享服务。
+- LUMEN_LCODE_INLINE_CHECK=1的lcode-alt-n-inline-r2：20项exit0、failure=null，包含新增Alt+N流程及原生行内正文/公式、宽窄/120%/200%/浮窗滚动。
+- 最终完整GUI/verify见K3，ZIP另记K4。
+
+## K3 — 最终完整验证
+
+- node platforms/windows/smoke.mjs EXE RUNTIME ../../work/lcode-alt-n-gui-r2：exit0、138项、failure=null。LUMEN_DISPLAY_CLARITY=1的clarity-r2：exit0、4项。内部应用输入事件、实际ConPTY/wgpu，不是OS物理键盘/IME验证。
+- 设置LUMEN_LCODE_EVIDENCE=own-r2、LUMEN_LCODE_SHARED_EVIDENCE=shared-r2、LUMEN_LCODE_ADAPTER_EVIDENCE=adapter、LUMEN_RICH_EVIDENCE=corpus、LUMEN_CLARITY_EVIDENCE=clarity-r2、LUMEN_INLINE_EVIDENCE=inline-r2为lcode-alt-n对应完整路径后，node platforms/windows/verify.mjs FINAL_EXE FINAL_RUNTIME ../../work/lcode-alt-n-gui-r2：exit0。日志lcode-alt-n-verify.log和gui-r2/verification.{json,log}。
+- 131项Rust、Clippy、Lua/LazyVim、14项编辑器选区、60次Shell启动压力通过；split/float/last退出60.1119/49.183/49.3065ms。altNInApplication=true、altNSharedService=true、opencodeChecks=34、inlineProseChecks=20、opencodeSharedConfigChecks=6、opencodeAdapterTests=100、editorAdapterTests=40、opencodeMathCases=36。
+- 最终EXE SHA256=1bc0b45f0b84aaab8d06368b4474ad39f650d59f3cb5a7bb921062da6a68fb99，源码指纹5677b20d48bd41adbb79f8f80972025b988ad27b0ec4ac0acabad4e63e6f4518与正式r2包匹配。GUI/Lcode使用新EXE和首个dev.15组装目录中的运行文件，最终verify逐项哈希核对与正式r2一致；没有声称在新路径重新执行全部GUI。
+- opencodeTui=false仅表示未另跑独立官方TUI探测；两条Lcode路径已验证。Linux/macOS、物理键盘/IME、真实模型账户未验收。
+- seal与ZIP逐文件核验已通过，见K4。
+
+## K4 — 运行包封装与核验
+
+- node platforms/windows/seal.mjs ../Lumen-Iced-0.9.0-dev.15-windows-x64-r2 ../../work/lcode-alt-n-gui-r2：exit0，日志lcode-alt-n-seal.log，已包含本轮test-evidence。
+- ../../work/verify-editor-archive.ps1 -Archive ZIP -Report ../../work/lcode-alt-n-archive-verification.json：exit0；9601个载荷文件逐一SHA256匹配，extraFiles=0。
+- 运行程序：../Lumen-Iced-0.9.0-dev.15-windows-x64-r2/Lumen-Iced.exe（EXE身份见K3）。便携ZIP同名加.zip，237272245字节，SHA256=5fb83350cec8a19747763cdf30b55349c9399e1b3cfeff5eecf60b4639c4192e，另有.sha256。
+- 原dev.14/0.8.1保持不变；须启动新版Lumen，旧进程不会热更新。当前不含r2的dev.15目录为中间产物，未交付。
+
+## 历史记录（以下不是dev.15本轮结果）
+
 # EVIDENCE — Lcode 原生正文与行内公式排版
 
 2026-12-01，Asia/Shanghai；fix/lcode-inline-layout；Windows x64，Rust1.91.1、Node24.19.0、Bun1.4.4。路径相对仓库；I 为本轮真实证据，F/N 等均为历史。只有标明通过的范围才已验收。

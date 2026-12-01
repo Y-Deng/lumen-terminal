@@ -14,6 +14,8 @@ use std::{
 mod clarity;
 #[path = "lcode.rs"]
 mod lcode;
+#[path = "lcode_alt_n.rs"]
+mod lcode_alt_n;
 #[path = "lcode_inline.rs"]
 mod lcode_inline;
 

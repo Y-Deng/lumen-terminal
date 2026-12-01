@@ -145,6 +145,88 @@ mod tests {
         );
     }
     #[test]
+    fn alt_n_creates_tiled_and_floating_panes_even_when_application_captures_keys() {
+        for application in [true, false] {
+            for locked in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = App::new(
+                    dir.path().into(),
+                    dir.path().into(),
+                    dir.path().join("layout.json"),
+                    true,
+                );
+                app.locked = locked;
+                app.panes
+                    .get_mut(&1)
+                    .unwrap()
+                    .core
+                    .presentation
+                    .capture_keys = application;
+                app.panes.get_mut(&1).unwrap().core.feed(b"ORIGINAL_PANE");
+                app.zoom = Some(1);
+                key(&mut app, "n", keyboard::Modifiers::ALT);
+                assert_eq!(
+                    app.panes.len(),
+                    2,
+                    "application={application}, locked={locked}"
+                );
+                assert!(!app.workspace().focused_float());
+                assert_eq!(app.mode, ' ');
+                assert!(app.zoom.is_none());
+                assert_eq!(app.locked, locked);
+                let original = app.focus().unwrap();
+                let _ = app.update(Message::Float);
+                app.panes
+                    .get_mut(&original)
+                    .unwrap()
+                    .core
+                    .presentation
+                    .capture_keys = application;
+                app.mode = 't';
+                key(
+                    &mut app,
+                    "N",
+                    keyboard::Modifiers::ALT | keyboard::Modifiers::SHIFT,
+                );
+                assert_eq!(app.panes.len(), 3);
+                assert_eq!(app.workspace().floats.len(), 2);
+                assert!(app.workspace().focused_float());
+                assert_ne!(app.focus(), Some(original));
+                assert!(app.panes[&1].core.plain_text().contains("ORIGINAL_PANE"));
+            }
+        }
+    }
+    #[test]
+    fn alt_n_respects_modal_dialogs_and_extra_modifiers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            dir.path().into(),
+            dir.path().into(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        app.panes
+            .get_mut(&1)
+            .unwrap()
+            .core
+            .presentation
+            .capture_keys = true;
+        for modifier in [keyboard::Modifiers::CTRL, keyboard::Modifiers::LOGO] {
+            key(&mut app, "n", keyboard::Modifiers::ALT | modifier);
+            assert_eq!(app.panes.len(), 1);
+        }
+        app.confirm = Some(CloseTarget::Pane(1));
+        key(&mut app, "n", keyboard::Modifiers::ALT);
+        assert_eq!(app.panes.len(), 1);
+        app.confirm = None;
+        app.settings_open = true;
+        key(&mut app, "n", keyboard::Modifiers::ALT);
+        assert_eq!(app.panes.len(), 1);
+        app.settings_open = false;
+        key(&mut app, "p", keyboard::Modifiers::CTRL);
+        assert_eq!(app.mode, ' ', "OpenCode keeps Ctrl P");
+    }
+    #[test]
     fn empty_tabs_are_removed_without_retargeting_focus_or_confirmation() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(
@@ -1074,6 +1156,10 @@ impl App {
             return self.update(Message::ToggleFloats);
         }
         // Workspace navigation belongs to Lumen even while a TUI owns its keys.
+        if modifiers.alt() && !modifiers.control() && !modifiers.logo() && c == "n" {
+            self.mode = ' ';
+            return self.update(Message::NewPane(Axis::Vertical));
+        }
         if modifiers == keyboard::Modifiers::CTRL && c == "t" {
             self.mode = if self.mode == 't' { ' ' } else { 't' };
             return Task::none();
@@ -1152,7 +1238,6 @@ impl App {
                     _ => c.as_str(),
                 };
                 match direction {
-                    "n" => return self.update(Message::NewPane(Axis::Vertical)),
                     "h" | "j" | "k" | "l" => {
                         return self
                             .focus()
@@ -1439,7 +1524,7 @@ impl App {
             &mode
         };
         let hint = if application_keys && !self.locked {
-            "Ctrl P  命令菜单    Ctrl T  标签    Alt F  浮窗    Ctrl G  窗格操作"
+            "Ctrl P  命令菜单    Ctrl T  标签    Alt N  新建    Alt F  浮窗    Ctrl G  窗格操作"
         } else {
             "Ctrl P  窗格    Alt F  浮窗    Ctrl ,  设置"
         };

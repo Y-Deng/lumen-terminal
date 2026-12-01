@@ -1,24 +1,24 @@
-# HANDOFF — Lcode 原生正文与行内公式排版
+# HANDOFF — Lcode Alt+N 新建终端
 
-2026-12-01；fix/lcode-inline-layout；Windows 0.9.0-dev.14。实际进度见 STATUS；当前证据 I，历史 F/N/D 等不冒充本轮结果。
+2026-12-01；fix/lcode-alt-n；目标Windows 0.9.0-dev.15。先查STATUS与EVIDENCE的K系列，I等历史不替代本轮验收。
 
 ## 实现与边界
 
-integrations/opencode/lumen-inline.ts 使用 OpenTUI Markdown inlineHook 获取带样式 span，用原生 TextBufferView 测量宽度并放置 TextRenderable。公式单独请求 lumen-rich kind=inline，返回 PNG/base64、宽高、基线、密度 JSON；math.rs 与 Neovim 共用测量路径。按墨迹上升/下降预留整行，图片填充到精确格大小，文字对齐同一基线。列表/引用递归保留原生容器。其他块渲染与原 TUI 操作不变。
+apps/lumen-desktop/src/app.rs将Alt+N移至capture_keys判断前，位于设置/关闭确认处理之后，拒绝Ctrl/Logo修饰，清除模式后调用现有NewPane。Workspace::insert决定平铺/浮窗；不改变普通Lcode快捷键、原进程或渲染。
 
-## 遗留和下一步
+新增2项Rust单测；acceptance/lcode_alt_n.rs在真实Lcode未发送草稿状态分别新建平铺/浮动shell，执行echo、exit，核对原草稿/进程恢复。标准Lcode流程增加5项检查；inline专项也经过该流程。verify/seal要求两种服务路径均有Alt+N证据。
 
-1. 完整GUI138、Rust129、Clippy/Lua/压力及最终专项均通过；读取I5/I6和实际报告，封包9595载荷和源码备份独立恢复核验均通过，不将application exitStatus=0误当assertion通过。
-2. 本轮已完成。下一步先核对../../work/lcode-inline-final-identity.json、I7与实际Git状态，再按用户新反馈开发。功能提交57b91d6dd8f78eb74fb975bb59ec4b1d4f4ba989，标签iced-v0.9.0-dev.14不移动。
-3. 物理键盘/IME、多显示器 DPI、Linux/macOS 和真实模型环境另行验收。
-4. 不改真实用户服务、数据库、论文，不移动旧标签，不覆盖旧发行包；本轮未授权 GitHub 推送。
+## 下一步与遗留
 
-## 下一位 Agent 可直接使用的启动提示词
+构建/最终验证通过：Lcode两路径各34、inline20、GUI138、Rust131、Clippy/Lua/LazyVim。seal和ZIP逐文件9601项核验已通过（K4）；运行包已完成。保留旧包，创建本地提交/标签和可恢复备份。没有GitHub推送授权；物理按键与跨平台仍另行验收。
 
-> 接手 C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal。先读 TASK/STATUS/EVIDENCE/HANDOFF，git status --short、branch --show-current、log -3。当前 fix/lcode-inline-layout，从 0affd50 开始；dev.13/0.8.1 原样保留。确认 ../../work/lcode-inline-* 实际结果，不用历史 F 验收替代本轮。
-> PowerShell：RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_INCREMENTAL=0、CARGO_TARGET_DIR=(Resolve-Path native/target).Path、TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path。Bun ../../work/bun144/bun-windows-x64/bun.exe，Node24.19.0，Rust1.91.1。
-> 上游 ../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114，skin 2.4.3-lumen.6 位于 packages/cli/lumen-inline-dist-r2/cli-windows-x64/bin/opencode.exe，provenance ../../work/lcode-inline-notices-r1。重编需 OPENCODE_VERSION=2.4.3-lumen.6、OPENCODE_CHANNEL=latest、OPENCODE_TARGET=windows-x64，并用 Bun --tsconfig-override lumen.tsconfig.json packages/cli/script/build.ts --single --skip-install --skip-web-ui --outdir=NEW。先验证 build 脚本递归删除目标位于 packages/cli 下且目录不存在。不要运行 dev:live 或接触真实服务。
-> 正式组装目录 ../Lumen-Iced-0.9.0-dev.14-windows-x64-r2；无r2后缀及candidate为中间产物，不交付。最终EXE SHA256 815501d4898fd783d4796d42987c64bcd77fc01fa4d9d852d0c8c54d912da0a6。worker SHA256 b78f95951216506ee6233a9a292b81d79c0539bd81420fe5d136b22ca0d24358。
-> 证据前缀 lcode-inline-：before（预期失败旧版）、after-r2（15专项通过，准确120/200%缩放）、adapter-final（100+40和TypeScript）、corpus-final（36）、gui-r2（138/129）、own-r2（29）、shared-r2（29+6）、clarity（4）。所有最终结果exit0，详查result.json/日志。LUMEN_LCODE_INLINE_CHECK=1 开启专项；正常 Lcode 验收不要设置该变量。lcode-smoke.mjs EXE RUNTIME NEW_EVIDENCE [OFFICIAL_EXE] 使用隔离状态、本地 provider；官方EXE C:/Users/DengYongjie/AppData/Roaming/npm/node_modules/@opencode/cli/node_modules/@opencode/cli-windows-x64/bin/opencode.exe。
-> verify.mjs 前设 LUMEN_LCODE_EVIDENCE=own-r2、LUMEN_LCODE_SHARED_EVIDENCE=shared-r2、LUMEN_LCODE_ADAPTER_EVIDENCE=adapter-final、LUMEN_RICH_EVIDENCE=corpus-final、LUMEN_CLARITY_EVIDENCE=clarity、LUMEN_INLINE_EVIDENCE=after-r2（均完整路径），参数最终EXE/运行时/gui-r2目录。源指纹验证期间不再改 apps/crates/integrations/tests/platforms/tools/assets。
-> seal.mjs FINAL_RUNTIME GUI_EVIDENCE 后，用 ../../work/verify-editor-archive.ps1 核验 ZIP。修改代码后必须新目录重新组装。保留原有 options.lua 英文拼写/CJK 忽略变更。功能提交57b91d6dd8f78eb74fb975bb59ec4b1d4f4ba989及标签iced-v0.9.0-dev.14已保存，源码备份独立恢复/fsck通过见I7。运行ZIP SHA256=67f32e59ed99a890373854620781d315e5d142527f2181023c04d2885aa714c9；9595个载荷校验通过。最终纯文档HEAD、补充备份和工作区状态见../../work/lcode-inline-final-identity.json；没有GitHub推送。
+## 可直接执行的启动提示词
+
+> 在 C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal 接手；先读四文档、git status --short、branch --show-current、log -3。当前fix/lcode-alt-n；开发0.9.0-dev.15，起点84f99c5；不要改用户真实OpenCode配置/服务、论文或已有窗口。
+> PowerShell设RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_INCREMENTAL=0、CARGO_TARGET_DIR=(Resolve-Path native/target).Path、TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path。Bun ../../work/bun144/bun-windows-x64/bun.exe，Node24.19.0，Rust1.91.1。
+> 本轮仅改桌面键路由/提示与验收，不改OpenCode生产适配层。复用固定上游../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114/packages/cli/lumen-inline-dist-r2/cli-windows-x64/bin/opencode.exe，2.4.3-lumen.6；provenance ../../work/lcode-inline-notices-r1。不得改历史包/标签。
+> 证据前缀../../work/lcode-alt-n-*：before-r2旧代码exit101；unit-r2新增2项exit0。build-r2最终exit0；own首轮11项后失败（小浮窗草稿开头滚出视口），验收恢复全尺寸后再核对两端。最终own-r2/shared-r2（各34）、inline-r2（20）、gui-r2（138）、clarity-r2（4）、verify（131 Rust与其他回归）已exit0，结果见K3。标准lcode-smoke预期34项，LUMEN_LCODE_INLINE_CHECK=1专项20项；正常验收取消该变量。只使用隔离XDG/Temp与本机provider。
+> 正式新目录../Lumen-Iced-0.9.0-dev.15-windows-x64-r2由platforms/windows/package.mjs生成，输入seed0.8.1、native/target/release/lumen-iced.exe、../../work/iced03-plugins和上述skin/notices。禁止覆盖已有发行目录。
+> 完整verify需LUMEN_LCODE_EVIDENCE、LUMEN_LCODE_SHARED_EVIDENCE、LUMEN_LCODE_ADAPTER_EVIDENCE、LUMEN_RICH_EVIDENCE、LUMEN_CLARITY_EVIDENCE、LUMEN_INLINE_EVIDENCE指向当前且哈希匹配的证据；参数最终EXE/运行时/GUI目录。seal后用../../work/verify-editor-archive.ps1核验所有ZIP载荷。更新四文档，本地提交/标签/备份并独立恢复，不推送GitHub。
+
+> 最终EXE SHA256=1bc0b45f0b84aaab8d06368b4474ad39f650d59f3cb5a7bb921062da6a68fb99；ZIP SHA256=5fb83350cec8a19747763cdf30b55349c9399e1b3cfeff5eecf60b4639c4192e。源码/提交/标签/本地备份最终身份见../../work/lcode-alt-n-final-identity.json，不覆盖旧包。

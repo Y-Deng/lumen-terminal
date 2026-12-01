@@ -12,6 +12,9 @@ fn rich_fingerprint(app: &App) -> String {
 }
 impl Smoke {
     pub(super) fn lcode_step(&mut self, app: &mut App) -> Task<Message> {
+        if self.stage >= 90 {
+            return self.lcode_alt_n_step(app);
+        }
         if self.stage >= 80 {
             return self.lcode_inline_step(app);
         }
@@ -172,7 +175,7 @@ impl Smoke {
                 self.pass(
                     "Editor context remains a draft: zero provider requests before explicit Enter",
                 );
-                self.stage = 65;
+                self.stage = 90;
                 self.since = Instant::now();
                 return self.capture("lcode-editor-draft.png");
             }

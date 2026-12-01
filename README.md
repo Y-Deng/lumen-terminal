@@ -1,7 +1,9 @@
 # Lumen — shared native terminal workspace
 
 **`main` 是 Windows、macOS 和 Linux 的共同开发起点。** 本分支
-`fix/lcode-inline-layout` 开发 Windows `0.9.0-dev.14`：含行内公式的 Lcode 段落
+`fix/lcode-alt-n` 开发 Windows `0.9.0-dev.15`：修复 Lcode 中 `Alt+N` 被捕获，
+现在可直接新建平铺/浮动终端，保留原进程和草稿，无需先按 Ctrl+G。
+继续保留 dev.14：含行内公式的 Lcode 段落
 改用原生文字排版，仅公式使用高密度图片，按实际墨迹边界和基线预留高度。
 包含列表、引用和标题；不再将整段正文栅格化。继续保留 dev.13 的
 `Ctrl+T` 后按 `h/l` 切换工作区、浮窗编辑器联动与临时目录发现修复。
@@ -9,7 +11,7 @@
 按 `<leader>coc` 将文件路径、行列和未保存快照追加到同目录 Lcode 草稿，再自行输入问题并发送。
 保留 dev.11 的清晰度改进、Iced、终端内核及原有操作方式。
 输入 `lcode` 仍在当前窗格运行 OpenCode TUI，富媒体在回复原位置显示，退出返回 Shell。
-Windows 0.8.1 稳定版、dev.13 及其他旧发行物保留；当前进度和验证结果以
+Windows 0.8.1 稳定版、dev.14 及其他旧发行物保留；当前进度和验证结果以
 [STATUS](STATUS.md) 和 [EVIDENCE](EVIDENCE.md) 为准。
 本轮不包含 Neovim 原生 UI/RPC 迁移，也不代表所有图片定位问题都已解决。
 只在 Windows x64 验证；Linux/macOS、真实模型账户和物理键鼠/IME 不在本轮验收范围。

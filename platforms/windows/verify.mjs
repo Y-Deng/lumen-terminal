@@ -139,6 +139,10 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
   if(!editor.ok||!editor.diskUnchanged||!editor.modified||!editor.acknowledged||!editor.realPane||editor.unrelatedEntries!==4200||lcode.passed.length<29||adapter.editorCount!==40||adapter.editorTestsSha256!==sha256(await readFile(join(root,'tests/opencode/lumen-editor.test.ts'))))throw Error('Editor context live or adapter regression missing');
   if(!lcode.passed.some(s=>s.startsWith('Ctrl T l and Ctrl T h'))||!lcode.passed.some(s=>s.includes('hidden floating Lcode beyond 4200')))throw Error('Floating editor and tab-key regression missing');
   summary.editorFloatingAndTabs=true;
+  const altN = lcode.passed.some(s=>s.startsWith('Alt N creates a tiled terminal'))
+    && lcode.passed.some(s=>s.startsWith('Alt N creates another floating terminal'))
+    && lcode.passed.some(s=>s.startsWith('Exiting both Alt N shells'));
+  summary.altNInApplication=altN;
   summary.editorContext=true;
   summary.editorAdapterTests=adapter.editorCount;
   if(process.env.LUMEN_LCODE_SHARED_EVIDENCE){
@@ -152,6 +156,9 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
     if(!sharedEditor.ok||!sharedEditor.acknowledged||!sharedEditor.realPane||sharedEditor.unrelatedEntries!==4200||shared.passed.length<29||!shared.passed.some(s=>s.startsWith('Ctrl T l and Ctrl T h')))throw Error('Shared service editor context acceptance missing');
     summary.opencodeSharedConfigChecks=parity.passed.length;
     summary.opencodeSharedService=true;
+    summary.altNSharedService=shared.passed.some(s=>s.startsWith('Alt N creates a tiled terminal'))
+      && shared.passed.some(s=>s.startsWith('Alt N creates another floating terminal'))
+      && shared.passed.some(s=>s.startsWith('Exiting both Alt N shells'));
   }
   if(process.env.LUMEN_RICH_EVIDENCE){
     const qualityDir=resolve(process.env.LUMEN_RICH_EVIDENCE);
