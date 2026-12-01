@@ -35,8 +35,41 @@ impl Smoke {
         match self.stage {
             0 if delay && text.contains("PS ") => {
                 self.pid = app.panes[&1].session.as_ref().and_then(|s| s.pid);
+                let _ = app.update(Message::NewPane(Axis::Vertical));
+                let _ = app.update(Message::Write(
+                    2,
+                    b"nvim -c \"lua dofile(vim.env.LUMEN_EDITOR_PANE_FIXTURE)\"\r".to_vec(),
+                ));
+                self.stage = 70;
+                self.since = Instant::now();
+            }
+            70 if delay => {
+                let fixture =
+                    std::path::PathBuf::from(std::env::var_os("LUMEN_LCODE_FIXTURE").unwrap());
+                let Ok(bytes) = std::fs::read(fixture.join("editor-pane-ready.json")) else {
+                    return Task::none();
+                };
+                let ready: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                if ready["ok"] != true {
+                    return self.finish(
+                        app,
+                        Some(format!("Real Neovim pane failed startup: {ready}")),
+                    );
+                }
+                if !app.panes[&2]
+                    .core
+                    .term
+                    .mode()
+                    .contains(TermMode::ALT_SCREEN)
+                {
+                    return self.finish(app, Some("Neovim did not enter its real TUI".into()));
+                }
+                self.pass("Packaged LazyVim starts in the tiled pane before Lcode opens in a floating pane");
+                let _ = app.update(Message::Focus(1));
+                let _ = app.update(Message::Float);
                 let _ = app.update(Message::Write(1, b"lcode\r".to_vec()));
-                self.next();
+                self.stage = 1;
+                self.since = Instant::now();
             }
             1 if delay && alt && app.panes[&1].core.presentation.capture_keys => {
                 self.pass("lcode starts the original OpenCode TUI in the current PTY");
@@ -65,6 +98,16 @@ impl Smoke {
                 let fixture =
                     std::path::PathBuf::from(std::env::var_os("LUMEN_LCODE_FIXTURE").unwrap());
                 std::fs::write(fixture.join("editor-ready"), "ready").unwrap();
+                Self::key(app, "f", iced::keyboard::Modifiers::ALT);
+                if app.workspaces[app.active].focus != Some(2)
+                    || app.workspaces[app.active].show_floats
+                {
+                    return self.finish(
+                        app,
+                        Some("Cannot return to tiled Neovim under the Lcode float".into()),
+                    );
+                }
+                let _ = app.update(Message::Write(2, b"gg0v$ coc".to_vec()));
                 self.stage = 60;
                 self.since = Instant::now();
             }
@@ -79,21 +122,58 @@ impl Smoke {
                 if provider.contains("\"event\":\"request\"") {
                     return self.finish(app, Some("Editor context submitted without Enter".into()));
                 }
-                if !text.contains("UNSAVED_CONTEXT") || !text.contains("LUMEN_RICH_ACCEPTANCE") {
+                self.pass("Visible Neovim TUI sends a visual selection to hidden floating Lcode beyond 4200 unrelated temp entries");
+                Self::key(app, "f", iced::keyboard::Modifiers::ALT);
+                self.stage = 61;
+                self.since = Instant::now();
+                return self.capture("lcode-editor-floating-draft.png");
+            }
+            61 if delay => {
+                let _ = app.update(Message::NewTab);
+                let _ = app.update(Message::Tab(0));
+                Self::key(app, "t", iced::keyboard::Modifiers::CTRL);
+                Self::key(app, "l", iced::keyboard::Modifiers::empty());
+                if app.active != 1 {
+                    return self
+                        .finish(app, Some("Ctrl T l was captured by floating Lcode".into()));
+                }
+                Self::key(app, "t", iced::keyboard::Modifiers::CTRL);
+                Self::key(app, "h", iced::keyboard::Modifiers::empty());
+                if app.active != 0
+                    || app.workspaces[app.active].focus != Some(1)
+                    || app.panes[&1].session.as_ref().and_then(|s| s.pid) != self.pid
+                {
                     return self.finish(
                         app,
-                        Some("Editor context or original draft missing in real TUI".into()),
+                        Some("Ctrl T h lost the original floating Lcode process".into()),
                     );
                 }
+                self.pass("Ctrl T l and Ctrl T h switch workspaces from floating Lcode without Ctrl G or restarting either application");
+                let _ = app.update(Message::Tab(1));
+                let _ = app.update(Message::Close);
+                let _ = app.update(Message::ConfirmClose(true));
+                let _ = app.update(Message::Float);
+                // Close only the isolated unsaved fixture through the normal UI action.
+                let _ = app.update(Message::Focus(2));
+                let _ = app.update(Message::Close);
+                let _ = app.update(Message::ConfirmClose(true));
+                let _ = app.update(Message::Focus(1));
+                self.stage = 64;
+                self.since = Instant::now();
+            }
+            64 if delay
+                && text.contains("UNSAVED_CONTEXT")
+                && text.contains("LUMEN_RICH_ACCEPTANCE") =>
+            {
                 self.pass("Real Neovim visual shortcut appends an unsaved Unicode selection while preserving the existing Lcode draft");
                 self.pass(
                     "Editor context remains a draft: zero provider requests before explicit Enter",
                 );
-                self.stage = 61;
+                self.stage = 65;
                 self.since = Instant::now();
                 return self.capture("lcode-editor-draft.png");
             }
-            61 if delay => {
+            65 if delay => {
                 let _ = app.update(Message::Write(1, b"FOLLOWUP_QUESTION\r".to_vec()));
                 self.stage = 5;
                 self.since = Instant::now();

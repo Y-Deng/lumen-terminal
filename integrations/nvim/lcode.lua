@@ -60,18 +60,23 @@ function M.targets(cwd, media)
   while count < 4096 do
     local name, kind = uv.fs_scandir_next(scan)
     if not name then break end
-    count = count + 1
     if kind == "directory" and name:match("^lumen%-preview%-") then
+      -- The OS temp directory can contain tens of thousands of unrelated files.
+      -- Bound candidate inspection, not entries before the first Lumen directory.
+      count = count + 1
       local root = vim.fs.joinpath(parent, name)
       local value = read_json(vim.fs.joinpath(root, "lcode-editor.json"))
       if value and value.v == 1 and type(value.id) == "string" and value.id:match("^[a-f0-9]+$") and #value.id == 32
         and value.inbox == "lcode-editor-" .. value.id and value.cwd == cwd
         and type(value.updatedAt) == "number" and math.abs(os.time() * 1000 - value.updatedAt) < 10000
         and type(value.pid) == "number" and value.pid > 0 and type(value.title) == "string" then
-        local ok, alive = pcall(uv.kill, value.pid, 0)
+        local ok, alive, process_error = pcall(uv.kill, value.pid, 0)
+        -- EPERM means the process cannot be signalled, not that it is absent.
+        -- The fresh heartbeat, private inbox nonce and acknowledgement still apply.
+        local permission_denied = type(process_error) == "string" and process_error:match("^EPERM:")
         local inbox = vim.fs.joinpath(root, value.inbox)
         local info = uv.fs_lstat(inbox)
-        if ok and alive ~= nil and info and info.type == "directory" then
+        if ok and (alive ~= nil or permission_denied) and info and info.type == "directory" then
           value.path = inbox; found[#found + 1] = value
         end
       end

@@ -104,7 +104,7 @@ if(process.env.LUMEN_CLARITY_EVIDENCE){
 if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
 const editorLua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_lcode.lua'],{TERM_PROGRAM:'LumenIced',LUMEN_SOURCE:root,LUMEN_TEST_REPORT:join(evidence,'editor-neovim.json')});
 const editorResult=JSON.parse(await readFile(join(evidence,'editor-neovim.json'),'utf8'));
-if(editorResult.error!==null||editorResult.passed.length!==12)throw Error('Neovim editor selection regression failed');
+if(editorResult.error!==null||editorResult.passed.length!==14)throw Error('Neovim editor selection/discovery regression failed');
 await writeFile(join(evidence,'editor-neovim.log'),editorLua);
 summary.editorSelectionChecks=editorResult.passed.length;
 summary.opencodeCompanion=false;
@@ -125,7 +125,9 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
   summary.opencodeChecks=lcode.passed.length;
   summary.opencodeAdapterTests=adapter.count;
   const editor=JSON.parse(await readFile(join(dir,'editor-context.json'),'utf8'));
-  if(!editor.ok||!editor.diskUnchanged||!editor.modified||editor.exitStatus!==0||lcode.passed.length<26||adapter.editorCount!==40||adapter.editorTestsSha256!==sha256(await readFile(join(root,'tests/opencode/lumen-editor.test.ts'))))throw Error('Editor context live or adapter regression missing');
+  if(!editor.ok||!editor.diskUnchanged||!editor.modified||!editor.acknowledged||!editor.realPane||editor.unrelatedEntries!==4200||lcode.passed.length<29||adapter.editorCount!==40||adapter.editorTestsSha256!==sha256(await readFile(join(root,'tests/opencode/lumen-editor.test.ts'))))throw Error('Editor context live or adapter regression missing');
+  if(!lcode.passed.some(s=>s.startsWith('Ctrl T l and Ctrl T h'))||!lcode.passed.some(s=>s.includes('hidden floating Lcode beyond 4200')))throw Error('Floating editor and tab-key regression missing');
+  summary.editorFloatingAndTabs=true;
   summary.editorContext=true;
   summary.editorAdapterTests=adapter.editorCount;
   if(process.env.LUMEN_LCODE_SHARED_EVIDENCE){
@@ -136,7 +138,7 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
     for(const [file,expected] of Object.entries(shared.runtimeHashes))if(sha256(await readFile(join(runtime,file)))!==expected)throw Error('Shared OpenCode runtime changed: '+file);
     await cp(sharedDir,join(evidence,'lcode-shared'),{recursive:true,filter:p=>!p.endsWith('.bin')&&!p.includes('temp')&&!p.includes('photos')});
     const sharedEditor=JSON.parse(await readFile(join(sharedDir,'editor-context.json'),'utf8'));
-    if(!sharedEditor.ok||sharedEditor.exitStatus!==0||shared.passed.length<26)throw Error('Shared service editor context acceptance missing');
+    if(!sharedEditor.ok||!sharedEditor.acknowledged||!sharedEditor.realPane||sharedEditor.unrelatedEntries!==4200||shared.passed.length<29||!shared.passed.some(s=>s.startsWith('Ctrl T l and Ctrl T h')))throw Error('Shared service editor context acceptance missing');
     summary.opencodeSharedConfigChecks=parity.passed.length;
     summary.opencodeSharedService=true;
   }

@@ -182,6 +182,76 @@ mod tests {
         assert!(app.update(Message::Tick).units() > 0);
     }
     #[test]
+    fn ctrl_t_switches_workspaces_while_application_keys_are_captured_or_locked() {
+        for application in [false, true] {
+            for locked in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = App::new(
+                    dir.path().into(),
+                    dir.path().into(),
+                    dir.path().join("layout.json"),
+                    true,
+                );
+                let _ = app.update(Message::NewTab);
+                let _ = app.update(Message::Tab(0));
+                for pane in app.panes.values_mut() {
+                    pane.core.presentation.capture_keys = application;
+                }
+                app.locked = locked;
+                key(&mut app, "t", keyboard::Modifiers::CTRL);
+                assert_eq!(app.mode, 't');
+                key(&mut app, "l", keyboard::Modifiers::empty());
+                assert_eq!(app.active, 1);
+                assert_eq!(app.mode, ' ');
+                key(&mut app, "t", keyboard::Modifiers::CTRL);
+                key(&mut app, "h", keyboard::Modifiers::empty());
+                assert_eq!(app.active, 0);
+                assert_eq!(app.locked, locked);
+                assert_eq!(app.panes.len(), 2);
+                key(&mut app, "t", keyboard::Modifiers::CTRL);
+                key(&mut app, "t", keyboard::Modifiers::CTRL);
+                assert_eq!(app.mode, ' ');
+            }
+        }
+    }
+    #[test]
+    fn ctrl_t_respects_dialogs_and_does_not_capture_other_control_shortcuts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(
+            dir.path().into(),
+            dir.path().into(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        app.panes
+            .get_mut(&1)
+            .unwrap()
+            .core
+            .presentation
+            .capture_keys = true;
+        app.settings_open = true;
+        key(&mut app, "t", keyboard::Modifiers::CTRL);
+        assert_eq!(app.mode, ' ');
+        app.settings_open = false;
+        app.confirm = Some(CloseTarget::Pane(1));
+        key(&mut app, "t", keyboard::Modifiers::CTRL);
+        assert_eq!(app.mode, ' ');
+        app.confirm = None;
+        for modifiers in [
+            keyboard::Modifiers::CTRL | keyboard::Modifiers::ALT,
+            keyboard::Modifiers::CTRL | keyboard::Modifiers::LOGO,
+            keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT,
+        ] {
+            key(&mut app, "t", modifiers);
+            assert_eq!(app.mode, ' ');
+        }
+        key(&mut app, "p", keyboard::Modifiers::CTRL);
+        assert_eq!(app.mode, ' ');
+        key(&mut app, "t", keyboard::Modifiers::CTRL);
+        key(&mut app, "x", keyboard::Modifiers::empty());
+        assert!(matches!(app.confirm, Some(CloseTarget::Tab(0))));
+    }
+    #[test]
     fn pane_creation_tabs_and_floats_share_the_new_limits() {
         // An empty runtime deliberately prevents launching real processes here.
         // The smoke suite separately exercises >8 real ConPTY sessions.
@@ -1003,6 +1073,34 @@ impl App {
             self.mode = ' ';
             return self.update(Message::ToggleFloats);
         }
+        // Workspace navigation belongs to Lumen even while a TUI owns its keys.
+        if modifiers == keyboard::Modifiers::CTRL && c == "t" {
+            self.mode = if self.mode == 't' { ' ' } else { 't' };
+            return Task::none();
+        }
+        if self.mode == 't' {
+            self.mode = ' ';
+            if modifiers.control() || modifiers.alt() || modifiers.logo() {
+                return Task::none();
+            }
+            let direction = match key.as_ref() {
+                Key::Named(Named::ArrowLeft) => "h",
+                Key::Named(Named::ArrowRight) => "l",
+                _ => c.as_str(),
+            };
+            return match direction {
+                "n" => self.update(Message::NewTab),
+                "h" => self.update(Message::Tab(
+                    (self.active + self.workspaces.len() - 1) % self.workspaces.len(),
+                )),
+                "l" => self.update(Message::Tab((self.active + 1) % self.workspaces.len())),
+                "x" => {
+                    self.confirm = Some(CloseTarget::Tab(self.active));
+                    Task::none()
+                }
+                _ => Task::none(),
+            };
+        }
         let application_keys = self
             .focus()
             .and_then(|id| self.panes.get(&id))
@@ -1037,7 +1135,6 @@ impl App {
             if modifiers.control() {
                 if let Some(mode) = match c.as_str() {
                     "p" => Some('p'),
-                    "t" => Some('t'),
                     "n" => Some('n'),
                     "h" => Some('h'),
                     _ => None,
@@ -1090,15 +1187,6 @@ impl App {
                         .focus()
                         .and_then(|id| self.workspace().cycle(id, modifiers.shift()))
                         .map(Message::Focus),
-                    ('t', "n") => Some(Message::NewTab),
-                    ('t', "h") => Some(Message::Tab(
-                        (self.active + self.workspaces.len() - 1) % self.workspaces.len(),
-                    )),
-                    ('t', "l") => Some(Message::Tab((self.active + 1) % self.workspaces.len())),
-                    ('t', "x") => {
-                        self.confirm = Some(CloseTarget::Tab(self.active));
-                        None
-                    }
                     ('p', "h" | "j" | "k" | "l") => self
                         .focus()
                         .and_then(|id| self.workspace().neighbor(id, direction))
@@ -1141,7 +1229,7 @@ impl App {
                     }
                     _ => None,
                 };
-                if self.mode == 'p' || self.mode == 't' {
+                if self.mode == 'p' {
                     self.mode = ' ';
                 }
                 return action.map(|m| self.update(m)).unwrap_or_else(Task::none);
@@ -1351,7 +1439,7 @@ impl App {
             &mode
         };
         let hint = if application_keys && !self.locked {
-            "Ctrl P  命令菜单    Alt F  浮窗    Ctrl G  窗格操作"
+            "Ctrl P  命令菜单    Ctrl T  标签    Alt F  浮窗    Ctrl G  窗格操作"
         } else {
             "Ctrl P  窗格    Alt F  浮窗    Ctrl ,  设置"
         };

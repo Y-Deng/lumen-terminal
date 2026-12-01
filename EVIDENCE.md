@@ -1,3 +1,58 @@
+# EVIDENCE — Lcode 标签切换与浮窗选区联动修复
+
+2026-12-01，Asia/Shanghai；fix/lcode-tabs-and-discovery；Windows x64；Rust 1.91.1、Node 24.19.0、Bun 1.4.4。路径相对仓库根目录。F 为本轮实际证据，N/D/G/R/Y/S/A/Q 均为历史，不以历史记录替代本轮验收。
+
+## F1 — 原因与实际只读探测
+
+- 用户反馈 Neovim “当前目录没有可用的 lcode”。旧 integrations/nvim/lcode.lua 在 fs_scandir 时累计所有条目，到 4096 就停。真实 OS Temp 的 libuv 遍历有 14917 个条目，第一个 Lumen 目录在第 11089 项；有效且新鲜的同目录描述符存在。
+- ../../work/lcode-fix-temp-probe-final.json：旧算法 targets=0、新算法 targets=1，合计扫描约12.18ms；只读注册元数据，没有读取用户文档/消息或向真实 Lcode 发送测试信息。
+- 此 Codex 只读探测中 uv.kill(pid,0) 返回 EPERM，不能据此宣称进程不存在；增加新鲜心跳配合 EPERM 的处理，ESRCH 仍拒绝。未观察用户实际 Neovim 的进程探测返回值，不能把它写成用户环境已证实的第二根因。
+- app.rs 旧 Ctrl+T 位于 !(locked ^ application_keys) 内，Lcode capture_keys=true 时被送入 TUI。现将标签模式路由移到捕获判断之前，设置/确认弹窗仍优先，Ctrl+P/Alt+F/Ctrl+G 保持职责。
+
+## F2 — 局部回归与构建
+
+- 隔离 Temp 放置4200个 aaa-unrelated 文件，再注册两个目标。旧 dev.12 Lua 运行新回归 exit1；最终新插件14项通过 exit0，覆盖选区、反向/块选区、Unicode、大小、心跳、EPERM/ESRCH。日志 lcode-fix-discovery-before.log、lcode-fix-discovery-final.{log,json}；comparison.json 中 after 13 项属于加 EPERM 前中间结果，不替代最终14项。
+- cargo test --locked --offline -p lumen-iced ctrl_t：两个新增键路由测试通过，lcode-fix-key-tests-r2.log，exit0。
+- cargo build --release --locked --workspace -j4：lcode-fix-build.log，exit0。EXE SHA256=393ef3d4d3b94cd3fff9f4278dec30859871c0714f9291f4acdbe468ca4e01cc。
+- node tools/check-architecture.mjs、cargo fmt --all -- --check、git diff --check、新改Node脚本语法检查均exit0；架构保持五个共享包、单向依赖。
+- node tools/test-opencode.mjs UPSTREAM BUN RENDERER MEDIA ../../work/lcode-fix-adapter：exit0，70次富媒体/40次桥接及TypeScript适配层检查，不是完整上游测试。result.json绑定worker与源指纹。
+- node tools/test-rich-quality.mjs RENDERER ../../work/lcode-fix-corpus：exit0，36/36。
+- 本轮不改 TypeScript 生产适配器，复用 2.4.3-lumen.5。skin SHA256=942f83c6374316be35b651352f6bdee642c4d339092a0a806cf9c0b4b9545598；未重新声明干净依赖安装已通过。
+
+## F3 — 真实窗口与交付验收进度
+
+- node platforms/windows/lcode-smoke.mjs EXE CANDIDATE ../../work/lcode-fix-own-r3：exit0、29项、failure=null。真实随包LazyVim平铺先启动、浮窗Lcode后启动；Alt+F隐藏浮窗后实际Visual Space c o c送达；Ctrl+T l/h跨工作区返回原进程；Enter前无模型请求，Enter后原草稿/位置/未保存内容/FOLLOWUP_QUESTION完整；退出移除描述符和inbox。
+- lcode-editor-draft.png已实际查看：LUMEN_RICH_ACCEPTANCE、中文文件路径、L1:C1–L1:C24与UNSAVED_CONTEXT均在原输入框。editor-context.json记录diskUnchanged=true、modified=true、realPane=true、unrelatedEntries=4200。
+- node platforms/windows/smoke.mjs EXE CANDIDATE ../../work/lcode-fix-gui：exit0、138项、failure=null；真实ConPTY/wgpu，内部事件，不是OS键盘/IME验证。
+- LUMEN_DISPLAY_CLARITY=1单独smoke：lcode-fix-clarity/result.json，exit0、4项（应用100/120/150/200%缩放）；不代表跨显示器DPI验证。
+- package.mjs OLD_RUNTIME FINAL_RUNTIME EXE PLUGINS SKIN NOTICES：lcode-fix-package-final.log，exit0，9286载荷文件，新目录../Lumen-Iced-0.9.0-dev.13-windows-x64。候选和最终EXE相同；完整源/运行文件绑定由verify完成后另记。
+- 复用官方服务：lcode-fix-shared/result.json，exit0、29项、failure=null；config-parity.json另有6项通过，serviceSurvived=true。真实CLIs/隔离服务/本机模拟模型；没有访问用户真实数据库。
+- 完整verify结果见F5；最终ZIP另记封包核验结果。
+
+## F4 — 失败与纠正
+
+- 首次新增Rust验收引用App私有方法，编译exit101（lcode-fix-key-tests.log）；改用公开消息和工作区状态，r2单测/release通过。
+- lcode-fix-own-r1/r2：实际Neovim发送已成功，但测试夹具覆写vim.notify后收到Noice警告，警告包含nvim_lcode_pane.lua文件名。宽泛lcode子串过滤误当失败回执，驱动先退出，原生验收stage60超时；两轮checks=3、failure非空，包装器exit1，不能按内部application exitStatus=0声称成功。
+- r2增加editor-driver-error.json定位上述错误；修正为桥接专用消息前缀后r3完整29项通过。失败报告与真实PTY记录保留；未修改用户Noice配置。一次事后手动探测夹具时目录已清理，主动Ctrl+C退出1，不算验收。
+- 一个四文档apply_patch同时Delete/Add同路径被工具拒绝，未应用；改为Update成功。这不影响生产构建/验收。
+
+## F5 — 完整验收与旧版保留
+
+- node platforms/windows/verify.mjs FINAL_EXE FINAL_RUNTIME ../../work/lcode-fix-gui：exit0，lcode-fix-verify.log和lcode-fix-gui/verification.{json,log}。128项Rust、Clippy、Lua/LazyVim、60次Shell启动压力通过；split/float/last退出60.22/43.69/49.22ms。
+- sourceSha256=d68b2fdb705ab1f8f7022dc0a758e3c65f466e14eb9ee60f461d1942903170af；与最终包manifest相同。GUI/两条Lcode/清晰度实际使用候选目录，最终包EXE、插件、启动器/worker/skin等验证所依赖运行文件哈希全部一致；没有声称另在最终路径重跑GUI。
+- editorFloatingAndTabs=true、editorSelectionChecks=14、editorAdapterTests=40、opencodeChecks=29、opencodeSharedConfigChecks=6、opencodeMathCases=36。独立官方TUI probe未重跑（opencodeTui=false），实际Lcode两路径已测；旧Companion/Native模式也未测试。
+- ../../work/lcode-fix-preserved.json重新计算0.8.1/dev.11/dev.12 EXE、dev.11/dev.12 ZIP及三个旧标签。哈希与N5相同，旧标签仍分别指向a0b15efe5b1ae86e584fa762beb252d87bb86067、c14aad131a03ac9e2c782ee7de7bdcdd0746913a、65c634d92028699a06ce07e167e7bbcadcfa7b38；旧版未重新执行测试。
+
+## F6 — 交付目录和 ZIP
+
+- node platforms/windows/seal.mjs ../Lumen-Iced-0.9.0-dev.13-windows-x64 ../../work/lcode-fix-gui：exit0，lcode-fix-seal.log；包内包含实际 test-evidence。源码指纹和EXE身份见F2/F5。
+- 启动程序：../Lumen-Iced-0.9.0-dev.13-windows-x64/Lumen-Iced.exe；EXE SHA256=393ef3d4d3b94cd3fff9f4278dec30859871c0714f9291f4acdbe468ca4e01cc。
+- 便携ZIP：../Lumen-Iced-0.9.0-dev.13-windows-x64.zip，232398102字节；SHA256=3fb85d76c7f5beaffb3f39548c9a38a6a4305204c57a52c7b9a9fcf2603f3f4c，另有同名.sha256文件。
+- ../../work/verify-editor-archive.ps1 -Archive ZIP -Report ../../work/lcode-fix-archive-verification.json：exit0，9579个载荷文件逐一哈希匹配，extraFiles=0。
+- 升级必须从新目录启动并重新打开Neovim/Lcode；旧运行窗口不会自动更新。候选目录保留为中间输入，不能冒充最终封包。
+
+## 历史记录（以下不是 dev.13 本轮结果）
+
 # EVIDENCE — Neovim 与 Lcode 联动
 
 2026-12-01，Asia/Shanghai；feature/nvim-lcode-context；Windows x64；Rust 1.91.1、Node 24.19.0、Bun 1.4.4。路径相对仓库根目录；N 是本轮结果，后续 D/G/R/Y/S/A/Q 均为历史记录。

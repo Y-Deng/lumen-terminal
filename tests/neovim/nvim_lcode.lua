@@ -44,6 +44,7 @@ local ok, err = pcall(function()
   pass("Normal mode captures the current line")
   local sender = temp .. "/lumen-preview-sender"
   vim.fn.mkdir(sender, "p")
+  for i = 1, 4200 do vim.fn.writefile({}, temp .. string.format("/aaa-unrelated-%05d.tmp", i)) end
   local function descriptor(name, id, cwd, time)
     local pane = temp .. "/lumen-preview-" .. name
     local inbox = "lcode-editor-" .. id
@@ -57,6 +58,15 @@ local ok, err = pcall(function()
   local targets = M.targets(c.cwd, sender)
   assert(#targets == 2)
   pass("Only live targets in the same canonical directory are discoverable")
+  pass("Targets after 4200 unrelated temp entries are still discovered")
+  local kill = vim.uv.kill
+  vim.uv.kill = function() return nil, "EPERM: operation not permitted" end
+  local denied_ok, denied = pcall(M.targets, c.cwd, sender)
+  vim.uv.kill = function() return nil, "ESRCH: no such process" end
+  local dead_ok, dead = pcall(M.targets, c.cwd, sender)
+  vim.uv.kill = kill
+  assert(denied_ok and #denied == 2 and dead_ok and #dead == 0)
+  pass("Fresh permission-denied targets remain discoverable while absent processes are rejected")
   local done, delivered = false, false
   M.deliver(c, targets[1], function(success) done=true; delivered=success end)
   local request = vim.fs.dir(targets[1].path)()

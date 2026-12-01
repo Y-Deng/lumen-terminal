@@ -1,11 +1,13 @@
 # Lumen — shared native terminal workspace
 
 **`main` 是 Windows、macOS 和 Linux 的共同开发起点。** 本分支
-`feature/nvim-lcode-context` 开发 Windows `0.9.0-dev.12`：在 Neovim 选择内容后，
+`fix/lcode-tabs-and-discovery` 开发 Windows `0.9.0-dev.13`：修复 Lcode 内
+`Ctrl+T` 后按 `h/l` 切换工作区，以及系统临时目录条目较多时找不到同目录 Lcode。
+在 Neovim 选择内容后，
 按 `<leader>coc` 将文件路径、行列和未保存快照追加到同目录 Lcode 草稿，再自行输入问题并发送。
 保留 dev.11 的清晰度改进、Iced、终端内核及原有操作方式。
 输入 `lcode` 仍在当前窗格运行 OpenCode TUI，富媒体在回复原位置显示，退出返回 Shell。
-Windows 0.8.1 稳定版、dev.11 及其他旧发行物保留；当前进度和验证结果以
+Windows 0.8.1 稳定版、dev.11、dev.12 及其他旧发行物保留；当前进度和验证结果以
 [STATUS](STATUS.md) 和 [EVIDENCE](EVIDENCE.md) 为准。
 本轮不包含 Neovim 原生 UI/RPC 迁移，也不代表所有图片定位问题都已解决。
 只在 Windows x64 验证；Linux/macOS、真实模型账户和物理键鼠/IME 不在本轮验收范围。
