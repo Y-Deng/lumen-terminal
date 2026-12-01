@@ -1,5 +1,9 @@
 # Version control and recovery
 
+## 2026-12-01 source backup
+
+`fix/display-clarity` and the reachable annotated `iced-v0.9.0-dev.4` through `iced-v0.9.0-dev.11` tags have been pushed and read back from the private repository. Existing remote refs, including Windows 0.8.1 and main, remain unchanged. Per the user, the runtime archive stays local. See [verification and recovery](ICED_0.9.0_DEV11_GITHUB_BACKUP.md). Older no-push notes below describe their original tasks.
+
 ## Shared-workspace refactor
 
 `main` is the shared development base for the root Cargo workspace (`0.9.0-dev.1`).

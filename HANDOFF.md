@@ -1,7 +1,7 @@
 # HANDOFF — 界面显示清晰度
 
 2026-12-01；fix/display-clarity；Windows 0.9.0-dev.11；起点 011792113106。
-实现及 Windows 包验证见 D1–D3。最后提交/标签/备份恢复与未提交状态以 ../../work/clarity-final-identity.json 为索引，接手再检查实际 git status。
+实现及 Windows 包验证见 D1–D3（本次未重跑）；后续源码上传见 docs/ICED_0.9.0_DEV11_GITHUB_BACKUP.md。最终远端提交和本地完整备份/恢复索引 ../../work/clarity-github-backup-20261201/final.json，接手再检查实际 git status。
 
 ## 遗留问题与下一步
 
@@ -14,12 +14,12 @@
 
 项目根目录：C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal。
 运行完整目录 ../Lumen-Iced-0.9.0-dev.11-windows-x64 下的 Lumen-Iced.exe。旧版不覆盖。
-所有新证据在 ../../work/clarity-*；ZIP 包内附 test-evidence；本地备份身份从 clarity-final-identity.json 读取。
+所有新证据在 ../../work/clarity-*；ZIP 包内附 test-evidence；原始运行包身份从 clarity-final-identity.json 读取，本次完整备份从 clarity-github-backup-20261201/final.json 读取。
 私人 OpenCode 恢复备份位于 work/opencode-service-recovery-20261201，禁止加入 Git 或运行包。
 
 ## 下一位 Agent 可直接使用的启动提示词
 
-> 在上述 lumen-terminal 仓库继续。先读 TASK/STATUS/EVIDENCE/HANDOFF，核验 git branch/status/log 与 work/clarity-final-identity.json。不要将本地提交写成 GitHub 已推送。
+> 在上述 lumen-terminal 仓库继续。先读 TASK/STATUS/EVIDENCE/HANDOFF，核验 git branch/status/log、work/clarity-final-identity.json 与 work/clarity-github-backup-20261201/final.json。源码分支和八个 dev.4–dev.11 标签已远端读回；Windows 运行包按用户明确要求只本地备份，未上传附件。main/旧标签不移动。
 > 当前分支 fix/display-clarity、版本 0.9.0-dev.11。显示层恢复 Iced 的 web-colors/crisp，并以 monitor_scale × display_scale 对齐终端字形原点；9×20 字符格和14px字号不变。shared display-metrics.json 不要分叉。
 > 保留所有旧发行物、用户字体设置、论文及账号。用户的字体曾设为 FZYaoTi、应用缩放120%；本轮没有改动。优先按用户新要求继续，不自动迁移架构。
 > PowerShell 先设 RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_INCREMENTAL=0、CARGO_TARGET_DIR=(Resolve-Path native/target).Path、TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path。

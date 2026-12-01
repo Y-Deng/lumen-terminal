@@ -3,6 +3,12 @@
 2026-12-01，Asia/Shanghai；fix/display-clarity；0.9.0-dev.11；Windows x64，Rust 1.91.1，Node 24.19.0，Bun 1.4.4。
 以下路径相对仓库根目录。后面的 R/Y/S/A/Q 是历史结果，不代替 D 系列本轮验证。
 
+## G — 备份后续任务，2026-12-01
+
+实际推送/readback 退出 0，源提交 c14aad131a03ac9e2c782ee7de7bdcdd0746913a，八个 dev.4–dev.11 标签逐一核验，所有原有远端引用不变。详见 [G1–G3](docs/ICED_0.9.0_DEV11_GITHUB_BACKUP.md)；最终本地完整备份和恢复报告为 ../../work/clarity-github-backup-20261201/final.json。
+
+本次只备份和上传源码，不重跑 D 系列运行测试。CLI 401 和 Git 自带 SSH/sh 失败记录在 G3；原生 Windows OpenSSH 成功。按用户明确选择，运行包只保留本地，不上传 Release 附件。以下 D 系列为清晰度实现阶段的历史验证。
+
 ## D1 — 原因与实现
 
 - Cargo.toml 禁用 Iced 默认功能时漏掉 web-colors/crisp。实际本地 Iced 0.14 源码中：iced_graphics/src/color.rs 在缺少 web-colors 时走线性空间混合；renderer::Quad 默认 snap 取决于 crisp。现恢复与 Iced 默认一致的 UI 配置。
@@ -32,7 +38,7 @@
 - ../../work/clarity-archive-verification.json：9519 个载荷逐一核验，extraFiles=0；seal 日志 clarity-seal.log。
 - 旧 Windows 0.8.1、dev.10 的 EXE，以及旧标签核验范围见 ../../work/clarity-final-identity.json；没有声称逐文件复测所有历史发行物。
 - 起点的已验证备份见 ../../work/render-boundaries-final-identity.json。当前本地提交、标签、最终源码 bundle/zip 的哈希与恢复检查由 ../../work/clarity-final-identity.json 索引，避免自引用提交哈希。
-- 未推送 GitHub。源码备份不包含运行时二进制或私人 OpenCode 数据库。
+- 清晰度实现阶段未推送 GitHub；后续源码推送见 G1。本次完整本地备份另含运行包，不包含私人 OpenCode 数据库。
 
 ## D4 — 失败与验证边界
 
