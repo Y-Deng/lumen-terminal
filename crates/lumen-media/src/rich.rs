@@ -1,5 +1,5 @@
 //! Bounded, one-shot typesetting worker for the bundled OpenCode TUI.
-//! Input is JSON on stdin, output is PNG on stdout; never evaluate model text.
+//! JSON input; PNG output, or measured inline PNG/metrics JSON; never evaluate model text.
 
 #[derive(serde::Deserialize)]
 pub struct Request {
@@ -15,6 +15,64 @@ pub struct Request {
 }
 fn default_density() -> f64 {
     lumen_protocol::RICH_PIXEL_RATIO as f64
+}
+
+/// Prose stays in OpenTUI's native text grid. Only an inline formula is rasterized,
+/// with the same measured ink bounds/baseline used by the Neovim integration.
+pub fn output(request: Request) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    if request.kind == "inline" {
+        if request.source.len() > 32_768 || !(1.0..=6.0).contains(&request.pixel_ratio) {
+            return Err("Inline formula exceeds supported limits".into());
+        }
+        let mut measured = crate::math::render_measured_scaled(
+            &request.source,
+            &request.foreground,
+            true,
+            request.font.as_deref(),
+            1.5 * lumen_protocol::MATH_RASTER_SCALE as f64 * request.pixel_ratio,
+        )?;
+        // Kitty placeholder cells can have the terminal's default background.
+        // Flatten only this formula against its actual Markdown background so
+        // transparent ink pixels do not reveal a different-colored rectangle.
+        if let Some(background) = request.background {
+            if background.len() != 7
+                || !background.starts_with('#')
+                || !background[1..].bytes().all(|c| c.is_ascii_hexdigit())
+            {
+                return Err("Invalid background color".into());
+            }
+            let rgb = [1, 3, 5].map(|i| u8::from_str_radix(&background[i..i + 2], 16).unwrap());
+            for pixel in measured.rgba.pixels_mut() {
+                let alpha = pixel[3] as u32;
+                for channel in 0..3 {
+                    pixel[channel] = ((pixel[channel] as u32 * alpha
+                        + rgb[channel] as u32 * (255 - alpha)
+                        + 127)
+                        / 255) as u8;
+                }
+                pixel[3] = 255;
+            }
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        measured
+            .rgba
+            .write_to(&mut png, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        return serde_json::to_vec(&serde_json::json!({
+            "png": base64::engine::general_purpose::STANDARD.encode(png.into_inner()),
+            "width": measured.rgba.width() as f64 / request.pixel_ratio,
+            "height": measured.rgba.height() as f64 / request.pixel_ratio,
+            "baseline": measured.baseline as f64 / request.pixel_ratio,
+            "density": request.pixel_ratio,
+        }))
+        .map_err(|e| e.to_string());
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    render(request)?
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(png.into_inner())
 }
 
 pub fn render(request: Request) -> Result<image::RgbaImage, String> {
@@ -103,6 +161,45 @@ pub fn render(request: Request) -> Result<image::RgbaImage, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_output_matches_neovim_measured_ink_and_baseline_at_high_density() {
+        use base64::Engine;
+        for source in [r"x^2", r"\frac{\sum_{i=1}^{n}a_i}{\int_0^1 f(x)dx}"] {
+            let original = crate::math::render_measured(source, "#ffffff", true).unwrap();
+            let mut input = request("inline", source);
+            input.pixel_ratio = 3.;
+            input.background = Some("#080808".into());
+            let result: serde_json::Value =
+                serde_json::from_slice(&output(input).unwrap()).unwrap();
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(result["png"].as_str().unwrap())
+                .unwrap();
+            let image = image::load_from_memory(&png).unwrap();
+            assert!(image.to_rgba8().pixels().all(|p| p[3] == 255));
+            assert!(image.to_rgba8().pixels().any(|p| p.0 == [8, 8, 8, 255]));
+            let scale = lumen_protocol::MATH_RASTER_SCALE as f64;
+            assert!(
+                (result["width"].as_f64().unwrap() - original.rgba.width() as f64 * scale).abs()
+                    < 1.5
+            );
+            assert!(
+                (result["height"].as_f64().unwrap() - original.rgba.height() as f64 * scale).abs()
+                    < 1.5
+            );
+            assert!(
+                (result["baseline"].as_f64().unwrap() - original.baseline as f64 * scale).abs()
+                    < 1.5
+            );
+            assert_eq!(image.width() as f64, result["width"].as_f64().unwrap() * 3.);
+            assert_eq!(
+                image.height() as f64,
+                result["height"].as_f64().unwrap() * 3.
+            );
+            if source.contains("frac") {
+                assert!(result["height"].as_f64().unwrap() > 20.);
+            }
+        }
+    }
     fn request(kind: &str, source: &str) -> Request {
         Request {
             source: source.into(),

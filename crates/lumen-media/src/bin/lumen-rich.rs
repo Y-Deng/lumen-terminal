@@ -1,5 +1,5 @@
 //! Disposable OpenCode rich-block raster worker.
-use lumen_media::rich::render;
+use lumen_media::rich::output;
 use std::io::{Read, Write};
 fn main() {
     std::thread::spawn(|| {
@@ -16,13 +16,9 @@ fn main() {
         if input.len() > 65_536 {
             return Err("Request exceeds 64 KiB".into());
         }
-        let image = render(serde_json::from_slice(&input).map_err(|e| e.to_string())?)?;
-        let mut output = std::io::Cursor::new(Vec::new());
-        image
-            .write_to(&mut output, image::ImageFormat::Png)
-            .map_err(|e| e.to_string())?;
+        let bytes = output(serde_json::from_slice(&input).map_err(|e| e.to_string())?)?;
         std::io::stdout()
-            .write_all(output.get_ref())
+            .write_all(&bytes)
             .map_err(|e| e.to_string())
     })();
     if let Err(error) = result {

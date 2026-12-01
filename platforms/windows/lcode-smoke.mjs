@@ -20,6 +20,15 @@ await writeFile(reply,'# 中文公式 $E=mc^2$\n\n中文字体 $\\frac{a+b}{c}$ 
 const body=await readFile(reply,'utf8');
 const photo='![preview](photos/01-red.png)';
 await writeFile(reply,body.replace(photo,'').replace('中文字体',photo+'\n\n中文字体'));
+if(process.env.LUMEN_LCODE_INLINE_CHECK)await writeFile(reply,[
+  'PLAIN_MATCH 中文正文 English words 与普通回复使用相同的字体和间距。',
+  'RICH_MATCH 中文正文 English words 与普通回复使用相同的字体和间距。公式 $f_b=c_b+a_b\\ell+b_bS+d_bX$ INLINE_END。',
+  'TALL_START 高公式 $\\frac{\\sum_{i=1}^{n}a_i}{\\int_0^1 f(x)dx}$ 分式与积分的下部应完整。TALL_END',
+  '长段落：'+ '中文与 English words 混排，换行后内容应完整显示。'.repeat(7)+' LONG_END',
+  '- 列表内 $x^2$ 仍在正文旁边 LIST_END\n  - 嵌套公式 $\\frac{a}{b}$ NESTED_END',
+  '> 引用内 $y^2$ 与正文对齐 QUOTE_END',
+  'TAIL_NATIVE',
+].join('\n\n'));
 const provider=spawn(process.execPath,['tests/opencode/provider.mjs','0',join(service,'provider.jsonl'),reply],{windowsHide:true,stdio:['ignore','pipe','pipe']});
 let app,parity,editorTask;
 const editorAbort=new AbortController();

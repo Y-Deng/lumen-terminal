@@ -1,3 +1,59 @@
+# EVIDENCE — Lcode 原生正文与行内公式排版
+
+2026-12-01，Asia/Shanghai；fix/lcode-inline-layout；Windows x64，Rust1.91.1、Node24.19.0、Bun1.4.4。路径相对仓库；I 为本轮真实证据，F/N 等均为历史。只有标明通过的范围才已验收。
+
+## I1 — 实际复现与原因
+
+- 旧路径 integrations/opencode/lumen-markdown.ts 将含行内公式的整个段落/标题转为 PNG，普通回复保留原生字形。Typst 段落的字体、比例字宽与终端单元格不同，行内高公式还可能被段落自身行高截断。可在旧 dev.13 实际窗口复现，不是据截图推断用户视力。
+- LUMEN_LCODE_INLINE_CHECK=1 node platforms/windows/lcode-smoke.mjs EXE OLD_DEV13_RUNTIME ../../work/lcode-inline-before：包装器 exit1，7项预备检查后原生正文断言失败。应用内部 exitStatus=0 不代表验收成功。inline-100.png 已查看：RICH_MATCH 字体紧凑而普通正文宽格；高分式上下墨迹被裁。inline-layout.json nativeBody=false。
+- 保留旧运行时，只用新自测驱动读取旧渲染结果，未改旧发行物。
+
+## I2 — 组件、公式与构建
+
+- 新 lumen-inline.ts：OpenTUI 自身解析和字宽测量，原生 StyledText/TextRenderable 正文；仅公式图片。段落/标题、列表/引用保留正文；图像基线来自与 Neovim 共用的 math::render_measured_scaled，按升部/降部预留整行，再填充到准确格尺寸。公式透明像素合成至 Markdown 背景。
+- cargo test --locked --offline -p lumen-media inline_output -j4：lcode-inline-unit-r2.log，exit0、1新增测试。检查 x^2 与含求和/积分的分式相对 Neovim 墨迹边界和基线误差 <1.5逻辑像素，3倍密度、全不透明背景、真实高公式高度 >20。既有默认 Neovim1.5倍率保持。
+- node tools/test-opencode.mjs UPSTREAM BUN RENDERER MEDIA ../../work/lcode-inline-adapter-final：exit0，100次富媒体组件（10用例×10）、40次桥接、TypeScript通过。覆盖宽100/38再缩窄、完整尾部、英文空格、列表/引用、错误源码与其他有效公式、中文设置切换。不是完整上游测试套件。
+- node tools/test-rich-quality.mjs RENDERER ../../work/lcode-inline-corpus-final：exit0、36/36。
+- skin重建2.4.3-lumen.6，Bun1.4.4，固定上游4e517ca4987fd57daffef1b47dd16c31c165b114，packages/cli/lumen-inline-dist-r2/cli-windows-x64/bin/opencode.exe。SHA256=e89ec140212c9851ef7c3ae7bacda3cde4a4167629f8772a1c66030b0a54c83a；provenance lcode-inline-notices-r1/build.json，inputsSha256=a0ac5897ce8f8807220a2ec58c3213bdb9544fb60af12d2fecad6101b08103fe。
+- cargo build --release --locked --offline --workspace -j4 最终r5日志exit0（22.39秒）。最终EXE SHA256=815501d4898fd783d4796d42987c64bcd77fc01fa4d9d852d0c8c54d912da0a6；worker SHA256=b78f95951216506ee6233a9a292b81d79c0539bd81420fe5d136b22ca0d24358。
+- r5只修正自测档位：前一测试将110/210%错误命名为120/200%。已改为真正120/200并加入精确缩放断言；前轮15项通过不能冒充最终指定档位通过。
+
+## I3 — 实际窗口与像素观察
+
+- lcode-inline-after-final：旧自测档位代码，15项exit0；真实窗口nativeBody=true、高公式占3行、文字/段落尾部完整，截图inline-100、split已查看。此轮实际110/210%，名称有误，最终r2替代其缩放声明。
+- lcode-inline-prose-pixels.json：该截图100%下，两段相同中英文前缀31格×20像素=5580像素，802个明亮字形像素，DifferentPixels=0。实际坐标依据终端网格：普通正文row11、含公式正文row13，origin=(6,42)、cell=(9,20)。这只证明该截图/前缀字形一致，不是所有字体/DPI的客观清晰度评分。
+- lcode-inline-own：修正缩放自测前的生产代码，标准Lcode29项通过exit0；图片/表格/公式、字体切换、Ctrl+T、浮窗隐藏选区、草稿/主动发送、退出清理均通过。最终代码只改自测档位；最终EXE重跑结果见I5/I6。
+- 最终after-r2、own-r2、shared-r2、gui-r2、clarity及verify/ZIP结果见I5/I6。
+
+## I4 — 失败、纠正与旧版保护
+
+- 初次从上游根运行组件测试被上游脚本拒绝；改在tui包运行后10项通过，但PATH调用到Bun1.3.14，不作最终证据。正式tools/test-opencode入口固定Bun1.4.4，100+40通过。
+- skin build r1缺少 --tsconfig-override lumen.tsconfig.json，无法解析@opencode/script，exit1；r2补齐并使用新outdir后exit0。递归删除目标已确认位于固定上游packages/cli下且当时不存在。
+- Rust build r2 自测使用Picture.col不存在，exit101；改column后r3通过。r4增加透明背景合成后通过；r5纠正自测缩放档位后通过。
+- 首次check-architecture未设RUSTUP_TOOLCHAIN=stable，rustup尝试同步并因tmp拒绝访问失败；设置现有stable工具链后exit0。不是下载新工具链成功。
+- shared r1版本断言仍期待lumen.5，实际lumen.6，exit1；更新固定版本断言后重跑shared-r2。未读取真实用户配置/数据库。
+- 截图像素探测最初调用WindowsApps python别名失败；第一次System.Drawing构造使用PathInfo误匹配重载失败，产生的计数无效。改用.Path并ErrorActionPreference=Stop后成功，证据为I3的最终JSON。
+- lcode-inline-preserved.json重算0.8.1/dev.12/dev.13 EXE、dev.13 ZIP全部与历史相同。稳定标签a0b15efe5b1ae86e584fa762beb252d87bb86067、dev.13标签6ff4244d3c7defe974124440b9223daf394fafa8未移动。未重新测试历史运行包的所有功能。
+
+## I5 — 最终 EXE 与运行时专项验收
+
+- 最终 EXE 为 I2 的815501d4...；lcode-inline-package-r2.log exit0，正式目录 ../Lumen-Iced-0.9.0-dev.14-windows-x64-r2，9286载荷文件。manifest.sourceSha256=7b4d85318968a43b8b002ce01c30928e458c714c9b3014985d4db00c41704580，与实际源码重算一致。
+- lcode-inline-after-r2/result.json：exit0、15项、failure=null；实际120/200%缩放有代码断言，100/120/split/200/floating-scroll截图保留。inline-120.png已查看，分式升降部完整。测试驱动EXE与正式r2目录一致，运行文件与前一dev.14组装目录相同，最终verify逐一绑定。
+- ../../work/verify-inline-prose.ps1 -Evidence ../../work/lcode-inline-after-r2：exit0；1440×920真实截图中同样中英文前缀5580像素完全一致（字形802像素），记录prose-pixels.json，截图SHA256=707ede03ac7f845b19a3b6085b737db76095953f3c67734e6cb981e96270b15b。脚本最初误把窗口高度断言为928而失败，改为实际边界检查后通过；不是“全屏空白像素相同”。
+- lcode-inline-own-r2：最终EXE和正式r2运行目录，29项exit0。lcode-inline-shared-r2：最终EXE/等同运行文件，29项exit0，config-parity.json另有6项通过，serviceSurvived=true；只使用隔离本机服务/模拟模型，真实用户配置不变。
+- LUMEN_DISPLAY_CLARITY=1 node platforms/windows/smoke.mjs FINAL_EXE FINAL_RUNTIME ../../work/lcode-inline-clarity：exit0，4项，100/120/150/200%实际缩放参数验证。不是多显示器或用户视力评估。
+- 最终 GUI、完整verify及封包见I6；源码备份见后续身份记录。
+
+## I6 — 最终完整验收与交付
+
+- node platforms/windows/smoke.mjs FINAL_R2_EXE FINAL_R2_RUNTIME ../../work/lcode-inline-gui-r2：exit0、138项、failure=null；实际ConPTY/wgpu及内部输入事件，不是物理键鼠/IME。
+- 设置LUMEN_LCODE_EVIDENCE=own-r2、LUMEN_LCODE_SHARED_EVIDENCE=shared-r2、LUMEN_LCODE_ADAPTER_EVIDENCE=adapter-final、LUMEN_RICH_EVIDENCE=corpus-final、LUMEN_CLARITY_EVIDENCE=clarity、LUMEN_INLINE_EVIDENCE=after-r2完整路径后，node platforms/windows/verify.mjs FINAL_R2_EXE FINAL_R2_RUNTIME ../../work/lcode-inline-gui-r2：exit0，日志lcode-inline-verify.log、gui-r2/verification.{json,log}。129项Rust、Clippy、Lua/LazyVim、14选区检查、60次真实Shell启动压力通过；split/float/last退出60.5752/43.6261/55.1387ms。
+- verification.json：inlineNativeProse=true、inlineProseChecks=15、opencodeAdapterTests=100、editorAdapterTests=40、opencodeChecks=29、opencodeSharedConfigChecks=6、opencodeMathCases=36、displayClarity=true。源码和EXE指纹与正式r2包相同，专项/shared使用的早一组装目录对应运行文件哈希逐项匹配。
+- opencodeTui=false表示没有另跑独立官方TUI探测；自有与共享Lcode真实TUI均已测。Linux/macOS、真实模型账户及多显示器未验收。
+- node platforms/windows/seal.mjs FINAL_R2_RUNTIME ../../work/lcode-inline-gui-r2：exit0，日志lcode-inline-seal.log。../../work/verify-editor-archive.ps1 -Archive ZIP -Report ../../work/lcode-inline-archive-verification.json：exit0，9595载荷文件SHA256全部匹配，extraFiles=0。ZIP大小237112308字节，SHA256=67f32e59ed99a890373854620781d315e5d142527f2181023c04d2885aa714c9，另有.sha256文件。交付路径为 ../Lumen-Iced-0.9.0-dev.14-windows-x64-r2/Lumen-Iced.exe，无r2后缀目录和candidate为中间产物，不交付。
+
+## 历史记录（以下不是 dev.14 本轮结果）
+
 # EVIDENCE — Lcode 标签切换与浮窗选区联动修复
 
 2026-12-01，Asia/Shanghai；fix/lcode-tabs-and-discovery；Windows x64；Rust 1.91.1、Node 24.19.0、Bun 1.4.4。路径相对仓库根目录。F 为本轮实际证据，N/D/G/R/Y/S/A/Q 均为历史，不以历史记录替代本轮验收。

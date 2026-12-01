@@ -102,6 +102,17 @@ if(process.env.LUMEN_CLARITY_EVIDENCE){
   summary.displayClarity=true;
 }
 if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
+if(process.env.LUMEN_INLINE_EVIDENCE){
+  const dir=resolve(process.env.LUMEN_INLINE_EVIDENCE);
+  const inline=JSON.parse(await readFile(join(dir,'result.json'),'utf8'));
+  const layout=JSON.parse(await readFile(join(dir,'inline-layout.json'),'utf8'));
+  if(inline.failure!==null||inline.exitStatus!==0||inline.executableSha256!==executableSha256||!layout.nativeBody||!inline.passed.some(s=>s.startsWith('Inline paragraphs, long tails'))||!inline.passed.some(s=>s.startsWith('200 percent narrow viewport'))||!inline.passed.some(s=>s.startsWith('Floating viewport scroll')))throw Error('Inline native prose GUI evidence failed/stale');
+  for(const [file,expected] of Object.entries(inline.runtimeHashes))if(sha256(await readFile(join(runtime,file)))!==expected)throw Error('Inline runtime changed: '+file);
+  for(const name of ['inline-100.png','inline-120.png','inline-split.png','inline-200.png','inline-floating-scroll.png'])await readFile(join(dir,name));
+  await cp(dir,join(evidence,'lcode-inline'),{recursive:true,filter:p=>p===dir||p.endsWith('.json')||p.endsWith('.png')});
+  summary.inlineNativeProse=true;
+  summary.inlineProseChecks=inline.passed.length;
+}
 const editorLua=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_lcode.lua'],{TERM_PROGRAM:'LumenIced',LUMEN_SOURCE:root,LUMEN_TEST_REPORT:join(evidence,'editor-neovim.json')});
 const editorResult=JSON.parse(await readFile(join(evidence,'editor-neovim.json'),'utf8'));
 if(editorResult.error!==null||editorResult.passed.length!==14)throw Error('Neovim editor selection/discovery regression failed');

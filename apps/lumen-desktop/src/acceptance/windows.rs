@@ -14,6 +14,8 @@ use std::{
 mod clarity;
 #[path = "lcode.rs"]
 mod lcode;
+#[path = "lcode_inline.rs"]
+mod lcode_inline;
 
 pub struct Smoke {
     pub dir: PathBuf,

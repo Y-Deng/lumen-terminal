@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises"
 import { watchFile, unwatchFile } from "node:fs"
 import { join } from "node:path"
 import display from "./lumen-display.json"
+import {inlineParagraph, inlineContainer} from "./lumen-inline"
 import {
   BoxRenderable, ImageRenderable, NativeImage, RenderableEvents, TextRenderable,
   parseColor, rgbToHex, type ColorInput, type MarkdownBlock, type MarkdownOptions,
@@ -135,9 +136,13 @@ export function createLumenMarkdownRenderer(
   plugins: () => MarkdownOptions["renderBlock"],
   background: () => ColorInput = () => "#14181b",
 ): NonNullable<MarkdownOptions["renderBlock"]> {
-  return (block, render) => {
+  const renderer: NonNullable<MarkdownOptions["renderBlock"]> = (block, render) => {
+    if (enabled && render.conceal && (block.kind === "list" || block.kind === "quote") && /(?:\$[^$\n]+\$|\\\([\s\S]+?\\\))/.test(block.raw))
+      return inlineContainer(context, block, render, color, renderer)
     const rich = enabled && render.conceal ? richBlock(block) : undefined
     if (!rich) return plugins()?.(block, render)
+    if (rich.kind === "paragraph" || rich.kind === "heading")
+      return inlineParagraph(context, block, render, () => ({foreground:rgbToHex(parseColor(color())).slice(0,7),background:rgbToHex(parseColor(background())).slice(0,7),font:selectedFont}), raster, subscribeFont) ?? plugins()?.(block, render)
     const fallback = render.defaultRender()
     const box = new BoxRenderable(context, { width: "100%", minWidth: 0, overflow: "hidden", flexDirection: "column", flexShrink: 0 })
     if (fallback) box.add(fallback)
@@ -211,4 +216,5 @@ export function createLumenMarkdownRenderer(
     queueMicrotask(update)
     return box
   }
+  return renderer
 }

@@ -12,6 +12,9 @@ fn rich_fingerprint(app: &App) -> String {
 }
 impl Smoke {
     pub(super) fn lcode_step(&mut self, app: &mut App) -> Task<Message> {
+        if self.stage >= 80 {
+            return self.lcode_inline_step(app);
+        }
         if self.since.elapsed() > Duration::from_secs(45) {
             return self.finish(
                 app,
@@ -175,7 +178,11 @@ impl Smoke {
             }
             65 if delay => {
                 let _ = app.update(Message::Write(1, b"FOLLOWUP_QUESTION\r".to_vec()));
-                self.stage = 5;
+                self.stage = if std::env::var_os("LUMEN_LCODE_INLINE_CHECK").is_some() {
+                    80
+                } else {
+                    5
+                };
                 self.since = Instant::now();
             }
             5 if self.since.elapsed() > Duration::from_secs(6) && images >= 5 => {

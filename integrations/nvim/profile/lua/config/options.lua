@@ -13,6 +13,9 @@ vim.opt.autoindent = true
 vim.opt.smartindent = false -- 必须关闭
 vim.opt.cindent = false -- 必须关闭
 
+-- Check English spelling while leaving Chinese/CJK text unmarked.
+vim.opt.spelllang = { "en", "cjk" }
+
 -- Windows adaptation: use the bundled UTF-8 clipboard helper, not WSL scripts.
 if vim.fn.has("win32") == 1 then
   local yank = vim.env.LUMEN_HOME .. "/nvim/bin/win32yank.exe"

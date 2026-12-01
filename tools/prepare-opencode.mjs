@@ -12,6 +12,7 @@ if(!process.argv.includes('--check')){
   await writePatchPlan(upstream,plan);
   for(const [source,target] of [
     ['integrations/opencode/lumen-markdown.ts','packages/tui/src/plugin/lumen-markdown.ts'],
+    ['integrations/opencode/lumen-inline.ts','packages/tui/src/plugin/lumen-inline.ts'],
     ['integrations/opencode/lumen-editor.ts','packages/tui/src/plugin/lumen-editor.ts'],
     ['integrations/display-metrics.json','packages/tui/src/plugin/lumen-display.json'],
     ['tests/opencode/lumen-markdown.test.ts','packages/tui/test/lumen-markdown.test.ts'],

@@ -22,7 +22,7 @@ export async function configParity({official,skin,fixture,env}) {
   passed.push('Explicit OPENCODE_CONFIG_DIR and OPENCODE_DB overrides match official CLI');
   const versions={official:await cli(official,['--version']),skin:await cli(skin,['--version'])};
   assert.equal(versions.official,'opencode v2.4.3');
-  assert.equal(versions.skin,'opencode v2.4.3-lumen.5');
+  assert.equal(versions.skin,'opencode v2.4.3-lumen.6');
   const originalConfig=await hash(join(fixture,'config/opencode/opencode.json'));
   const registration=join(fixture,'state/opencode/service.json');
   const child=spawn(official,['serve','--service','--hostname','127.0.0.1','--port','0'],{env,cwd:fixture,windowsHide:true,stdio:'ignore'});

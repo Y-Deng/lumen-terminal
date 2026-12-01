@@ -111,6 +111,15 @@ tree. The exact upstream version remains pinned. Public code-block plugin hooks
 alone do not replace the paragraph/table renderer. Build provenance includes
 the imported patch modules and shared metrics, not just the entry script.
 
+`lumen-inline.ts` uses the upstream Markdown inline parser and native text width
+measurement. Prose remains styled terminal glyphs; only formulas are rasterized
+by `lumen-rich` with the same measured ink bounds/baseline as Neovim. The adapter
+reserves whole terminal rows for tall ink, positions prose on that baseline and
+pads math images to exact cell dimensions. Lists/quotes retain native containers;
+display math, tables and standalone images retain the existing block renderer.
+This is presentation code in the bundled TUI, not a separate chat client. Reflow
+is owned by OpenTUI; the terminal only displays glyphs and Kitty placements.
+
 Kitty and SIXEL keep separate scrolling/erase semantics. Sharing resource and
 draw contracts does not mean treating the protocols' lifetimes as identical.
 

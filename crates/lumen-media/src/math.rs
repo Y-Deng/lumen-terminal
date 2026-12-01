@@ -334,7 +334,21 @@ pub fn render_measured(
     foreground: &str,
     compact: bool,
 ) -> Result<MeasuredMath, String> {
-    let (rgba, baseline) = rasterize_measured(render_document(source, foreground, compact, true)?)?;
+    render_measured_scaled(source, foreground, compact, None, 1.5)
+}
+
+pub(crate) fn render_measured_scaled(
+    source: &str,
+    foreground: &str,
+    compact: bool,
+    font: Option<&str>,
+    scale: f64,
+) -> Result<MeasuredMath, String> {
+    let (rgba, baseline) = rasterize_with_assets(
+        render_document(source, foreground, compact, true)?,
+        custom_assets(font),
+        scale,
+    )?;
     let baseline = baseline.ok_or("Math baseline is missing")?;
     let mut left = rgba.width();
     let mut top = rgba.height();
@@ -624,7 +638,7 @@ fn rasterize_with_assets(
                 }
             } else if let typst::layout::FrameItem::Text(text) = item {
                 if text.text == "LUMENBASELINE" {
-                    return Some(((y + pos.y.to_pt()) * 1.5) as f32);
+                    return Some((y + pos.y.to_pt()) as f32);
                 }
             }
         }
@@ -638,6 +652,7 @@ fn rasterize_with_assets(
     // Cap before allocation; the Kitty receiver allows four million pixels.
     let scale =
         scale.min((4_000_000. / (size.x.to_pt().ceil() * size.y.to_pt().ceil()).max(1.)).sqrt());
+    let baseline = baseline.map(|b| b * scale as f32);
     let pixmap = typst_render::render(page, scale as f32);
     let (width, height) = (pixmap.width(), pixmap.height());
     let mut rgba = pixmap.data().to_vec();
