@@ -5,7 +5,7 @@ default-members = ["apps/lumen-desktop", "crates/lumen-media", "crates/lumen-pla
 exclude = ["legacy/tauri/src-tauri"]
 
 [workspace.package]
-version = "0.9.0-dev.10"
+version = "0.9.0-dev.11"
 edition = "2021"
 rust-version = "1.91"
 publish = false
@@ -15,7 +15,9 @@ lumen-protocol = { path = "crates/lumen-protocol" }
 lumen-core = { path = "crates/lumen-core" }
 lumen-media = { path = "crates/lumen-media" }
 lumen-platform = { path = "crates/lumen-platform" }
-iced = { version = "=0.14.0", default-features = false, features = ["wgpu", "tokio", "advanced", "image-without-codecs"] }
+# Keep Iced's default UI color blending and pixel snapping. Dropping these while
+# disabling unrelated defaults makes light glyph edges glow on dark backgrounds.
+iced = { version = "=0.14.0", default-features = false, features = ["wgpu", "tokio", "advanced", "image-without-codecs", "crisp", "web-colors"] }
 alacritty_terminal = "=0.25.1"
 portable-pty = "=0.9.0"
 serde = { version = "1", features = ["derive"] }

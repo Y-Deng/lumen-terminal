@@ -1,6 +1,18 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// Move only the glyph origin to physical pixels. Keep the terminal grid, font
+/// size, hit testing and formula geometry unchanged, including fractional zoom.
+pub fn snap_text_origin(position: iced::Point, pixel_scale: f32) -> iced::Point {
+    if !pixel_scale.is_finite() || pixel_scale <= 0. {
+        return position;
+    }
+    iced::Point::new(
+        (position.x * pixel_scale).round() / pixel_scale,
+        (position.y * pixel_scale).round() / pixel_scale,
+    )
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -38,6 +50,30 @@ impl Settings {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ui_renderer_preserves_srgb_coverage_and_snaps_borders() {
+        let gray = iced::advanced::graphics::color::pack(iced::Color::from_rgb(0.5, 0.5, 0.5));
+        assert_eq!(gray.components(), [0.5, 0.5, 0.5, 1.]);
+        assert!(iced::advanced::renderer::Quad::default().snap);
+    }
+    #[test]
+    fn text_origin_uses_physical_pixels_without_accumulated_grid_drift() {
+        for scale in [0.75, 1., 1.2, 1.25, 1.5, 1.8, 2., 2.5, 3.75] {
+            for col in 0..400 {
+                let original = iced::Point::new(3.25 + col as f32 * 9., 21.75);
+                let snapped = super::snap_text_origin(original, scale);
+                for (source, result) in [(original.x, snapped.x), (original.y, snapped.y)] {
+                    let physical = result * scale;
+                    assert!((physical - physical.round()).abs() < 0.002);
+                    assert!(((result - source) * scale).abs() <= 0.501);
+                }
+            }
+        }
+        assert_eq!(
+            super::snap_text_origin(iced::Point::ORIGIN, f32::NAN),
+            iced::Point::ORIGIN
+        );
+    }
     #[test]
     fn legacy_zoom_migrates_and_font_survives_restart() {
         let dir = tempfile::tempdir().unwrap();

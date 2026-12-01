@@ -1,4 +1,50 @@
-# EVIDENCE — 显示与应用适配边界收敛
+# EVIDENCE — 界面显示清晰度
+
+2026-12-01，Asia/Shanghai；fix/display-clarity；0.9.0-dev.11；Windows x64，Rust 1.91.1，Node 24.19.0，Bun 1.4.4。
+以下路径相对仓库根目录。后面的 R/Y/S/A/Q 是历史结果，不代替 D 系列本轮验证。
+
+## D1 — 原因与实现
+
+- Cargo.toml 禁用 Iced 默认功能时漏掉 web-colors/crisp。实际本地 Iced 0.14 源码中：iced_graphics/src/color.rs 在缺少 web-colors 时走线性空间混合；renderer::Quad 默认 snap 取决于 crisp。现恢复与 Iced 默认一致的 UI 配置。
+- 这会改变深色背景上的半透明字形边缘亮度；普通文字原先也按实际窗口分辨率栅格化，未发现全窗口低分辨率纹理拉伸的证据。
+- display::snap_text_origin 只把字形原点对齐物理像素，最大移动半个物理像素；不改变字符宽高、字号或公式定位。App 跟踪窗口 Opened/Rescaled，并计入用户缩放。
+- 新增两个 Rust 回归：实际颜色打包/Quad 配置，以及 9 档组合缩放下 400 列不累积位置误差。相关文件 apps/lumen-desktop/src/{display,app,widget}.rs。
+- acceptance/clarity.rs 仅由显式 --self-test + LUMEN_DISPLAY_CLARITY 进入，使用隔离的确定性测试内容。
+
+## D2 — 本轮实际通过
+
+- cargo check --offline --workspace -j 2：退出 0，../../work/clarity-check.log。
+- cargo build --locked --offline --release --workspace -j 2：退出 0，../../work/clarity-release.log。
+- cargo test --locked --offline --workspace -j 2：退出 0，126 passed，../../work/clarity-unit.log。
+- node tools/check-architecture.mjs：退出 0，../../work/clarity-architecture.log。
+- 前后同内容截图：../../work/clarity-before 和 clarity-after，各 4 项、failure=null、退出 0。前者是 dev.10 绘制配置加同一个测试入口，未覆盖旧发行 EXE；后者为交付 EXE。看 clarity-120.png 可见笔画边缘变化。不是显示器主观质量的通用量化结论。
+- after/clarity-120.json：monitorScale=1，interfaceScale=1.2，pixelScale=1.2，font=14，cell=9×20。其余 100/150/200 同样保留字体与格子。
+- node platforms/windows/smoke.mjs <dev.11 EXE> <dev.11 runtime> ../../work/clarity-gui：退出 0，138 项、failure=null，覆盖 Neovim、Yazi、Kitty/SIXEL、位置/裁剪、鼠标内部事件、浮窗及退出。不是物理键鼠/IME 测试。
+- lcode-smoke.mjs 两条路径：../../work/clarity-lcode 和 clarity-shared，各 22 项、failure=null、退出 0；后者 config-parity.json 6 项，独立官方服务保持运行。全部使用隔离 XDG/temp 与本机模拟模型，不连接用户后台服务。
+- tools/test-opencode.mjs：../../work/clarity-adapter-r2/result.json，70 次组件、类型检查通过；tools/test-rich-quality.mjs：../../work/clarity-corpus/result.json，36/36。
+- platforms/windows/verify.mjs：../../work/clarity-gui/verification.json、verification.log；完成全部校验并生成通过报告，原命令退出码未单独留存。Clippy -D warnings、Lua/LazyVim、60 次 Shell 启动压力、退出等子检查通过。引用 LUMEN_CLARITY_EVIDENCE=clarity-after、LUMEN_LCODE_EVIDENCE=clarity-lcode、LUMEN_LCODE_SHARED_EVIDENCE=clarity-shared、LUMEN_LCODE_ADAPTER_EVIDENCE=clarity-adapter-r2、LUMEN_RICH_EVIDENCE=clarity-corpus（均为 work 下绝对路径）。
+- 生产源码指纹：af008e6809b2739c13166c1cfac536f724f3bfa8287b716119c2413d11be4d33；EXE SHA256：aec7cae3a106309dc76d8c146e9234923820b28e1904f6586d1b99eca01315f2。
+
+## D3 — 产物、版本与备份
+
+- ../Lumen-Iced-0.9.0-dev.11-windows-x64/Lumen-Iced.exe；需完整目录。
+- ../Lumen-Iced-0.9.0-dev.11-windows-x64.zip：SHA256 872e415cff6b901bc0a2e046e68ff1e74aca456e45d9e91c6f74d5f76756d42d。
+- ../../work/clarity-archive-verification.json：9519 个载荷逐一核验，extraFiles=0；seal 日志 clarity-seal.log。
+- 旧 Windows 0.8.1、dev.10 的 EXE，以及旧标签核验范围见 ../../work/clarity-final-identity.json；没有声称逐文件复测所有历史发行物。
+- 起点的已验证备份见 ../../work/render-boundaries-final-identity.json。当前本地提交、标签、最终源码 bundle/zip 的哈希与恢复检查由 ../../work/clarity-final-identity.json 索引，避免自引用提交哈希。
+- 未推送 GitHub。源码备份不包含运行时二进制或私人 OpenCode 数据库。
+
+## D4 — 失败与验证边界
+
+- 首次 backup-source.mjs 因测试入口已修改导致工作区不干净而退出 1，未生成备份；沿用起点已独立恢复的历史备份。
+- 首次架构检查未设置 RUSTUP_TOOLCHAIN=stable，rustup 更新临时文件被拒绝，退出 1；使用已安装 stable 后退出 0。
+- clarity-package.log：首轮打包参数顺序错误，把现有 EXE 当作目标目录；防覆盖检查退出 1，没有覆写。改正顺序后 clarity-package-r2.log 退出 0。
+- clarity-adapter/tui.log：测试媒体目录未创建，60 pass/10 fail，ENOENT；创建隔离目录后同一二进制在 clarity-adapter-r2 70 pass/0 fail。失败记录保留。
+- 基线截图使用单显示器，未切换系统 DPI；Linux/macOS、ClearType、真实模型、用户论文、任意插件和全部竞态均没有本轮验证结论。
+
+---
+
+# 历史 EVIDENCE — 显示与应用适配边界收敛
 
 本轮 R 系列：2026-12-01，Asia/Shanghai；分支 refactor/render-boundaries，版本 0.9.0-dev.10。
 起点 21053772dafee3701d9dd791fcf5abe1b44f6146。以下路径相对项目根目录；历史 Y/S/A/Q 报告不代替本轮验证。

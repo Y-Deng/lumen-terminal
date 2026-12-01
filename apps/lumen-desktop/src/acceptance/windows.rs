@@ -11,6 +11,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+mod clarity;
 #[path = "lcode.rs"]
 mod lcode;
 
@@ -201,6 +202,9 @@ impl Smoke {
         }
         if let Some(e) = self.screenshot_error.take() {
             return self.finish(app, Some(e));
+        }
+        if std::env::var_os("LUMEN_DISPLAY_CLARITY").is_some() {
+            return self.clarity_step(app);
         }
         if std::env::var_os("LUMEN_LCODE_FIXTURE").is_some() {
             return self.lcode_step(app);

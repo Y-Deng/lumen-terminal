@@ -1,43 +1,32 @@
-# HANDOFF — 显示与应用适配边界收敛
+# HANDOFF — 界面显示清晰度
 
-2026-12-01；refactor/render-boundaries；Windows 0.9.0-dev.10；起点 21053772dafe。
-当前实现和运行包验证已完成（R1–R3）。实现 checkpoint 4b13493ae1981a2a45e69e8f60d502cde122f91b 已本地提交并独立恢复。
-源码 checkpoint 核验时没有未提交或未跟踪文件；最终文档提交的状态、标签和备份见 ../../work/render-boundaries-final-identity.json，接手时重新检查 git status。
-下一步按新需求开发，不重复已通过的本轮验证。
+2026-12-01；fix/display-clarity；Windows 0.9.0-dev.11；起点 011792113106。
+实现及 Windows 包验证见 D1–D3。最后提交/标签/备份恢复与未提交状态以 ../../work/clarity-final-identity.json 为索引，接手再检查实际 git status。
 
 ## 遗留问题与下一步
 
-1. 保持当前行为；独立分支原型验证 Neovim UI/RPC + multigrid/extmark 位置事件，先比较侧栏、补全、禅模式和分屏，再决定是否迁移。
-2. 私有 v3 的屏幕观察器与锚点仍保留，不能宣称所有错位已消除。v1/v2 位于 formula/legacy.rs，尚未删除。
-3. core 仍依赖媒体库；进一步解耦资源加载/旧排版需要兼容性审计。不要为减少文件数合并 Kitty 与 SIXEL 生命周期。
-4. OpenCode 公共插件目前不能替代所有段落/表格渲染；继续维护明确命名的补丁，保留上游界面、配置和进程所有权。
-5. Linux/macOS 本轮未验证；macOS PDF/进程清理/打包等原缺口仍在，不把 Windows 成功写成三端完成。
+1. 优先修复 Lcode 复用官方服务后的异常重连所有权：初次 autostart=false 并未限制 managedService.reconnect/restart。只在隔离服务故障夹具中复现，不能在用户实际数据库上做破坏性重启实验。之前 OpenCode 的直接故障是 SQLite disk I/O error + 服务持续500，具体触发者未证实；当前已恢复。
+2. 如用户仍认为文字模糊，用其实际显示器、字体、系统缩放和 1:1 截图复现；当前改动不是实现 ClearType。本轮实际 monitorScale=1，应用缩放四档；其他物理 DPI 和跨显示器未验证。
+3. 高倍缩放的位图/公式仍受原始采样分辨率约束；本轮没有增加其分辨率。不要为锐化破坏透明度、颜色或公式基线。
+4. 保留 v1/v2/v3 兼容、Kitty/SIXEL 生命周期区分；Neovim RPC、多端验证和 core/media 进一步解耦仍是后续任务。
 
-## 恢复与验证入口
+## 恢复与直接启动
 
-项目：C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal。
-程序：../Lumen-Iced-0.9.0-dev.10-windows-x64/Lumen-Iced.exe；必须保留完整目录，不能只复制 EXE。
-包：同名 ZIP；核验报告 ../../work/render-boundaries-archive-verification.json，9510 个载荷通过。
-实现源码备份：../backups/Lumen-source-4b13493ae198-2026-12-01T02-26-31-591Z；恢复报告 ../../work/render-boundaries-code-identity.json。
-修改前备份 ../backups/Lumen-source-21053772dafe-2026-12-01T01-55-04-371Z 也保留。
-最终包含文档提交的完整备份路径从 final-identity.json 读取；源码恢复验证不等于运行依赖重建。
-测试、日志和临时上游在 ../../work；它们不自动包含在 Git 源码备份内。运行 ZIP 含 test-evidence。
+项目根目录：C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal。
+运行完整目录 ../Lumen-Iced-0.9.0-dev.11-windows-x64 下的 Lumen-Iced.exe。旧版不覆盖。
+所有新证据在 ../../work/clarity-*；ZIP 包内附 test-evidence；本地备份身份从 clarity-final-identity.json 读取。
+私人 OpenCode 恢复备份位于 work/opencode-service-recovery-20261201，禁止加入 Git 或运行包。
 
-## 下一位 Agent 可直接执行的启动提示词
+## 下一位 Agent 可直接使用的启动提示词
 
-> 在上述项目继续。先读 TASK/STATUS/EVIDENCE/HANDOFF，并实际检查分支、HEAD、标签与 git status；不要仅凭聊天宣称已推送。
-> 本次保留 Iced/Alacritty/portable-pty，增加轻量 lumen-protocol；统一参数 integrations/display-metrics.json。
-> preview_layout.rs 负责最终几何，widget.rs 只绘制。presentation.rs 保留旧 marker 兼容；新 launcher 发通用消息。
-> 归档 legacy/opencode-api 不参与编译；旧协议在 formula/legacy.rs。不要恢复已弃用的顶层聊天模式。
-> Windows 稳定 0.8.1、dev.9 与全部旧发行物不得覆盖或删除；不修改用户论文或全局模型配置。
-> PowerShell 设置 RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_INCREMENTAL=0，CARGO_TARGET_DIR=(Resolve-Path native/target).Path，TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path。
-> 先按变更运行 cargo fmt/check/test/clippy、node tools/check-architecture.mjs 和 node --test tools/opencode/patches.test.mjs。
-> OpenCode 临时源为 ../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114，Bun 在 ../../work/bun144/bun-windows-x64/bun.exe；先读 integrations/opencode/BUILD.md，不重装已可用依赖。
-> 本次 build 输出 packages/cli/lumen-refactor-dist/cli-windows-x64/bin/opencode.exe，版本 2.4.3-lumen.4/latest，来源 ../../work/render-boundaries-notices/build.json。
-> 先 --check 全部补丁再应用；新增构建输出目录必须解析并确认在临时上游之内，不覆盖旧目录。
-> 当前通过证据：render-boundaries-gui、render-boundaries-lcode-r2、render-boundaries-shared、render-boundaries-adapter、render-boundaries-corpus；首次 render-boundaries-lcode 是失败记录。
-> Lcode 测试需要连接 127.0.0.1。若 EACCES，申请网络权限后只用隔离本地模拟模型重跑，不修改真实账号；本会话已获授权不代表新会话自动继承。
-> 包装入口 platforms/windows/package.mjs；用 0.8.1 运行包作种子、../../work/iced03-plugins、匹配新 EXE 和 OpenCode notices，输出全新目录。
-> 新二进制要重新跑 smoke.mjs、lcode-smoke.mjs（自有后台及附官方 CLI 两条路径）、verify.mjs，再 seal.mjs 和 ../../work/verify-editor-archive.ps1。源/二进制指纹变化不得复用旧成功记录。
-> 参考 EVIDENCE R2 设置四个 LUMEN_*_EVIDENCE 变量；保留失败日志并更新四文档，源码备份与运行 ZIP 分别核验。
-> 物理键鼠/IME、用户原始文档、任意第三方插件、Linux/macOS 以及整个 OpenCode 上游类型检查没有本轮通过结论。
+> 在上述 lumen-terminal 仓库继续。先读 TASK/STATUS/EVIDENCE/HANDOFF，核验 git branch/status/log 与 work/clarity-final-identity.json。不要将本地提交写成 GitHub 已推送。
+> 当前分支 fix/display-clarity、版本 0.9.0-dev.11。显示层恢复 Iced 的 web-colors/crisp，并以 monitor_scale × display_scale 对齐终端字形原点；9×20 字符格和14px字号不变。shared display-metrics.json 不要分叉。
+> 保留所有旧发行物、用户字体设置、论文及账号。用户的字体曾设为 FZYaoTi、应用缩放120%；本轮没有改动。优先按用户新要求继续，不自动迁移架构。
+> PowerShell 先设 RUSTUP_TOOLCHAIN=stable、CARGO_NET_OFFLINE=true、CARGO_INCREMENTAL=0、CARGO_TARGET_DIR=(Resolve-Path native/target).Path、TEMP/TMP=(Resolve-Path ../../work/workspace-test-temp).Path。
+> 运行 cargo fmt/check/test/clippy 及 node tools/check-architecture.mjs。截图以 --self-test + LUMEN_DISPLAY_CLARITY=1 进入四档清晰度夹具；完整GUI smoke 时必须清掉该变量。
+> package.mjs 参数是 OLD_RUNTIME NEW_DIRECTORY EXE PLUGINS OPENCODE_EXE NOTICES。用0.8.1作种子，plugins在../../work/iced03-plugins，OpenCode仍为临时上游 packages/cli/lumen-refactor-dist 的2.4.3-lumen.4；构建来源 ../../work/render-boundaries-notices。不得覆写已有目标。
+> 临时上游 ../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114，Bun ../../work/bun144/bun-windows-x64/bun.exe；已有依赖不重装。test-opencode.mjs 的媒体目录先创建。
+> 新 GUI/worker 二进制必须重新验证，不复用不匹配的hash。Lcode 所有测试显式隔离 XDG/数据/状态/缓存/临时路径，只使用本机fixture；不要用用户真实服务测试失联重启。所需网络权限在新会话可能要重新申请。
+> 当前完整通过证据是 clarity-gui、clarity-after、clarity-lcode、clarity-shared、clarity-adapter-r2、clarity-corpus。第一次clarity-adapter和clarity-package是失败日志。
+> platforms/windows/verify.mjs 校验完整回归及清晰度证据，seal.mjs 封包，再运行 ../../work/verify-editor-archive.ps1。最终源码backup-source.mjs须工作区干净；独立恢复并fsck。
+> 其他平台、其他物理DPI、OS键鼠/IME、真实模型和Neovim RPC均不得写成已完成。更新四文档并保留失败证据。

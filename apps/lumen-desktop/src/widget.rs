@@ -67,6 +67,7 @@ pub struct TerminalView<'a> {
     pub workspace_size: Size,
     pub zoom_shortcuts: bool,
     pub chinese_font: Option<&'static str>,
+    pub pixel_scale: f32,
 }
 #[derive(Default)]
 struct State {
@@ -418,6 +419,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     fg,
                     clip,
                     self.chinese_font,
+                    self.pixel_scale,
                 );
                 if cell.flags.contains(Flags::UNDERLINE) {
                     renderer.fill_quad(
@@ -512,7 +514,15 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                             .flags
                             .intersects(Flags::WIDE_CHAR_SPACER | Flags::HIDDEN)
                     {
-                        draw_glyph(renderer, cell, position, ink, grid_clip, self.chinese_font);
+                        draw_glyph(
+                            renderer,
+                            cell,
+                            position,
+                            ink,
+                            grid_clip,
+                            self.chinese_font,
+                            self.pixel_scale,
+                        );
                     }
                 });
             }
@@ -635,6 +645,7 @@ fn draw_glyph(
     color: Color,
     clip: Rectangle,
     chinese_font: Option<&'static str>,
+    pixel_scale: f32,
 ) {
     let mut value = cell.c.to_string();
     if let Some(extra) = cell.zerowidth() {
@@ -662,7 +673,7 @@ fn draw_glyph(
             shaping: text::Shaping::Advanced,
             wrapping: text::Wrapping::None,
         },
-        position,
+        crate::display::snap_text_origin(position, pixel_scale),
         color,
         clip,
     );

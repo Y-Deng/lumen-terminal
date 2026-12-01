@@ -368,6 +368,7 @@ mod tests {
             cleanup: vec![],
             testing: true,
             display_scale: 1.,
+            monitor_scale: 1.,
             chinese_font: None,
             settings_open: false,
         };
@@ -411,6 +412,8 @@ pub enum Message {
     ToggleFloats,
     Zoom,
     DisplayZoom(i32),
+    WindowOpened(iced::window::Id),
+    MonitorScale(f32),
     ChineseFont(String),
     Settings,
     Close,
@@ -448,6 +451,7 @@ pub struct App {
     cleanup: Vec<std::thread::JoinHandle<()>>,
     testing: bool,
     pub display_scale: f64,
+    pub monitor_scale: f32,
     pub chinese_font: Option<&'static str>,
     settings_open: bool,
 }
@@ -485,6 +489,7 @@ impl App {
             cleanup: vec![],
             testing,
             display_scale,
+            monitor_scale: 1.,
             chinese_font,
             settings_open: false,
         };
@@ -590,12 +595,25 @@ impl App {
         if self.confirm.is_some()
             && !matches!(
                 message,
-                Message::Tick | Message::Key(_) | Message::ConfirmClose(_) | Message::CloseWindow
+                Message::Tick
+                    | Message::Key(_)
+                    | Message::ConfirmClose(_)
+                    | Message::CloseWindow
+                    | Message::WindowOpened(_)
+                    | Message::MonitorScale(_)
             )
         {
             return Task::none();
         }
         match message {
+            Message::WindowOpened(id) => {
+                return iced::window::scale_factor(id).map(Message::MonitorScale);
+            }
+            Message::MonitorScale(scale) => {
+                if scale.is_finite() && scale > 0. {
+                    self.monitor_scale = scale;
+                }
+            }
             Message::Tick => {
                 let mut closed = vec![];
                 for (&id, pane) in &mut self.panes {
@@ -1143,7 +1161,13 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             iced::time::every(Duration::from_millis(20)).map(|_| Message::Tick),
-            iced::event::listen_with(|event, status, _| match event {
+            iced::event::listen_with(|event, status, id| match event {
+                Event::Window(iced::window::Event::Opened { .. }) => {
+                    Some(Message::WindowOpened(id))
+                }
+                Event::Window(iced::window::Event::Rescaled(scale)) => {
+                    Some(Message::MonitorScale(scale))
+                }
                 Event::Keyboard(e) if status == iced::event::Status::Ignored => {
                     Some(Message::Key(e))
                 }
@@ -1495,6 +1519,7 @@ impl App {
             workspace_size,
             zoom_shortcuts: !self.locked,
             chinese_font: self.chinese_font,
+            pixel_scale: self.monitor_scale * self.display_scale as f32,
         };
         let mut body = column![];
         if floating {

@@ -89,6 +89,18 @@ const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked'
 if(process.env.LUMEN_OPENCODE_TEST_SESSION||process.env.LUMEN_NATIVE_TEST_DIR)
   throw Error('Retired OpenCode API client tests are archived in legacy/opencode-api; use Lcode TUI acceptance');
 const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,sparseLineHeight:true,errorRecovery:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
+if(process.env.LUMEN_CLARITY_EVIDENCE){
+  const dir=resolve(process.env.LUMEN_CLARITY_EVIDENCE);
+  const clarity=JSON.parse(await readFile(join(dir,'result.json'),'utf8'));
+  if(clarity.failure!==null||clarity.exitStatus!==0||clarity.passed.length!==4||clarity.executableSha256!==executableSha256)throw Error('Display clarity captures failed or stale');
+  for(const zoom of [100,120,150,200]){
+    const metrics=JSON.parse(await readFile(join(dir,`clarity-${zoom}.json`),'utf8'));
+    if(metrics.interfaceScale!==zoom/100||metrics.logicalFontSize!==14||metrics.cellWidth!==9||metrics.cellHeight!==20||metrics.monitorScale<=0||metrics.pixelScale!==metrics.monitorScale*metrics.interfaceScale)throw Error('Display clarity metrics changed');
+    await readFile(join(dir,`clarity-${zoom}.png`));
+  }
+  await cp(dir,join(evidence,'display-clarity'),{recursive:true,filter:p=>p===dir||p.endsWith('.json')||/clarity-\d+\.png$/.test(p)});
+  summary.displayClarity=true;
+}
 if(opencode)summary.opencodeExecutableSha256=sha256(await readFile(process.env.LUMEN_PROBE_OPENCODE));
 summary.opencodeCompanion=false;
 summary.opencodeNative=false;
