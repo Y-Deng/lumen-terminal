@@ -57,7 +57,12 @@ opencodeTui=false 表示未额外运行原版 CLI 专用可选探针，不代表
 - 报告 ../../work/render-boundaries-archive-verification.json，封包日志 ../../work/render-boundaries-seal.log。
 - 保留核验 ../../work/render-boundaries-preservation.json：0.8.1 EXE、dev.9 EXE/ZIP 哈希未变，0.8.1 与 dev.9 标签与修改前 bundle 一致。
 - 修改前完整 Git bundle 和源码 ZIP：../backups/Lumen-source-21053772dafe-2026-12-01T01-55-04-371Z；bundle verify 退出 0。
-- 当前实现的本地提交与独立恢复备份正在归档，最终补充实际结果；本轮未推送 GitHub。
+- 实现 checkpoint：4b13493ae1981a2a45e69e8f60d502cde122f91b，树 600c52c63b0d7b63083b9c6c70eda157a3f85479；该 checkpoint 核验时工作树干净。
+- 源码备份 ../backups/Lumen-source-4b13493ae198-2026-12-01T02-26-31-591Z：bundle SHA256 44dbbcd813f5daf466e0e75e14fe4d8a5670b20b8acf8016232a7f7ddcd22393；source.zip SHA256 bf79a41ea69ce871bfae4e387eb1805e3db006a668f12dc689cb9963a059f4d5。
+- node tools/backup-source.mjs HEAD、git clone --bare、git fsck --full --no-reflogs 均退出 0；独立恢复树与 checkpoint 一致。
+- 恢复报告 ../../work/render-boundaries-code-identity.json；范围为 Git 对象和源树完整性，未在恢复目录重新编译，不包含运行二进制。
+- 最终文档提交、开发标签和完整文档备份的身份由独立索引 ../../work/render-boundaries-final-identity.json 记录，避免源码文档自引用；以该索引和实际 git status 核对最后状态。
+- 本轮未推送或合并 GitHub。源码 bundle、源码 ZIP、Windows 运行 ZIP 是不同产物。
 
 ## R4 — 失败、解除条件和未验证
 

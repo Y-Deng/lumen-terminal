@@ -9,9 +9,12 @@
 - 138 项实际 PTY/Iced GUI 检查；两条 Lcode 各 22 项和 6 项共享配置检查通过。完整 Lua/LazyVim、60 次启动压力及退出回归通过（R2）。
 - 新 Windows 目录和 ZIP 已生成，9510 个载荷哈希通过；旧发行物与两个旧标签核验未变（R3）。
 
+- 实现 checkpoint 4b13493 已本地提交；源码 bundle 独立恢复、fsck 和源树一致性通过（R3）。
+
 ## 进行中
 
-- 本地源码 checkpoint、完整 Git 备份及独立恢复验证正在收尾；当前修改属于本轮，以 git status 为准。
+本轮代码收敛和 Windows 运行包验证已完成，无剩余实现或验收任务。
+最终文档提交/标签/完整源码备份身份及未提交文件索引见 ../../work/render-boundaries-final-identity.json；接手时仍须核对 git status。
 
 ## 阻塞、未实现与未验证
 

@@ -1,7 +1,9 @@
 # HANDOFF — 显示与应用适配边界收敛
 
 2026-12-01；refactor/render-boundaries；Windows 0.9.0-dev.10；起点 21053772dafe。
-当前实现和运行包验证已完成（R1–R3）；本地提交、源码备份正在收尾，当前有本轮改动，先查 git status。
+当前实现和运行包验证已完成（R1–R3）。实现 checkpoint 4b13493ae1981a2a45e69e8f60d502cde122f91b 已本地提交并独立恢复。
+源码 checkpoint 核验时没有未提交或未跟踪文件；最终文档提交的状态、标签和备份见 ../../work/render-boundaries-final-identity.json，接手时重新检查 git status。
+下一步按新需求开发，不重复已通过的本轮验证。
 
 ## 遗留问题与下一步
 
@@ -16,7 +18,9 @@
 项目：C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/outputs/lumen-terminal。
 程序：../Lumen-Iced-0.9.0-dev.10-windows-x64/Lumen-Iced.exe；必须保留完整目录，不能只复制 EXE。
 包：同名 ZIP；核验报告 ../../work/render-boundaries-archive-verification.json，9510 个载荷通过。
-修改前源码备份在 ../backups/Lumen-source-21053772dafe-2026-12-01T01-55-04-371Z。
+实现源码备份：../backups/Lumen-source-4b13493ae198-2026-12-01T02-26-31-591Z；恢复报告 ../../work/render-boundaries-code-identity.json。
+修改前备份 ../backups/Lumen-source-21053772dafe-2026-12-01T01-55-04-371Z 也保留。
+最终包含文档提交的完整备份路径从 final-identity.json 读取；源码恢复验证不等于运行依赖重建。
 测试、日志和临时上游在 ../../work；它们不自动包含在 Git 源码备份内。运行 ZIP 含 test-evidence。
 
 ## 下一位 Agent 可直接执行的启动提示词
