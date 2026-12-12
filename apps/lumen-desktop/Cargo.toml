@@ -13,6 +13,7 @@ lumen-core.workspace = true
 lumen-media.workspace = true
 lumen-platform.workspace = true
 iced.workspace = true
+tokio = { version = "1", features = ["sync", "time"] }
 alacritty_terminal.workspace = true
 serde.workspace = true
 serde_json.workspace = true

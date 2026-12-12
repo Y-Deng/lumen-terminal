@@ -160,6 +160,7 @@ struct Worker {
 }
 #[derive(Default)]
 pub struct Formulas {
+    pub on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
     pub media_dir: Option<Arc<tempfile::TempDir>>,
     pub overlays: Vec<Overlay>,
     pub errors: usize,
@@ -464,6 +465,7 @@ impl Formulas {
             return;
         }
         if self.worker.is_none() {
+            let on_ready = self.on_ready.clone();
             let media_dir = self.media_dir.clone();
             let (tx, jobs) = mpsc::sync_channel::<Job>(1);
             let (results, rx) = mpsc::sync_channel(1);
@@ -592,6 +594,9 @@ impl Formulas {
                         if results.send((generation, overlays, errors)).is_err() {
                             break;
                         }
+                        if let Some(wake) = &on_ready {
+                            wake();
+                        }
                     }
                 })
                 .expect("Native math worker");
@@ -599,6 +604,11 @@ impl Formulas {
         }
         self.pending = Some((self.generation, frame));
         self.poll();
+    }
+    pub(crate) fn is_animating(&self) -> bool {
+        self.overlays
+            .iter()
+            .any(|o| o.visual.frames.len() > 1 && !o.item.paused)
     }
     pub fn poll(&mut self) {
         let now = Instant::now();
@@ -620,6 +630,9 @@ impl Formulas {
                 }
             }
         }
+        if !self.is_animating() {
+            return;
+        }
         let mut active = std::collections::HashSet::new();
         for o in &self.overlays {
             if o.visual.frames.len() > 1 && !o.item.paused {
@@ -634,6 +647,9 @@ impl Formulas {
             *elapsed = elapsed.saturating_add(delta);
         }
         for overlay in &mut self.overlays {
+            if overlay.visual.frames.len() <= 1 {
+                continue;
+            }
             let frame = lumen_media::media::frame_at(
                 &overlay.visual.info,
                 *self.clocks.get(&overlay.key).unwrap_or(&0),
@@ -1132,19 +1148,21 @@ mod tests {
     }
     #[test]
     fn image_frame_deduplicates_and_closes_worker() {
-        let mut f = Formulas::default();
+        let (tx, rx) = mpsc::channel();
+        let mut f = Formulas {
+            on_ready: Some(Arc::new(move || {
+                let _ = tx.send(());
+            })),
+            ..Default::default()
+        };
         f.receive(
             STANDARD.encode(image_frame().to_string()).as_bytes(),
             80,
             24,
         );
-        for _ in 0..100 {
-            f.poll();
-            if f.overlays.len() == 2 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        f.poll();
+        assert!(!f.is_animating());
         assert_eq!(f.overlays.len(), 2);
         assert_eq!(f.errors, 0);
         assert_eq!(

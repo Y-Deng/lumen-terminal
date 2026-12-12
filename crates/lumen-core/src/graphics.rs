@@ -24,6 +24,9 @@ pub struct Stream {
     overflow: bool,
 }
 impl Stream {
+    pub(crate) fn is_idle(&self) -> bool {
+        self.state == 0
+    }
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Token> {
         let mut tokens = Vec::new();
         let mut text = Vec::new();
@@ -227,6 +230,9 @@ impl Graphics {
         Ok(())
     }
 
+    pub(crate) fn is_animating(&self) -> bool {
+        self.images.values().any(|im| im.is_animating())
+    }
     pub fn tick(&mut self, now: Instant) {
         let mut changed = Vec::new();
         for (&id, im) in &mut self.images {
@@ -251,7 +257,15 @@ impl Graphics {
     }
     /// Split at scrolling margins; full main-screen scroll retains history.
     pub fn scroll(&mut self, start: i32, end: i32, delta: i32, history: bool) {
-        if delta == 0 || start >= end {
+        if delta == 0 || start >= end || self.pictures.is_empty() {
+            return;
+        }
+        if history && delta < 0 {
+            // A full-viewport scroll translates every slice equally, preserving z order.
+            self.pictures.retain_mut(|im| {
+                im.row += delta;
+                im.row as f32 + im.bottom.min(im.cell_height()) > -5000.
+            });
             return;
         }
         let mut out = Vec::new();
@@ -259,14 +273,6 @@ impl Graphics {
             let height = im.cell_height();
             let top = im.row as f32 + im.top;
             let bottom = im.row as f32 + im.bottom.min(height);
-            if history && delta < 0 {
-                let mut im = im;
-                im.row += delta;
-                if im.row as f32 + im.bottom.min(height) > -5000. {
-                    out.push(im);
-                }
-                continue;
-            }
             let lo = top.max(start as f32);
             let hi = bottom.min(end as f32);
             if lo >= hi {
@@ -320,7 +326,7 @@ impl Graphics {
     /// SIXEL pixels share the text surface: printing even a blank cell replaces
     /// them. Kitty placements have an independent lifetime and must survive.
     pub fn overwrite_text(&mut self, row: i32, column: usize, width: usize) {
-        if width == 0 || !self.pictures.iter().any(|im| im.id == 0) {
+        if width == 0 || self.pictures.is_empty() {
             return;
         }
         self.erase_rect_inner(
@@ -348,6 +354,18 @@ impl Graphics {
         });
     }
     fn erase_rect_inner(&mut self, left: f32, top: f32, right: f32, bottom: f32, only_sixel: bool) {
+        // Normally the images are already in scrollback or in a different pane
+        // of the TUI. Do not drain and reallocate the slice list per character.
+        if !self.pictures.iter().any(|im| {
+            let (x, y) = (im.column as f32, im.row as f32);
+            (!only_sixel || im.id == 0)
+                && y + im.top < bottom
+                && y + im.bottom.min(im.cell_height()) > top
+                && x + im.left < right
+                && x + im.right.min(im.cell_width()) > left
+        }) {
+            return;
+        }
         let mut out = Vec::new();
         for im in self.pictures.drain(..) {
             if only_sixel && im.id != 0 {

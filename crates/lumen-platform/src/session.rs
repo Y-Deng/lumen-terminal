@@ -64,6 +64,18 @@ impl Session {
         rows: u16,
         testing: bool,
     ) -> Result<Self, String> {
+        Self::spawn_with_wake(root, shell, cwd, cols, rows, testing, Arc::new(|| {}))
+    }
+    /// Notify after enqueue, never before. No GUI dependency on the PTY threads.
+    pub fn spawn_with_wake(
+        root: &Path,
+        shell: &str,
+        cwd: &Path,
+        cols: u16,
+        rows: u16,
+        testing: bool,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, String> {
         #[cfg(windows)]
         crate::windows::conpty_runtime::pin(root).map_err(|e| e.to_string())?;
         let mut cmd = crate::shell::shell_command(shell, testing)?;
@@ -151,6 +163,8 @@ impl Session {
         let (closed_tx, closed) = mpsc::channel();
         let error_tx = output_tx.clone();
         let writer_errors = output_tx.clone();
+        let output_ready = wake.clone();
+        let writer_ready = wake.clone();
         #[cfg(windows)]
         let startup_input = Arc::downgrade(&input);
         thread::spawn(move || {
@@ -178,8 +192,11 @@ impl Session {
                         };
                         #[cfg(not(windows))]
                         let bytes = buf[..n].to_vec();
-                        if !bytes.is_empty() && output_tx.send(Output::Bytes(bytes)).is_err() {
-                            break;
+                        if !bytes.is_empty() {
+                            if output_tx.send(Output::Bytes(bytes)).is_err() {
+                                break;
+                            }
+                            output_ready();
                         }
                     }
                     Err(e) => {
@@ -188,6 +205,7 @@ impl Session {
                             || (cfg!(unix) && e.raw_os_error() == Some(5));
                         if !eof {
                             let _ = output_tx.send(Output::Error(e.to_string()));
+                            output_ready();
                         }
                         break;
                     }
@@ -201,6 +219,7 @@ impl Session {
                     if let Err(error) = pair.master.resize(size(cols, rows)) {
                         let _ =
                             writer_errors.try_send(Output::Error(format!("PTY resize: {error}")));
+                        writer_ready();
                     }
                 }
                 if let Input::Bytes(bytes) = message {
@@ -228,6 +247,7 @@ impl Session {
             #[cfg(not(target_os = "linux"))]
             let code = child.wait().ok().map(|s| s.exit_code());
             report_exit(code, drained_rx, error_tx, closed_tx);
+            wake();
         });
         Ok(Self {
             media_dir,

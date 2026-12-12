@@ -1,5 +1,7 @@
 #[path = "objects.rs"]
 pub(crate) mod objects;
+#[path = "wake.rs"]
+mod wake;
 use crate::{
     backend::{Output, Session},
     chrome,
@@ -634,6 +636,7 @@ mod tests {
             zoom: None,
             editor_returns: BTreeMap::new(),
             last_pty_pane: None,
+            wake: wake::Wake::default(),
             pointer: Point::ORIGIN,
             drag: None,
             area: Size::new(800., 600.),
@@ -722,6 +725,7 @@ pub struct App {
     zoom: Option<Id>,
     editor_returns: BTreeMap<Id, EditorReturn>,
     last_pty_pane: Option<Id>,
+    wake: wake::Wake,
     pointer: Point,
     drag: Option<(Id, bool, Point, Rect)>,
     area: Size,
@@ -765,6 +769,7 @@ impl App {
             zoom: None,
             editor_returns: BTreeMap::new(),
             last_pty_pane: None,
+            wake: wake::Wake::default(),
             pointer: Point::ORIGIN,
             drag: None,
             area: Size::new(1200., 700.),
@@ -792,18 +797,21 @@ impl App {
     fn spawn(&mut self) -> Id {
         self.next += 1;
         let id = self.next;
-        let (session, error) = match Session::spawn(
+        let notify = self.wake.callback();
+        let (session, error) = match Session::spawn_with_wake(
             &self.root,
             lumen_platform::DEFAULT_SHELL,
             &self.cwd,
             100,
             30,
             self.testing,
+            notify.clone(),
         ) {
             Ok(s) => (Some(s), None),
             Err(e) => (None, Some(e)),
         };
         let mut core = Core::new(100, 30);
+        core.formulas.on_ready = Some(notify);
         if let Some(s) = &session {
             let _ = std::fs::write(
                 s.media_dir.path().join("display-font.json"),
@@ -1022,6 +1030,7 @@ impl App {
                 }
             }
             Message::Tick => {
+                self.wake.acknowledge();
                 const PTY_CHUNKS_PER_TICK: usize = 64;
                 let mut closed = vec![];
                 let mut editor_events = vec![];
@@ -1051,17 +1060,21 @@ impl App {
                     pane.core.graphics.tick(std::time::Instant::now());
                     let mut end = None;
                     if let Some(session) = &pane.session {
-                        for _ in 0..32 {
+                        for chunk in 0..32 {
                             if remaining == 0
                                 || (remaining < PTY_CHUNKS_PER_TICK
                                     && std::time::Instant::now() >= deadline)
                             {
+                                self.wake.notify();
                                 break;
                             }
                             let Ok(output) = session.output.try_recv() else {
                                 break;
                             };
                             self.last_pty_pane = Some(id);
+                            if chunk == 31 {
+                                self.wake.notify();
+                            }
                             remaining -= 1;
                             match output {
                                 Output::Bytes(bytes) => {
@@ -1621,29 +1634,65 @@ impl App {
         }
         Task::none()
     }
+    fn visible(&self, id: Id) -> bool {
+        if let Some(zoom) = self.zoom {
+            return id == zoom;
+        }
+        self.workspaces.get(self.active).is_some_and(|w| {
+            w.tree.as_ref().is_some_and(|t| t.contains(id))
+                || (w.show_floats && w.floats.iter().any(|f| f.id == id))
+        })
+    }
+    fn needs_tick(&self) -> bool {
+        !self.cleanup.is_empty()
+            || self.panes.iter().any(|(&id, p)| {
+                p.core.has_pending_frame() || (p.core.is_animating() && self.visible(id))
+            })
+    }
     pub fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
-            iced::time::every(Duration::from_millis(20)).map(|_| Message::Tick),
-            iced::event::listen_with(|event, status, id| match event {
-                Event::Window(iced::window::Event::Opened { .. }) => {
-                    Some(Message::WindowOpened(id))
-                }
-                Event::Window(iced::window::Event::Rescaled(scale)) => {
-                    Some(Message::MonitorScale(scale))
-                }
-                Event::Keyboard(e) if status == iced::event::Status::Ignored => {
-                    Some(Message::Key(e))
-                }
+        let mut subscriptions = vec![self.wake.subscription()];
+        #[cfg(windows)]
+        if let Some(smoke) = &self.smoke {
+            if smoke.benchmark_frames() {
+                subscriptions = vec![iced::window::frames().map(|_| Message::Tick)];
+            } else if smoke.is_performance_probe() {
+                // The test watchdog contributes one redraw per second to idleDraws.
+                subscriptions
+                    .push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
+            } else {
+                // Scripted steps use elapsed time even with a completely idle shell.
+                subscriptions =
+                    vec![iced::time::every(Duration::from_millis(20)).map(|_| Message::Tick)];
+            }
+        }
+        if self.smoke.is_none() && self.needs_tick() {
+            subscriptions.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick));
+        }
+        if self.drag.is_some()
+            || (self.zoom.is_none()
+                && self
+                    .workspaces
+                    .get(self.active)
+                    .is_some_and(|w| w.show_floats && !w.floats.is_empty()))
+        {
+            subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
                     Some(Message::Pointer(position))
                 }
                 Event::Mouse(iced::mouse::Event::ButtonReleased(_)) => Some(Message::Release),
-                Event::Window(iced::window::Event::CloseRequested) => {
-                    Some(Message::RequestCloseWindow)
-                }
                 _ => None,
-            }),
-        ])
+            }));
+        }
+        subscriptions.push(iced::event::listen_with(|event, status, id| match event {
+            Event::Window(iced::window::Event::Opened { .. }) => Some(Message::WindowOpened(id)),
+            Event::Window(iced::window::Event::Rescaled(scale)) => {
+                Some(Message::MonitorScale(scale))
+            }
+            Event::Keyboard(e) if status == iced::event::Status::Ignored => Some(Message::Key(e)),
+            Event::Window(iced::window::Event::CloseRequested) => Some(Message::RequestCloseWindow),
+            _ => None,
+        }));
+        Subscription::batch(subscriptions)
     }
     pub fn view(&self) -> Element<'_, Message> {
         if self.workspaces.is_empty() {

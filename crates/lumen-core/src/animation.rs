@@ -142,8 +142,14 @@ impl Animation {
         }
         Ok(())
     }
+    pub(crate) fn is_animating(&self) -> bool {
+        self.state != 1
+            && self.frames.len() >= 2
+            && (self.state != 2 || self.current + 1 < self.frames.len())
+            && self.frames.iter().any(|f| f.gap > 0)
+    }
     pub fn tick(&mut self, now: Instant) -> bool {
-        if self.state == 1 || self.frames.len() < 2 || self.frames.iter().all(|f| f.gap <= 0) {
+        if !self.is_animating() {
             return false;
         }
         let before = self.current;
@@ -282,10 +288,12 @@ mod tests {
         let t = Instant::now();
         a.add(&p("z=40"), 1, 1, vec![0, 255, 0, 255]).unwrap();
         a.control(&p("s=3,v=2"), t).unwrap();
+        assert!(a.is_animating());
         a.tick(t);
         assert_eq!(a.current, 1);
         a.tick(t + Duration::from_millis(80));
         assert_eq!(a.state, 1);
+        assert!(!a.is_animating());
         assert_eq!(a.current, 1);
         a.control(&p("s=2,c=1"), t).unwrap();
         a.tick(t + Duration::from_secs(1));

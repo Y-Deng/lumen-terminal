@@ -1,5 +1,27 @@
 # Lumen Iced — 原生版使用说明
 
+## 0.9.0-dev.20 · 输入与滚动
+
+解压到新目录后运行 `Lumen-Iced.exe`。原有快捷键、字体、缩放和滚轮步长保持不变。终端收到输出后自动刷新，隐藏工作区的动画不再单独触发前台定时重绘。
+
+### 性能回归
+
+在仓库根目录用 PowerShell 运行下列命令。将 `$pkg` 指向解压后的目录。测试会打开独立窗口，请保持窗口可见。每次使用新的输出目录。
+
+```powershell
+cargo test --release --locked -p lumen-core --test replay -- --ignored --nocapture
+$out = Join-Path $env:TEMP ("lumen-perf-" + [guid]::NewGuid())
+$env:LUMEN_PERF_CHECK = "dense"
+try {
+    node platforms/windows/smoke.mjs "$pkg/Lumen-Iced.exe" $pkg $out
+    Get-Content "$out/performance.json"
+} finally {
+    Remove-Item Env:LUMEN_PERF_CHECK -ErrorAction SilentlyContinue
+}
+```
+
+`dense` 使用 2400×1320 窗口和混合中英文。设为 `1` 可测默认窗口。测试会依次写入 40 个字符，记录 ConPTY 回显进入终端网格前的时间，去掉最初 3 次。随后滚动 120 帧，并进行 120 帧单字符更新。`drawMeanUs` 是终端组件准备绘制指令的平均微秒数，`interval` 是去除最初 8 帧的窗口帧间隔，受显示器刷新率影响。空闲计数包含测试专用的每秒一次唤醒。未测实体键盘、输入法或显示器上屏延迟。
+
 ## 0.9.0-dev.19 · 在终端里查看和使用计算结果
 
 在 Lumen 的 PowerShell 输入 `lumen demo`。命令结束后可以继续输入，向上滚动可找回尚未被清理的图像。

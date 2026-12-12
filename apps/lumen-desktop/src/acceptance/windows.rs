@@ -22,8 +22,11 @@ mod lcode_inline;
 mod lcode_nav;
 #[path = "objects.rs"]
 mod objects;
+#[path = "performance.rs"]
+pub(crate) mod performance;
 
 pub struct Smoke {
+    perf: Option<performance::Probe>,
     pub dir: PathBuf,
     stage: u8,
     since: Instant,
@@ -46,8 +49,12 @@ pub struct Smoke {
     cleanup_dirs: Vec<PathBuf>,
 }
 impl Smoke {
+    pub(crate) fn is_performance_probe(&self) -> bool {
+        self.perf.is_some()
+    }
     pub fn new(dir: PathBuf) -> Self {
         Self {
+            perf: std::env::var_os("LUMEN_PERF_CHECK").map(|_| performance::Probe::default()),
             dir,
             stage: 0,
             since: Instant::now(),
@@ -210,6 +217,9 @@ impl Smoke {
         }
         if let Some(e) = self.screenshot_error.take() {
             return self.finish(app, Some(e));
+        }
+        if self.perf.is_some() {
+            return self.performance_step(app);
         }
         if std::env::var_os("LUMEN_OBJECT_CHECK").is_some() {
             return self.object_step(app);

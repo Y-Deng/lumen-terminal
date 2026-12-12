@@ -70,8 +70,38 @@ impl Core {
     pub fn take_editor_navigation(&mut self) -> Option<lumen_protocol::EditorNavigation> {
         self.editor_navigation.take()
     }
+    pub fn has_pending_frame(&self) -> bool {
+        self.synchronized_since.is_some()
+    }
+    pub fn is_animating(&self) -> bool {
+        self.graphics.is_animating() || self.formulas.is_animating()
+    }
+    fn advance(&mut self, data: &[u8]) {
+        self.parser.advance(
+            &mut crate::tracking::Tracking {
+                term: &mut self.term,
+                graphics: &mut self.graphics,
+                saved_primary: &mut self.saved_primary,
+                region: &mut self.region,
+                cols: self.cols,
+                rows: self.rows,
+            },
+            data,
+        );
+    }
+
     pub fn feed(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
+        if data.is_empty() && self.synchronized_since.is_none() {
+            return Vec::new();
+        }
         let mut responses = Vec::new();
+        // Stream only intercepts ESC sequences. A plain chunk can go straight
+        // to the same stateful VT parser, including partial UTF-8 codepoints.
+        if self.stream.is_idle() && self.synchronized_since.is_none() && !data.contains(&27) {
+            self.advance(data);
+            self.drain_events(&mut responses);
+            return responses;
+        }
         let tokens = self.stream.feed(data);
         // The vte Processor buffers ANSI during mode 2026. Graphics are intercepted
         // outside that processor, so passing its markers through would place every
@@ -153,21 +183,7 @@ impl Core {
                         continue;
                     }
                     let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
-                    let primary = (!alt
-                        && !self.graphics.pictures.is_empty()
-                        && v.starts_with(b"\x1b[?")
-                        && v.ends_with(b"h"))
-                    .then(|| self.term.grid().clone());
-                    self.parser.advance(
-                        &mut crate::tracking::Tracking {
-                            term: &mut self.term,
-                            graphics: &mut self.graphics,
-                            region: &mut self.region,
-                            cols: self.cols,
-                            rows: self.rows,
-                        },
-                        &v,
-                    );
+                    self.advance(&v);
                     if v == b"\x1bc" || alt != self.term.mode().contains(TermMode::ALT_SCREEN) {
                         if v == b"\x1bc" {
                             self.presentation = Default::default();
@@ -177,7 +193,6 @@ impl Core {
                         } else {
                             std::mem::swap(&mut self.graphics, &mut self.inactive_graphics);
                             if self.term.mode().contains(TermMode::ALT_SCREEN) {
-                                self.saved_primary = primary;
                                 self.graphics.clear();
                             } else {
                                 self.presentation = Default::default();
@@ -313,6 +328,24 @@ pub fn palette(i: usize) -> Rgb {
 mod tests {
     use super::*;
     #[test]
+    fn chunked_private_modes_save_history_only_for_screen_swap() {
+        let mut c = Core::new(80, 24);
+        picture(&mut c, 2, 2);
+        for &b in b"\x1b[?25h\x1b[?2004h" {
+            c.feed(&[b]);
+        }
+        assert!(c.saved_primary.is_none());
+        assert!(!c.is_animating());
+        for &b in b"\x1b[?25;1049h" {
+            c.feed(&[b]);
+        }
+        assert!(c.saved_primary.is_some());
+        c.feed(b"\x1b[?1049l");
+        assert_eq!(c.graphics.pictures.len(), 1);
+        assert!(c.saved_primary.is_none());
+    }
+
+    #[test]
     fn synchronized_frames_place_graphics_at_their_own_cursor_and_commit_atomically() {
         let mut c = Core::new(80, 24);
         c.feed(b"\x1b[20;2H");
@@ -323,7 +356,9 @@ mod tests {
         }
         assert!(c.graphics.pictures.is_empty());
         assert!(!c.plain_text().contains("done"));
+        assert!(c.has_pending_frame());
         c.feed(b"\x1b[?2026l");
+        assert!(!c.has_pending_frame());
         assert_eq!(
             (c.graphics.pictures[0].row, c.graphics.pictures[0].column),
             (4, 5)
@@ -334,6 +369,7 @@ mod tests {
         c.synchronized_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
         c.feed(&[]);
         assert!(c.plain_text().contains("timeout"));
+        assert!(!c.has_pending_frame());
     }
     #[test]
     fn tool_shortcut_scope_survives_chunking_and_returns_to_shell() {

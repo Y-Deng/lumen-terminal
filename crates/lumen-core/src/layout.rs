@@ -61,6 +61,12 @@ impl Tree {
             }
         }
     }
+    pub fn contains(&self, target: Id) -> bool {
+        match self {
+            Self::Leaf(id) => *id == target,
+            Self::Split { a, b, .. } => a.contains(target) || b.contains(target),
+        }
+    }
     pub fn leaves(&self) -> Vec<Id> {
         match self {
             Self::Leaf(id) => vec![*id],

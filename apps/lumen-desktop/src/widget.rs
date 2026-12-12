@@ -1,3 +1,5 @@
+#[path = "grid_text.rs"]
+mod grid_text;
 use crate::{app::Message, core::Core, layout::Id};
 use alacritty_terminal::{
     term::cell::{Cell, Flags},
@@ -95,6 +97,7 @@ pub struct TerminalView<'a> {
 }
 #[derive(Default)]
 struct State {
+    text: std::cell::RefCell<grid_text::Cache>,
     selecting: bool,
     workspace_size: Option<Size>,
     pressed: Option<u8>,
@@ -303,10 +306,12 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 };
                 let lines = s.wheel_remainder as i32;
                 s.wheel_remainder -= lines as f32;
+                if lines == 0 {
+                    shell.capture_event();
+                    return;
+                }
                 if s.modifiers.control() && self.zoom_shortcuts {
-                    if lines != 0 {
-                        shell.publish(Message::DisplayZoom(lines.signum()));
-                    }
+                    shell.publish(Message::DisplayZoom(lines.signum()));
                     shell.capture_event();
                     return;
                 }
@@ -334,6 +339,8 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         _: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        #[cfg(windows)]
+        let start = self.fixture.then(std::time::Instant::now);
         let state = tree.state.downcast_ref::<State>();
         let mut images = state.images.borrow_mut();
         images.prune();
@@ -389,94 +396,70 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         };
         draw_images(renderer, 0);
         renderer.with_layer(clip, |renderer| {
-            for indexed in self.core.term.renderable_content().display_iter {
+            // Collapse identical adjacent background cells into a single quad.
+            // Keep selection and inverse colors beneath negative-z images.
+            let mut span: Option<(Rectangle, Color)> = None;
+            let flush = |renderer: &mut Renderer, (bounds, bg)| {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        snap: true,
+                        ..Default::default()
+                    },
+                    bg,
+                )
+            };
+            for indexed in content.display_iter {
                 let cell = indexed.cell;
                 let line = indexed.point.line.0 + content.display_offset as i32;
-                if line < 0 || line >= self.core.rows as i32 {
-                    continue;
-                }
-                let x = origin.x + indexed.point.column.0 as f32 * CELL_W;
-                let y = origin.y + line as f32 * CELL_H;
-                let mut bg = crate::render_cache::color(self.core.color(
-                    if cell.flags.contains(Flags::INVERSE) {
-                        cell.fg
-                    } else {
-                        cell.bg
-                    },
-                ));
-                if content
+                let bg = if content
                     .selection
                     .as_ref()
                     .is_some_and(|s| s.contains(indexed.point))
                 {
-                    bg = Color::from_rgb8(58, 83, 74);
-                }
-                if bg != background {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds: Rectangle {
-                                x,
-                                y,
-                                width: CELL_W,
-                                height: CELL_H,
-                            },
-                            snap: true,
-                            ..Default::default()
+                    Color::from_rgb8(58, 83, 74)
+                } else {
+                    crate::render_cache::color(self.core.color(
+                        if cell.flags.contains(Flags::INVERSE) {
+                            cell.fg
+                        } else {
+                            cell.bg
                         },
-                        bg,
-                    );
-                }
-            }
-        });
-        draw_images(renderer, 1);
-        renderer.with_layer(clip, |renderer| {
-            for indexed in content.display_iter {
-                let cell = indexed.cell;
-                let line = indexed.point.line.0 + content.display_offset as i32;
-                if line < 0 || line >= self.core.rows as i32 {
+                    ))
+                };
+                if bg == background {
                     continue;
                 }
                 let x = origin.x + indexed.point.column.0 as f32 * CELL_W;
                 let y = origin.y + line as f32 * CELL_H;
-                let fg = crate::render_cache::color(self.core.color(
-                    if cell.flags.contains(Flags::INVERSE) {
-                        cell.bg
-                    } else {
-                        cell.fg
-                    },
-                ));
-                if cell.c == ' '
-                    || self.core.formulas.hides_cell(cell.c, cell.fg)
-                    || cell
-                        .flags
-                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::HIDDEN)
-                {
-                    continue;
+                if let Some((rect, prev)) = &mut span {
+                    if *prev == bg && y == rect.y && x == rect.x + rect.width {
+                        rect.width += CELL_W;
+                        continue;
+                    }
                 }
-                draw_glyph(
-                    renderer,
-                    cell,
-                    Point::new(x, y),
-                    fg,
-                    clip,
-                    self.chinese_font,
-                    self.pixel_scale,
-                );
-                if cell.flags.contains(Flags::UNDERLINE) {
-                    renderer.fill_quad(
-                        renderer::Quad {
-                            bounds: Rectangle {
-                                x,
-                                y: y + CELL_H - 2.,
-                                width: cell_width(cell),
-                                height: 1.,
-                            },
-                            ..Default::default()
-                        },
-                        fg,
-                    );
+                if let Some(done) = span.replace((
+                    Rectangle {
+                        x,
+                        y,
+                        width: CELL_W,
+                        height: CELL_H,
+                    },
+                    bg,
+                )) {
+                    flush(renderer, done);
                 }
             }
+            if let Some(done) = span {
+                flush(renderer, done);
+            }
+        });
+        draw_images(renderer, 1);
+        renderer.with_layer(clip, |renderer| {
+            state
+                .text
+                .borrow_mut()
+                .draw(self, renderer, origin, clip, content.display_offset);
         });
         draw_images(renderer, 2);
         if content.display_offset == 0 {
@@ -570,6 +553,10 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         }
         if let Some(picker) = self.picker {
             picker.draw(renderer, grid_clip, origin, &mut images);
+        }
+        #[cfg(windows)]
+        if let Some(start) = start {
+            crate::smoke::performance::record_draw(start.elapsed());
         }
     }
     fn mouse_interaction(
@@ -682,6 +669,25 @@ fn cell_width(cell: &Cell) -> f32 {
         }
 }
 
+fn glyph_font(cell: &Cell, chinese_font: Option<&'static str>) -> Font {
+    Font {
+        family: iced::font::Family::Name(
+            if matches!(cell.c as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x323af)
+            {
+                chinese_font.unwrap_or(lumen_platform::MONOSPACE_FONT)
+            } else {
+                lumen_platform::MONOSPACE_FONT
+            },
+        ),
+        weight: if cell.flags.contains(Flags::BOLD) {
+            iced::font::Weight::Bold
+        } else {
+            iced::font::Weight::Normal
+        },
+        ..Font::MONOSPACE
+    }
+}
+
 fn draw_glyph(
     renderer: &mut Renderer,
     cell: &Cell,
@@ -701,17 +707,7 @@ fn draw_glyph(
             bounds: Size::new(cell_width(cell) + 1., CELL_H),
             size: lumen_protocol::FONT_SIZE.into(),
             line_height: text::LineHeight::Absolute(CELL_H.into()),
-            font: Font {
-                family: iced::font::Family::Name(if matches!(cell.c as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x323af) {
-                    chinese_font.unwrap_or(lumen_platform::MONOSPACE_FONT)
-                } else { lumen_platform::MONOSPACE_FONT }),
-                weight: if cell.flags.contains(Flags::BOLD) {
-                    iced::font::Weight::Bold
-                } else {
-                    iced::font::Weight::Normal
-                },
-                ..Font::MONOSPACE
-            },
+            font: glyph_font(cell, chinese_font),
             align_x: text::Alignment::Left,
             align_y: alignment::Vertical::Top,
             shaping: text::Shaping::Advanced,

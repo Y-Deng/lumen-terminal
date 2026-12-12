@@ -1,5 +1,5 @@
 if(process.platform!=='win32')throw Error('Windows acceptance only; see platforms/linux and platforms/macos');
-import {readFile,writeFile,readdir,cp,mkdir,stat} from 'node:fs/promises';
+import {readFile,writeFile,readdir,cp,mkdir,stat,rename} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve,join,relative,basename} from 'node:path';
@@ -40,7 +40,7 @@ if(verification.unitTests<87||!verification.cursorReflow||!verification.popupSta
 if(Object.keys(report.exitTimingsMs??{}).length!==2||Object.values(report.exitTimingsMs).some(ms=>!Number.isFinite(ms)||ms>=750))throw Error('GUI exit latency missing or over budget');
 for(const file of ['bin/lumen-media.exe','bin/nvim.exe','integrations/nvim/bootstrap.lua','integrations/nvim/lumen.lua','integrations/nvim/media.lua','integrations/nvim/math.lua','integrations/nvim/windows.lua','integrations/nvim/tex.lua','integrations/nvim/lineheight.lua'])if(report.runtimeHashes?.[file]!==manifest.files[file])throw Error('Runtime evidence stale: '+file);
 if(manifest.channel!=='iced-native-preview')throw Error('Not a native preview package');
-if(manifest.version==='0.9.0-dev.19'){
+if(['0.9.0-dev.19','0.9.0-dev.20'].includes(manifest.version)){
   if(!verification.objectChecks || report.runtimeHashes?.['bin/lumen.exe']!==manifest.files['bin/lumen.exe'])throw Error('Inline shell objects not verified');
   const lcode=JSON.parse(await readFile(join(evidence,'lcode/result.json'),'utf8'));
   if(!lcode.passed.some(p=>p.startsWith('Ctrl+Shift+O appends selected reply TeX'))) throw Error('Object to draft acceptance missing');
@@ -72,7 +72,11 @@ async function visit(folder){for(const e of await readdir(folder,{withFileTypes:
 await visit(dir);manifest.acceptance={checks:report.passed.length,unitTests:verification.unitTests,nativeLua:true,lazyvim:true,clippy:true,osKeyboardAndImeTested:false};
 await writeFile(join(dir,'manifest.json'),JSON.stringify(manifest,null,2));
 const q=s=>"'"+s.replaceAll("'","''")+"'";
-execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory(${q(dir)},${q(zip)})`],{windowsHide:true,timeout:180000});
+const pwsh=join(process.env.ProgramFiles??'C:/Program Files','PowerShell/7/pwsh.exe');
+const shell=await stat(pwsh).then(s=>s.isFile(),()=>false)?pwsh:'powershell.exe';
+const pending=zip+'.partial-'+process.pid;
+execFileSync(shell,['-NoProfile','-NonInteractive','-Command',`$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory(${q(dir)},${q(pending)})`],{windowsHide:true,timeout:600000});
+await rename(pending,zip);
 const sha256=hash(await readFile(zip));
 await writeFile(zip+'.sha256',`${sha256}  ${basename(zip)}\n`);
 console.log(JSON.stringify({zip,sha256,fileCount:Object.keys(manifest.files).length},null,2));

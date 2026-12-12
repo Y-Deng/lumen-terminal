@@ -8,6 +8,8 @@ use std::ops::Range;
 pub struct Tracking<'a> {
     pub term: &'a mut Term<Events>,
     pub graphics: &'a mut Graphics,
+    pub saved_primary:
+        &'a mut Option<alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>>,
     pub region: &'a mut Range<i32>,
     pub cols: u16,
     pub rows: u16,
@@ -68,7 +70,6 @@ impl Handler for Tracking<'_> {
         fn set_mode(mode: Mode);
         fn unset_mode(mode: Mode);
         fn report_mode(mode: Mode);
-        fn set_private_mode(mode: PrivateMode);
         fn unset_private_mode(mode: PrivateMode);
         fn report_private_mode(mode: PrivateMode);
         fn set_keypad_application_mode();
@@ -96,7 +97,24 @@ impl Handler for Tracking<'_> {
         fn set_scp(path: ScpCharPath, update: ScpUpdateMode);
     }
 
+    fn set_private_mode(&mut self, mode: PrivateMode) {
+        // Snapshot history for image reflow only on an actual screen swap.
+        // Cursor visibility and bracketed paste change on almost every edit.
+        if matches!(
+            mode,
+            PrivateMode::Named(NamedPrivateMode::SwapScreenAndSetRestoreCursor)
+        ) && !self.term.mode().contains(TermMode::ALT_SCREEN)
+            && !self.graphics.pictures.is_empty()
+        {
+            *self.saved_primary = Some(self.term.grid().clone());
+        }
+        self.term.set_private_mode(mode);
+    }
     fn input(&mut self, c: char) {
+        if self.graphics.pictures.is_empty() {
+            self.term.input(c);
+            return;
+        }
         let cursor = &self.term.grid().cursor;
         let width = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
         let line_wrap = self.term.mode().contains(TermMode::LINE_WRAP);
