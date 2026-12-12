@@ -64,6 +64,8 @@ if(!layout.includes('PASS: text-only edits retain marks; identical buffer replac
 const dense=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_dense.lua'],{LUMEN_HOME:runtime});
 if(!dense.includes('PASS: 256 formulas'))throw Error('Dense math/diagnostic verification missing');
 const images=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_images.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
+const splitMedia=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_media_splits.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
+if(!splitMedia.includes('PASS: nine visible images across splits'))throw Error('Split media cache regression failed');
 const display=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_display.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
 if(!display.includes('PASS: Markdown heading/table')||!display.includes('PASS: sidebar focus'))throw Error('Viewer/display regression missing');
 await writeFile(join(evidence,'display-regression.log'),display);
@@ -87,8 +89,9 @@ if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyR
 if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
 const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked','--offline','--workspace','-j','4','isolated_opencode_input','--','--ignored','--nocapture'],{LUMEN_PROBE_RUNTIME:runtime,LUMEN_PROBE_DIR:join(evidence,'opencode')}) : '';
 if(process.env.LUMEN_OPENCODE_TEST_SESSION||process.env.LUMEN_NATIVE_TEST_DIR)
-  throw Error('Retired OpenCode API client tests are archived in legacy/opencode-api; use Lcode TUI acceptance');
+  throw Error('Retired OpenCode API client tests are in macos-dev-base-2026-12-01:legacy/opencode-api; use Lcode TUI acceptance');
 const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,sparseLineHeight:true,errorRecovery:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
+summary.mediaSplitCache=true;
 if(process.env.LUMEN_CLARITY_EVIDENCE){
   const dir=resolve(process.env.LUMEN_CLARITY_EVIDENCE);
   const clarity=JSON.parse(await readFile(join(dir,'result.json'),'utf8'));
@@ -171,5 +174,5 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
 }
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
-await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+sparseLayout+'\n'+position+'\n'+dense+'\n'+images+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);
+await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+sparseLayout+'\n'+position+'\n'+dense+'\n'+images+'\n'+splitMedia+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);
 console.log(JSON.stringify(summary,null,2));

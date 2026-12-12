@@ -14,9 +14,11 @@ if(!process.argv.includes('--check')){
     ['integrations/opencode/lumen-markdown.ts','packages/tui/src/plugin/lumen-markdown.ts'],
     ['integrations/opencode/lumen-inline.ts','packages/tui/src/plugin/lumen-inline.ts'],
     ['integrations/opencode/lumen-editor.ts','packages/tui/src/plugin/lumen-editor.ts'],
+    ['integrations/opencode/lumen-editor-jump.tsx','packages/tui/src/plugin/lumen-editor-jump.tsx'],
     ['integrations/display-metrics.json','packages/tui/src/plugin/lumen-display.json'],
     ['tests/opencode/lumen-markdown.test.ts','packages/tui/test/lumen-markdown.test.ts'],
     ['tests/opencode/lumen-editor.test.ts','packages/tui/test/lumen-editor.test.ts'],
+    ['tests/opencode/lumen-jump.test.ts','packages/tui/test/lumen-jump.test.ts'],
   ])await copyFile(join(root,source),join(upstream,target));
   for(const name of ['pnpm-lock.yaml','pnpm-workspace.yaml','lumen.tsconfig.json','lumen-adapter.tsconfig.json'])
     await copyFile(join(root,'integrations/opencode/build',name),join(upstream,name));

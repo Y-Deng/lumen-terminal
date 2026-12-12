@@ -18,6 +18,8 @@ mod lcode;
 mod lcode_alt_n;
 #[path = "lcode_inline.rs"]
 mod lcode_inline;
+#[path = "lcode_nav.rs"]
+mod lcode_nav;
 
 pub struct Smoke {
     pub dir: PathBuf,

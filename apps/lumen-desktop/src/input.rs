@@ -99,6 +99,10 @@ pub fn encode(
                 _ => return None,
             }
         }
+        // Windows can report an Alt shortcut as a key with no text payload.
+        Key::Character(c) if alt && !modifiers.logo() && c.len() == 1 => {
+            text.filter(|s| !s.is_empty()).unwrap_or(c).to_owned()
+        }
         _ => text.filter(|s| !s.is_empty())?.to_owned(),
     };
     if alt {
@@ -273,7 +277,7 @@ mod tests {
         assert!(wheel(mode, 0, 0, 1, Modifiers::SHIFT).is_none());
     }
     #[test]
-    fn unicode_and_control_keys() {
+    fn unicode_and_modified_keys() {
         assert_eq!(
             encode(
                 &Key::Character("中".into()),
@@ -287,6 +291,10 @@ mod tests {
         assert_eq!(
             encode(&Key::Character("c".into()), None, Modifiers::CTRL, false).unwrap(),
             vec![3]
+        );
+        assert_eq!(
+            encode(&Key::Character("o".into()), None, Modifiers::ALT, false).unwrap(),
+            b"\x1bo"
         );
     }
     #[test]

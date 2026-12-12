@@ -1,14 +1,9 @@
--- Explicit selection -> a local lcode draft. Never submits or saves the buffer.
+-- Editor context and location jumps between panes in the local Lumen window.
 local M = {}
 local uv = vim.uv
 local MAX_BYTES = 64 * 1024
-local function canonical(path)
-  local real = uv.fs_realpath(path)
-  if not real then return nil end
-  real = real:gsub("\\", "/")
-  if #real > 1 and not real:match("^%a:/$") then real = real:gsub("/$", "") end
-  return vim.fn.has("win32") == 1 and real:lower() or real
-end
+local project = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,'S').source:sub(2)), 'project.lua'))
+local canonical=project.canonical
 local function read_json(path, max)
   local info = uv.fs_lstat(path)
   if not info or info.type ~= "file" or info.size > (max or 4096) then return nil end
@@ -57,6 +52,7 @@ function M.targets(cwd, media)
   local scan = uv.fs_scandir(parent)
   if not scan then return {} end
   local found, count = {}, 0
+  local root_project,scope=project.root(cwd),vim.env.LUMEN_EDITOR_SCOPE
   while count < 4096 do
     local name, kind = uv.fs_scandir_next(scan)
     if not name then break end
@@ -67,7 +63,9 @@ function M.targets(cwd, media)
       local root = vim.fs.joinpath(parent, name)
       local value = read_json(vim.fs.joinpath(root, "lcode-editor.json"))
       if value and value.v == 1 and type(value.id) == "string" and value.id:match("^[a-f0-9]+$") and #value.id == 32
-        and value.inbox == "lcode-editor-" .. value.id and value.cwd == cwd
+        and value.inbox == "lcode-editor-" .. value.id
+        and (not scope or scope == value.scope)
+        and (value.cwd == cwd or (root_project and value.project == root_project))
         and type(value.updatedAt) == "number" and math.abs(os.time() * 1000 - value.updatedAt) < 10000
         and type(value.pid) == "number" and value.pid > 0 and type(value.title) == "string" then
         local ok, alive, process_error = pcall(uv.kill, value.pid, 0)
@@ -123,20 +121,146 @@ function M.send(mode, first, last)
   local ok, context = pcall(M.capture, mode, first, last)
   if not ok then vim.notify(tostring(context), vim.log.levels.WARN); return end
   local targets = M.targets(context.cwd)
-  if #targets == 0 then vim.notify("当前目录没有可用的 lcode。请在同一目录打开新版 lcode；可用 :pwd 查看 Neovim 目录。", vim.log.levels.WARN); return end
+  if #targets == 0 then vim.notify("当前工程没有可用的 lcode。请在同一工程打开新版 lcode；可用 :pwd 查看目录。", vim.log.levels.WARN); return end
   if #targets == 1 then M.deliver(context, targets[1]); return end
   vim.ui.select(targets, { prompt = "发送到哪个 lcode 输入框？", format_item = function(t)
     return string.format("%s  [PID %d]%s", t.title, t.pid, t.ready and "" or "（输入暂不可用）")
   end }, function(target) if target then M.deliver(context, target) end end)
 end
+
+local function publish(path,value)
+  local temp=path..'.tmp'
+  local fd=uv.fs_open(temp,'w',384)
+  if not fd then return false end
+  local bytes=vim.json.encode(value)
+  local written=uv.fs_write(fd,bytes,0);uv.fs_close(fd)
+  if written==#bytes and uv.fs_rename(temp,path) then return true end
+  uv.fs_unlink(temp)
+  return false
+end
+
+local function notify_window(data)
+  vim.api.nvim_ui_send('\27]777;lumen;'..vim.json.encode(data)..'\7')
+end
+
+local function token(value)
+  return type(value)=='string' and #value==32 and value:match('^[a-f0-9]+$')~=nil
+end
+
+function M.open_location(file,line,column)
+  local real=canonical(file)
+  local stat=real and uv.fs_stat(real)
+  if not stat or stat.type~='file' then error('找不到引用的本地文件') end
+  local buf, win
+  for _,candidate in ipairs(vim.api.nvim_list_bufs()) do
+    if canonical(vim.api.nvim_buf_get_name(candidate))==real then buf=candidate;break end
+  end
+  buf=buf or vim.fn.bufadd(file)
+  vim.fn.bufload(buf)
+  if vim.bo[buf].buftype~='' then error('此引用没有可跳转的文本缓冲区') end
+  if line>vim.api.nvim_buf_line_count(buf) then error('引用行号超过当前文件长度') end
+  local current=vim.api.nvim_get_current_win()
+  local function editing_window(candidate)
+    return vim.api.nvim_win_get_config(candidate).relative==''
+      and vim.bo[vim.api.nvim_win_get_buf(candidate)].buftype==''
+  end
+  for _,candidate in ipairs(vim.api.nvim_list_wins()) do
+    if editing_window(candidate) and vim.api.nvim_win_get_buf(candidate)==buf then
+      win=candidate
+      if candidate==current then break end
+    end
+  end
+  if not win then
+    win=editing_window(current) and current or nil
+    for _,candidate in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if not win and editing_window(candidate) then win=candidate end
+    end
+  end
+  if not win then vim.cmd('split');win=vim.api.nvim_get_current_win() end
+  local mode=vim.fn.mode()
+  if mode=='v' or mode=='V' or mode=='\22' then vim.cmd.normal({args={'\27'},bang=true}) end
+  vim.api.nvim_set_current_win(win)
+  if vim.api.nvim_win_get_buf(win)~=buf then vim.api.nvim_win_set_buf(win,buf) end
+  local text=vim.api.nvim_buf_get_lines(buf,line-1,line,false)[1] or ''
+  local byte=vim.fn.byteidx(text,(column or 1)-1)
+  vim.api.nvim_win_set_cursor(win,{line,byte<0 and #text or byte})
+  vim.cmd('normal! zv')
+end
+
+local function receive_jumps()
+  local media,scope=vim.env.LUMEN_MEDIA_DIR,vim.env.LUMEN_EDITOR_SCOPE
+  if not media or not scope then return end
+  media=uv.fs_realpath(media)
+  if not media then return end
+  local owner=vim.fn.sha256(tostring(uv.hrtime())..':'..vim.fn.getpid()):sub(1,32)
+  local inbox_name='nvim-editor-'..owner
+  local inbox=vim.fs.joinpath(media,inbox_name)
+  if not uv.fs_mkdir(inbox,448) then return end
+  local descriptor=vim.fs.joinpath(media,'nvim-editor.json')
+  local function announce()
+    local cwd=canonical(vim.fn.getcwd())
+    if cwd then publish(descriptor,{v=1,scope=scope,pid=vim.fn.getpid(),id=owner,inbox=inbox_name,
+      cwd=cwd,project=project.root(cwd),file=vim.api.nvim_buf_get_name(0)}) end
+  end
+  local closed=false
+  local function handle(file,id)
+    local request=read_json(file,8192)
+    if not request then return end
+    local ok,err=pcall(function()
+      if request.v~=1 or request.id~=id or request.target~=owner or not token(id)
+        or type(request.createdAt)~='number' or math.abs(os.time()*1000-request.createdAt)>12000
+        or type(request.origin)~='string' or #request.origin>46 or not request.origin:match('^lumen%-preview%-%w+$')
+        or type(request.file)~='string' or #request.file>4096 or request.file:find('%c')
+        or type(request.line)~='number' or request.line<1 or request.line%1~=0
+        or type(request.column)~='number' or request.column<1 or request.column%1~=0 then
+        error('文件定位请求已失效')
+      end
+      local current=project.root(vim.fn.getcwd())
+      local real=canonical(request.file)
+      local source=read_json(vim.fs.joinpath(vim.fs.dirname(media),request.origin,'lcode-editor.json'))
+      if not current or not real or not project.contains(current,real)
+        or request.project~=current or not source or source.scope~=scope or source.project~=current then
+        error('引用文件或窗格不属于当前工程')
+      end
+      M.open_location(request.file,request.line,request.column)
+      notify_window({control='editor-navigation',event='jumped',origin=request.origin,ticket=id})
+    end)
+    uv.fs_unlink(file)
+    publish(vim.fs.joinpath(inbox,id..'.ack.json'),{ok=ok,error=not ok and tostring(err) or nil})
+  end
+  local watcher=uv.new_fs_event()
+  if not watcher then uv.fs_rmdir(inbox);return end
+  local started=watcher:start(inbox,{},vim.schedule_wrap(function(err,name)
+    if closed or err or not name then return end
+    local id=name:match('^([a-f0-9]+)%.json$')
+    if token(id) then handle(vim.fs.joinpath(inbox,name),id) end
+  end))
+  if not started then watcher:close();uv.fs_rmdir(inbox);return end
+  announce()
+  vim.api.nvim_create_autocmd({'DirChanged','BufEnter','WinEnter'},{callback=announce})
+  vim.api.nvim_create_autocmd('VimLeavePre',{once=true,callback=function()
+    closed=true;watcher:stop();watcher:close()
+    local active=read_json(descriptor)
+    if active and active.id==owner then uv.fs_unlink(descriptor) end
+    vim.fn.delete(inbox,'rf')
+  end})
+end
+
 function M.setup()
   if vim.env.TERM_PROGRAM ~= "LumenIced" then return end
+  receive_jumps()
+  vim.api.nvim_create_user_command('LcodeReturn',function()
+    notify_window({control='editor-navigation',event='return'})
+  end,{desc='Return to the Lcode reply'})
+  if vim.fn.maparg('<leader>cor','n')=='' then
+    vim.keymap.set('n','<leader>cor','<cmd>LcodeReturn<cr>',{desc='Lcode: return to reply'})
+  end
   vim.api.nvim_create_user_command("LcodeSend", function(args)
     if args.range > 0 then
       local buf = vim.api.nvim_get_current_buf()
       M.send("V", { buf, args.line1, 1, 0 }, { buf, args.line2, 1, 0 })
     else M.send("n") end
-  end, { range = true, desc = "Append selection/current line to the same-directory lcode draft" })
+  end, { range = true, desc = "Append selection/current line to the project lcode draft" })
   for _, mode in ipairs({ "n", "x" }) do
     if vim.fn.maparg("<leader>coc", mode) == "" then
       vim.keymap.set(mode, "<leader>coc", function() M.send() end, { desc = "Lcode: add context (do not submit)" })

@@ -16,7 +16,8 @@ crates/lumen-media/              math rasterization, images/GIF, cache, decoder
 crates/lumen-platform/           OS boundary and bundled tool launchers
   src/windows/                  ConPTY, Job Objects, Windows PDF, process probes
   src/linux/                    Linux session ownership/pidfd and Poppler PDF
-  src/macos/                    macOS state/probes; explicit PDF limitation
+  src/macos/                    macOS state/probes and Poppler lookup
+  src/poppler.rs                Linux/macOS shared PDF raster pipeline
   src/unix/                     POSIX shell and resource limits shared by Unix
 integrations/nvim/              one Lua preview implementation for all systems
 integrations/display-metrics.json single logical-cell/baseline/raster-density source
@@ -26,8 +27,6 @@ tests/neovim/                   shared editor regression fixtures
 platforms/{windows,linux,macos}/ platform build/package/test instructions
 tools/                         shared architecture/integrity/backup tools
 assets/                        shared first-party application assets
-legacy/tauri/                   historical Tauri source, excluded from workspace
-legacy/opencode-api/            archived standalone chat/API client experiment
 ```
 
 The local ignored `native/target` directory may still contain old build caches.
@@ -46,7 +45,10 @@ the root `target/` directory.
 | `native/PROTOCOL_V3.md` | [Neovim rich layout protocol](PROTOCOL_V3.md) |
 | `native/integrations/nvim/`, `native/examples/` | Root `integrations/nvim/` and `examples/` |
 | Rust and Lua files in `native/tests/` | Owned by their respective Rust crates or by `tests/neovim/` |
-| `src/`, `src-tauri/`, Tauri frontend/tooling | `legacy/tauri/`; the active ConPTY adapter lives in `crates/lumen-platform/src/windows/` |
+| `src/`, `src-tauri/`, Tauri frontend/tooling | `deprecated-tauri` branch. The active ConPTY adapter lives in `crates/lumen-platform/src/windows/` |
+
+The `macos-dev-base-2026-12-01` tag retains `legacy/tauri` and `legacy/opencode-api`
+as they were archived at the handoff checkpoint.
 
 ## Dependency direction
 

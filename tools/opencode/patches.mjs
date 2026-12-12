@@ -49,4 +49,26 @@ export const editor = [
    before:'    set(prompt) {',
    after:'    appendEditorContext(text) {\n      if (disabled() || store.mode !== "normal" || dialog.stack.length || !input || input.isDestroyed) return false\n      input.gotoBufferEnd()\n      input.insertText((input.plainText ? "\\n\\n" : "") + text)\n      input.gotoBufferEnd()\n      input.focus()\n      return true\n    },\n    set(prompt) {'},
 ];
-export const patches = [...presentation,...lifecycle,...service,...build,...editor];
+export const navigation = [
+  {id:'navigation.import',file:'packages/tui/src/routes/session/index.tsx',
+   prepend:'import { createLumenJump } from "../../plugin/lumen-editor-jump"\n'},
+  {id:'navigation.command',file:'packages/tui/src/routes/session/index.tsx',
+   before:'  const globalCommands = [',
+   after:[
+     '  const lumenJump = createLumenJump({',
+     '    directory: () => location()?.directory ?? data.location.default().directory,',
+     '    scroll: () => scroll,',
+     '    parts: () => findParts(visibleRows(), id => data.session.message.get(route.sessionID, id))',
+     '      .filter(part => part.partID !== "message")',
+     '      .map(part => ({ text: part.text, node: () => anchors.get({ type: "part", ref: part })?.node })),',
+     '    dialog, error: error => toast.error(error),',
+     '  })',
+     '  Keymap.createLayer(() => ({',
+     '    mode: "global", priority: 15,',
+     '    enabled: () => !!process.env.LUMEN_EDITOR_SCOPE && dialog.stack.length === 0,',
+     '    commands: [{ id: "lumen.neovim.jump", group: "Session", title: "Jump to Neovim", palette: true, bind: "alt+o", run: lumenJump }],',
+     '  }))',
+     '  const globalCommands = [',
+   ].join('\n')},
+];
+export const patches = [...presentation,...lifecycle,...service,...build,...editor,...navigation];

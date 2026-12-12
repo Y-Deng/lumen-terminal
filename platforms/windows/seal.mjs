@@ -3,6 +3,7 @@ import {readFile,writeFile,readdir,cp,mkdir,stat} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve,join,relative,basename} from 'node:path';
+import {sourceRevision} from '../../tools/integrity.mjs';
 const [dir,evidence]=process.argv.slice(2).map(x=>resolve(x));
 if(!evidence)throw Error('Usage: node platforms/windows/seal.mjs PORTABLE_DIRECTORY PASSED_TEST_DIRECTORY');
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -10,6 +11,13 @@ const report=JSON.parse(await readFile(join(evidence,'result.json'),'utf8'));
 if(report.failure!==null||report.passed.length<114||report.exitStatus!==0||report.executableSha256!==hash(await readFile(join(dir,'Lumen-Iced.exe'))))throw Error('Acceptance missing, failed or stale');
 const manifest=JSON.parse(await readFile(join(dir,'manifest.json'),'utf8'));
 const verification=JSON.parse(await readFile(join(evidence,'verification.json'),'utf8'));
+if(manifest.sourceCommit!==undefined){
+  const current=sourceRevision();
+  if(manifest.sourceDirty||current.sourceDirty||current.sourceCommit!==manifest.sourceCommit||current.sourceTree!==manifest.sourceTree)
+    throw Error('Seal the release from its recorded, committed source');
+  if(!manifest.files['third-party/windows-runtime.json']||!verification.mediaSplitCache)
+    throw Error('Pinned runtime or split-media verification missing');
+}
 if(manifest.version==='0.9.0-dev.5'&&(!verification.startupHandshake||!verification.opencodePane||verification.opencodeChecks<12||verification.opencodeAdapterTests<60||verification.unitTests<110||report.passed.length<134))throw Error('Current-pane OpenCode acceptance missing');
 if(manifest.version==='0.9.0-dev.6'&&(!verification.startupHandshake||!verification.opencodePane||verification.opencodeChecks<18||verification.opencodeAdapterTests<70||verification.opencodeMathCases!==36||verification.unitTests<118||report.passed.length<134))throw Error('Lcode font, density and math compatibility acceptance missing');
 if(manifest.version==='0.9.0-dev.7'&&(!verification.startupHandshake||!verification.opencodePane||verification.opencodeChecks<20||verification.opencodeAdapterTests<70||verification.opencodeMathCases!==36||verification.unitTests<120||report.passed.length<134))throw Error('Alt F float toggle and Lcode regression acceptance missing');

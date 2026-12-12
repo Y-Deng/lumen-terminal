@@ -36,3 +36,41 @@ impl PresentationControl {
         }
     }
 }
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum EditorNavigation {
+    Jumped { origin: String, ticket: String },
+    Return,
+}
+
+impl EditorNavigation {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct Packet {
+            control: String,
+            #[serde(flatten)]
+            event: EditorNavigation,
+        }
+        if bytes.len() > 512 || bytes.first() != Some(&b'{') {
+            return None;
+        }
+        let packet: Packet = serde_json::from_slice(bytes).ok()?;
+        if packet.control != "editor-navigation" {
+            return None;
+        }
+        if let Self::Jumped { origin, ticket } = &packet.event {
+            let suffix = origin.strip_prefix("lumen-preview-")?;
+            if !(1..=32).contains(&suffix.len())
+                || !suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+                || ticket.len() != 32
+                || !ticket
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return None;
+            }
+        }
+        Some(packet.event)
+    }
+}

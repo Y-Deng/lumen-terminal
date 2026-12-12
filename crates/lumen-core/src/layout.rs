@@ -102,26 +102,35 @@ impl Tree {
             Self::Leaf(id) => out.push((*id, r)),
             Self::Split { axis, ratio, a, b } => {
                 let k = ratio.clamp(0.15, 0.85);
+                let extent = match axis {
+                    Axis::Vertical => r.w,
+                    Axis::Horizontal => r.h,
+                };
+                let first = extent * k;
+                let second = extent - first;
+                // A narrow split still gives both children room. Each keeps at
+                // least half its share when the normal four-pixel gap cannot fit.
+                let gap = (first.min(second) / 2.).min(2.);
                 let (ra, rb) = match axis {
                     Axis::Vertical => (
                         Rect {
-                            w: r.w * k - 2.,
+                            w: first - gap,
                             ..r
                         },
                         Rect {
-                            x: r.x + r.w * k + 2.,
-                            w: r.w * (1. - k) - 2.,
+                            x: r.x + first + gap,
+                            w: second - gap,
                             ..r
                         },
                     ),
                     Axis::Horizontal => (
                         Rect {
-                            h: r.h * k - 2.,
+                            h: first - gap,
                             ..r
                         },
                         Rect {
-                            y: r.y + r.h * k + 2.,
-                            h: r.h * (1. - k) - 2.,
+                            y: r.y + first + gap,
+                            h: second - gap,
                             ..r
                         },
                     ),
@@ -379,6 +388,55 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_pane_rectangles_are_nonnegative_and_stay_inside_the_root() {
+        let sizes = [1000., 2560., 108., 30., 8., 4., 1., 0.];
+        let tolerance = 0.001;
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            for ratio in [0.5, 0.15, 0.85] {
+                let mut tree = Tree::Leaf(MAX_PANES as Id);
+                for id in (1..MAX_PANES as Id).rev() {
+                    tree = Tree::Split {
+                        axis,
+                        ratio,
+                        a: Box::new(Tree::Leaf(id)),
+                        b: Box::new(tree),
+                    };
+                }
+                for w in sizes {
+                    for h in sizes {
+                        let root = Rect {
+                            x: 7.,
+                            y: 13.,
+                            w,
+                            h,
+                        };
+                        let mut panes = Vec::new();
+                        tree.rects(root, &mut panes);
+                        assert_eq!(panes.len(), MAX_PANES);
+                        for (i, &(id, r)) in panes.iter().enumerate() {
+                            assert_eq!(id, i as Id + 1);
+                            assert!(
+                                r.w >= 0. && r.h >= 0.,
+                                "{axis:?} ratio {ratio}, root {root:?}, pane {id}: {r:?}"
+                            );
+                            assert!(r.x >= root.x && r.y >= root.y);
+                            assert!(r.x + r.w <= root.x + root.w + tolerance);
+                            assert!(r.y + r.h <= root.y + root.h + tolerance);
+                            if let Some((_, previous)) = i.checked_sub(1).map(|j| panes[j]) {
+                                assert!(match axis {
+                                    Axis::Vertical => previous.x + previous.w <= r.x + tolerance,
+                                    Axis::Horizontal => previous.y + previous.h <= r.y + tolerance,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn thirty_two_nested_panes_round_trip_and_excess_is_rejected() {
         let mut w = Workspace::new("deep".into(), 1);

@@ -213,12 +213,20 @@ impl Formulas {
             };
             slots.insert(anchor, overlay);
         }
-        // One grid traversal, not one traversal per formula (dense pages can contain 256).
+        // Absolute previews and ordinary shells never need to inspect the grid.
+        let Some(first_anchor) = slots.keys().copied().min() else {
+            return out;
+        };
+        // One grid traversal for cell anchors, skipping ordinary prose before lookup.
         for row in 0..grid.screen_lines() {
             let mut col = 0;
             while col < grid.columns() {
                 let cell = &grid[Line(row as i32)][Column(col)];
                 let code = cell.c as u32;
+                if code < first_anchor {
+                    col += 1;
+                    continue;
+                }
                 let anchor = code & !127;
                 let Some(&overlay) = slots.get(&anchor) else {
                     col += 1;
@@ -634,6 +642,157 @@ impl Formulas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_overlay(anchor: Option<u32>) -> Overlay {
+        let raster = Raster {
+            width: 1,
+            height: 1,
+            handle: crate::raster::Image::from_rgba(1, 1, vec![0; 4]),
+        };
+        Overlay {
+            item: serde_json::from_value(serde_json::json!({
+                "kind": "math", "row": 1, "col": 2, "height": 1, "width": 1,
+                "anchor": anchor,
+            }))
+            .unwrap(),
+            visual: Arc::new(Visual::single(raster.clone())),
+            raster,
+            background: crate::raster::Color::from_rgb8(20, 24, 27),
+            key: String::new(),
+        }
+    }
+
+    #[test]
+    #[ignore = "Timing benchmark. Run alone with --release --ignored --nocapture."]
+    fn placement_scan_benchmark() {
+        use std::{hint::black_box, time::Duration};
+
+        for (cols, rows) in [(80, 24), (160, 48), (240, 80)] {
+            let mut core = crate::core::Core::new(cols, rows);
+            core.feed(b"\x1b[38;2;20;24;27m");
+            core.feed("\u{e000} regular terminal output".as_bytes());
+            for (name, overlays, expected) in [
+                ("no-overlay", vec![], 0),
+                ("absolute-only", vec![test_overlay(None)], 1),
+                ("one-anchor", vec![test_overlay(Some(0xe000))], 1),
+            ] {
+                core.formulas.overlays = overlays;
+                assert_eq!(core.formulas.placements(&core.term).len(), expected);
+                let mut samples = Vec::new();
+                for _ in 0..7 {
+                    let start = Instant::now();
+                    let mut trials = 0;
+                    loop {
+                        for _ in 0..256 {
+                            black_box(black_box(&core.formulas).placements(black_box(&core.term)));
+                        }
+                        trials += 256;
+                        let elapsed = start.elapsed();
+                        if elapsed >= Duration::from_millis(80) {
+                            samples.push(elapsed.as_secs_f64() * 1e9 / f64::from(trials));
+                            break;
+                        }
+                    }
+                }
+                samples.sort_by(f64::total_cmp);
+                println!(
+                    "{name} {cols}x{rows}: {:.2} ns/call (range {:.2}–{:.2})",
+                    samples[3], samples[0], samples[6]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn absolute_placements_do_not_depend_on_terminal_cell_contents() {
+        for (cols, rows) in [(8, 4), (80, 24), (500, 300)] {
+            let mut core = crate::core::Core::new(cols, rows);
+            for count in 0..=4 {
+                core.formulas.overlays = (0..count)
+                    .map(|i| {
+                        let mut overlay = test_overlay(None);
+                        overlay.item.col += i;
+                        overlay
+                    })
+                    .collect();
+                for text in ["Shell output", "中文", "\u{e000}\u{f0000}\u{f8ff}"] {
+                    core.feed(b"\x1b[2J\x1b[H\x1b[38;2;20;24;27m");
+                    core.feed(text.as_bytes());
+                    let placements = core.formulas.placements(&core.term);
+                    assert_eq!(placements.len(), usize::from(count));
+                    for (i, p) in placements.iter().enumerate() {
+                        assert!(std::ptr::eq(p.overlay, &core.formulas.overlays[i]));
+                        assert_eq!((p.row, p.col, p.height, p.above), (1, 2 + i as i32, 1, 0));
+                        assert_eq!((p.clip_col, p.clip_width), (2 + i as u16, 1));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wrapped_slot_fragments_keep_their_alignment_when_clipped() {
+        use crate::preview_layout::{Point, Rect};
+        use lumen_protocol::{CELL_H, CELL_W, TEXT_BASELINE};
+
+        for cols in [12, 35, 80] {
+            for anchor in [0xe000, 0xf0000] {
+                for width in 2..=8 {
+                    let cells: String = (anchor..anchor + u32::from(width))
+                        .map(|code| char::from_u32(code).unwrap())
+                        .collect();
+                    for head in 1..width {
+                        let mut core = crate::core::Core::new(cols, 5);
+                        let mut overlay = test_overlay(Some(anchor));
+                        overlay.item.width = width;
+                        overlay.item.height = 2;
+                        overlay.item.inline = true;
+                        overlay.item.raster_scale = Some(1.);
+                        overlay.item.baseline = Some(0.75);
+                        core.formulas.overlays = vec![overlay];
+                        let start = cols - head;
+                        core.feed(
+                            format!("\x1b[2;{}H\x1b[38;2;20;24;27m{cells}", start + 1).as_bytes(),
+                        );
+                        let placements = core.formulas.placements(&core.term);
+                        assert_eq!(placements.len(), 2);
+                        for (p, row, col, clip_col, clip_width) in [
+                            (&placements[0], 1, i32::from(start), start, head),
+                            (&placements[1], 2, -i32::from(head), 0, width - head),
+                        ] {
+                            assert_eq!(
+                                (p.row, p.col, p.clip_col, p.clip_width),
+                                (row, col, clip_col, clip_width)
+                            );
+                            let viewport = Rect {
+                                width: f32::from(cols) * CELL_W,
+                                height: 5. * CELL_H,
+                                ..Rect::default()
+                            };
+                            let full = p.geometry(Point::default(), viewport).unwrap();
+                            let narrow = p
+                                .geometry(
+                                    Point::default(),
+                                    Rect {
+                                        x: (f32::from(clip_col) + 0.5) * CELL_W,
+                                        width: 0.5 * CELL_W,
+                                        ..viewport
+                                    },
+                                )
+                                .unwrap();
+                            assert_eq!(narrow.image, full.image);
+                            assert_eq!(narrow.clips[0].width, 0.5 * CELL_W);
+                            assert_eq!(
+                                full.image.y + 0.75,
+                                f32::from(row) * CELL_H + TEXT_BASELINE
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn measured_baselines_and_reservations_validate_as_v3() {
         let data = serde_json::json!({"v":3,"owner":"nvim","cols":159,"rows":43,"foreground":"#c8d3f5","background":"#222436",

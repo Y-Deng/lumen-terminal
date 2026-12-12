@@ -1,6 +1,6 @@
 import {readFile,writeFile,readdir,stat} from 'node:fs/promises';
 import {join} from 'node:path';
-export async function sendEditorFixture({service,signal}) {
+export async function sendEditorFixture({service,documentDirectory=service,signal}) {
   const pause=()=>new Promise(r=>setTimeout(r,100));
   const deadline=Date.now()+90000;
   while(!await stat(join(service,'editor-ready')).then(()=>true,()=>false)){
@@ -18,7 +18,7 @@ export async function sendEditorFixture({service,signal}) {
     if(signal.aborted||Date.now()>deadline)throw Error('Lcode bridge descriptor not ready');
     if(!descriptor)await pause();
   }
-  const file=join(service,'context 中文 [x].tex'),report=join(service,'editor-neovim.json');
+  const file=join(documentDirectory,'context 中文 [x].tex'),report=join(service,'editor-neovim.json');
   while(!await stat(report).then(()=>true,()=>false)){
     if(signal.aborted||Date.now()>deadline)throw Error('Real Neovim pane did not acknowledge the visual shortcut');
     await pause();

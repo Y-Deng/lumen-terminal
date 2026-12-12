@@ -12,6 +12,10 @@ fn rich_fingerprint(app: &App) -> String {
 }
 impl Smoke {
     pub(super) fn lcode_step(&mut self, app: &mut App) -> Task<Message> {
+        let navigation = std::env::var_os("LUMEN_LCODE_NAVIGATION_CHECK").is_some();
+        if navigation && matches!(self.stage, 66..=67 | 71..=79) {
+            return self.lcode_navigation_step(app);
+        }
         if self.stage >= 90 {
             return self.lcode_alt_n_step(app);
         }
@@ -40,6 +44,14 @@ impl Smoke {
             .map_or(0, |p| p.core.graphics.pictures.len());
         match self.stage {
             0 if delay && text.contains("PS ") => {
+                if navigation {
+                    let fixture = PathBuf::from(std::env::var_os("LUMEN_LCODE_FIXTURE").unwrap());
+                    std::fs::copy(
+                        self.dir.join("photos/01-red.png"),
+                        fixture.join("project/figures/fixture.png"),
+                    )
+                    .unwrap();
+                }
                 self.pid = app.panes[&1].session.as_ref().and_then(|s| s.pid);
                 let _ = app.update(Message::NewPane(Axis::Vertical));
                 let _ = app.update(Message::Write(
@@ -73,7 +85,14 @@ impl Smoke {
                 self.pass("Packaged LazyVim starts in the tiled pane before Lcode opens in a floating pane");
                 let _ = app.update(Message::Focus(1));
                 let _ = app.update(Message::Float);
-                let _ = app.update(Message::Write(1, b"lcode\r".to_vec()));
+                let command = if navigation {
+                    self.child_pid = app.panes[&2].session.as_ref().and_then(|s| s.pid);
+                    b"cd -LiteralPath (Join-Path $env:LUMEN_LCODE_FIXTURE 'project/chat'); lcode\r"
+                        .as_slice()
+                } else {
+                    b"lcode\r"
+                };
+                let _ = app.update(Message::Write(1, command.to_vec()));
                 self.stage = 1;
                 self.since = Instant::now();
             }
@@ -158,6 +177,12 @@ impl Smoke {
                 let _ = app.update(Message::Tab(1));
                 let _ = app.update(Message::Close);
                 let _ = app.update(Message::ConfirmClose(true));
+                if navigation {
+                    let _ = app.update(Message::Focus(1));
+                    self.stage = 64;
+                    self.since = Instant::now();
+                    return Task::none();
+                }
                 let _ = app.update(Message::Float);
                 // Close only the isolated unsaved fixture through the normal UI action.
                 let _ = app.update(Message::Focus(2));
@@ -169,13 +194,13 @@ impl Smoke {
             }
             64 if delay
                 && text.contains("UNSAVED_CONTEXT")
-                && text.contains("LUMEN_RICH_ACCEPTANCE") =>
+                && (navigation || text.contains("LUMEN_RICH_ACCEPTANCE")) =>
             {
                 self.pass("Real Neovim visual shortcut appends an unsaved Unicode selection while preserving the existing Lcode draft");
                 self.pass(
                     "Editor context remains a draft: zero provider requests before explicit Enter",
                 );
-                self.stage = 90;
+                self.stage = if navigation { 71 } else { 90 };
                 self.since = Instant::now();
                 return self.capture("lcode-editor-draft.png");
             }
@@ -502,10 +527,12 @@ impl Smoke {
                 self.stage = 20;
                 self.since = Instant::now();
             }
+            // A long working directory can wrap the prompt and scroll the
+            // earlier prompt offscreen. Confirm readiness with a command below.
             20 if delay
                 && !alt
                 && !app.panes[&1].core.presentation.capture_keys
-                && text.matches("PS ").count() >= 2 =>
+                && text.trim_end().ends_with('>') =>
             {
                 self.exit_timings_ms
                     .insert("lcode_to_shell".into(), self.since.elapsed().as_millis());

@@ -1,7 +1,11 @@
 # Lumen — shared native terminal workspace
 
+Windows 开发预览 `0.9.0-dev.18` 增加了多分屏图片缓存修复、工程级 TikZ 导言片段、PTY 尺寸合并和运行时版本信息。
+Windows 发行使用按哈希锁定的 Neovim、ConPTY、Yazi 和 MIME 插件输入，包清单记录源码提交和文件哈希。
+制作方法见 [Windows 开发](platforms/windows/README.md)，用户操作见 [使用说明](docs/USAGE.md)。
+
 **2026-12-01：在另一台 Mac 开发，请克隆 `feature/macos-dev` 分支。**
-这是基于最新 Windows `0.9.0-dev.15` 的源码交接起点，固定检查点为
+当时交接基于 Windows `0.9.0-dev.15`，固定检查点为
 `macos-dev-base-2026-12-01`；`main` 仍是较早的共享工作区版本，尚未合入后续迭代。
 见 [Mac 开发启动](platforms/macos/README.md) 和 [交接提示词](HANDOFF.md)。
 **当前 macOS 版本未完成编译/桌面验证和运行包组装，没有已交付的 Mac 程序。**
@@ -42,7 +46,9 @@ Windows 0.8.1 稳定版、dev.14 及其他旧发行物保留；当前进度和�
 | `crates/lumen-platform` | Windows/Linux/macOS 系统能力与工具启动器 |
 | `integrations`、`tests/neovim` | 三端共用的 Neovim/Yazi 集成和编辑器回归 |
 | `platforms/windows`、`linux`、`macos` | 各平台构建、打包、验收入口和缺口 |
-| `legacy/tauri`、`legacy/opencode-api` | 旧 Tauri 和独立 OpenCode API 客户端归档，不参与当前构建 |
+
+旧 Tauri 代码在 `deprecated-tauri` 分支。两份归档的原目录树保存在
+`macos-dev-base-2026-12-01` 标签下，可用 `git archive --format=zip -o lumen-legacy.zip macos-dev-base-2026-12-01 legacy` 导出。
 
 ```sh
 cargo build --workspace --locked

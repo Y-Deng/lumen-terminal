@@ -3,16 +3,17 @@
 use crate::PdfPage;
 use std::{
     io::{Read, Write},
+    path::Path,
     process::{Command, Stdio},
 };
 
 fn poppler(
-    name: &str,
+    executable: &Path,
     args: &[&std::ffi::OsStr],
     input: &[u8],
     limit: u64,
 ) -> Result<Vec<u8>, String> {
-    let mut command = Command::new(name);
+    let mut command = Command::new(executable);
     command
         .args(args)
         .env("LC_ALL", "C")
@@ -39,7 +40,7 @@ fn poppler(
     }
     let mut child = command
         .spawn()
-        .map_err(|e| format!("PDF preview: {name}: {e}. Install poppler-utils."))?;
+        .map_err(|e| format!("PDF preview: {}: {e}", executable.display()))?;
     let mut stdin = child.stdin.take().unwrap();
     let bytes = input.to_vec();
     let writer = std::thread::spawn(move || stdin.write_all(&bytes));
@@ -68,7 +69,8 @@ fn poppler(
     }
     if !status.success() {
         return Err(format!(
-            "PDF preview: {name} failed: {}",
+            "PDF preview: {} failed: {}",
+            executable.display(),
             String::from_utf8_lossy(&stderr)
                 .chars()
                 .take(400)
@@ -78,14 +80,14 @@ fn poppler(
     Ok(output)
 }
 
-pub fn render(bytes: &[u8], page: u32) -> Result<PdfPage, String> {
+pub(crate) fn render(directory: &Path, bytes: &[u8], page: u32) -> Result<PdfPage, String> {
     if page == 0 {
         return Err("PDF page out of range".into());
     }
     // Pipes avoid orphaned PDF/raster scratch files when a request is killed.
     let page_arg = page.to_string();
     let metadata = poppler(
-        "/usr/bin/pdfinfo",
+        &directory.join(crate::paths::executable("pdfinfo")),
         &[
             "-f".as_ref(),
             page_arg.as_ref(),
@@ -142,7 +144,7 @@ pub fn render(bytes: &[u8], page: u32) -> Result<PdfPage, String> {
         dimensions = (dimensions.1, dimensions.0);
     }
     let encoded = poppler(
-        "/usr/bin/pdftoppm",
+        &directory.join(crate::paths::executable("pdftoppm")),
         &[
             "-f".as_ref(),
             page_arg.as_ref(),
@@ -171,4 +173,23 @@ pub fn render(bytes: &[u8], page: u32) -> Result<PdfPage, String> {
         page,
         pages,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires LUMEN_POPPLER_DIR and LUMEN_POPPLER_FIXTURE"]
+    fn poppler_rasterizes_the_requested_page() {
+        let dir = std::env::var_os("LUMEN_POPPLER_DIR").expect("LUMEN_POPPLER_DIR");
+        let pdf = std::fs::read(
+            std::env::var_os("LUMEN_POPPLER_FIXTURE").expect("LUMEN_POPPLER_FIXTURE"),
+        )
+        .unwrap();
+        let result = render(Path::new(&dir), &pdf, 2).unwrap();
+        assert_eq!(result.page, 2);
+        assert!(result.pages >= 2);
+        assert!(result.rgba.width() > 0 && result.rgba.height() > 0);
+    }
 }

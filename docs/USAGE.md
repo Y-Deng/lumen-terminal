@@ -1,5 +1,34 @@
 # Lumen Iced — 原生版使用说明
 
+## 0.9.0-dev.18：分屏缓存、版本信息和工程 TikZ 导言
+
+可见图片跨 Neovim 分屏共用预览缓存。图片加载或外部更新只刷新相关预览，文档没有改动时复用解析结果。
+Lumen 的设置页显示程序版本、配套运行时版本和源码提交。基础 Shell 可以在未配置 Neovim 或 Yazi 时启动。完整便携包继续自带这些工具。
+
+在工程下创建一个只含宏包、TikZ 样式和宏定义的导言片段，例如 `tex/preview-preamble.tex`。在 Neovim 执行 `:LumenTikzPreamble tex/preview-preamble.tex`，再用 `:LumenTikzEnable` 启用当前缓冲区。片段路径以 Git 或 `.lumen-root` 工程根目录为准，选择在本次 Neovim 会话内生效。外部编辑片段后可用 `:LumenRefresh` 更新，`:LumenTikzPreamble!` 恢复默认导言区。片段与图形在临时文档中编译。
+
+## 0.9.0-dev.17：长 TikZ 图形预览
+
+长图的结束行在视口下方时，预览从屏内的图形开头显示，并等比适应当前窗口的剩余空间。
+波浪线和螺旋线使用 `\usetikzlibrary{decorations.pathmorphing}`，可直接读取同一 TeX 文件中的声明。
+请从完整解压的新目录启动 `Lumen-Iced.exe`，再在 Neovim 中执行 `:LumenTikzEnable` 并把光标移出图形环境。
+
+## 0.9.0-dev.16：在 Lcode 回复和 Neovim 之间跳转
+
+1. 在同一个 Lumen 窗口中分别运行 `lcode` 和 `nvim`。
+2. 在 Lcode 滚动到包含文件引用的回复，按 **Alt+O**。选择例如 `sections/result.tex:42:7` 的引用，再按 Enter。列表也识别带 `#L42` 的本地 Markdown 链接。带空格的路径可以用反引号括起来。
+3. Lumen 聚焦已打开的 Neovim 并定位。按 **Space → c → o → r**（`<leader>cor`）或运行 `:LcodeReturn`，回到原 Lcode 回复的位置。未提交的输入和 Neovim 的未保存编辑会保留。
+
+两个窗格可以位于同一 Git 工程的不同子目录。普通目录可以在共同的项目根目录创建空的 `.lumen-root` 文件。多个匹配的 Neovim 窗格会出现选择列表。原来的 `<leader>coc` 仍把选区追加到 Lcode 草稿。
+
+### TikZ 和工程内图片
+
+在要预览的 TeX 或 Markdown 缓冲区执行 `:LumenTikzEnable`，把光标移出图形源码。支持 TeX 的 `\begin{tikzpicture}…\end{tikzpicture}` 以及 Markdown 中标记为 `tikz` 的围栏代码块。TikZ 使用 PATH 中的 `pdflatex` 及其 `standalone` 和 TikZ 宏包。便携包沿用系统的 TeX 安装。文档中显式声明的 `\usetikzlibrary{...}` 可用于 TeX 图形。
+
+预览使用独立的图形源码。依赖论文自定义宏或其他导言区定义的复杂图形可能需要先导出成 PDF，使用 `\includegraphics` 引用。`:LumenErrors` 查看预览错误，`:LumenTikzDisable` 关闭当前缓冲区的 TikZ 预览。
+
+普通图片会自动预览，`\includegraphics` 和 Markdown 的图片块可引用同工程内其他子目录的本地图片。单独打开图片时使用 `nvim 文件.png`，在查看器中按 `q` 返回。
+
 ## 0.9.0-dev.15：Lcode 内直接 Alt+N 新建窗格
 
 在 Lcode 中按 `Alt+N` 可直接新建终端，无需先按 Ctrl+G。当前是平铺窗格则新建平铺窗格；
@@ -29,7 +58,7 @@ Ctrl+T 是 Lumen 保留的组合键；Ctrl+P 继续打开 lcode 自身命令菜�
 
 ## 0.9.0-dev.12：Neovim 选区发送到 lcode
 
-1. 在两个 Lumen 窗格中进入同一项目目录，分别运行 `nvim` 和 `lcode`。Neovim 的 `:pwd` 必须与 lcode 当前工作目录一致；必要时用 `:cd 项目路径` 调整。
+1. 在两个 Lumen 窗格中进入同一项目目录，分别运行 `nvim` 和 `lcode`。从 dev.16 起，两个窗格也可以位于同一工程的不同子目录。
 2. 在 Neovim 中用 `v`、`V` 或 `Ctrl+V` 选择内容，依次按 **Space → c → o → c**（`<leader>coc`）。普通模式下发送光标所在整行。
 3. 切换到 lcode 窗格。文件绝对路径、起止行列、选区内容会追加到原有输入草稿末尾。继续输入问题，最后自行按 Enter 发送。
 
@@ -269,7 +298,7 @@ Unicode 文字不受影响。此设置在随包运行时生效，不覆盖已保
 行内公式保持在相邻文字之间，图片的缩放、平移和对齐方式不变；此调整不修改论文原文或编辑器配置。
 同屏最多 256 个资源描述，插件最多缓存 384 项；公式助手仍每批最多 24 项，自动逐批处理，
 已渲染内容保留，失败项不会挤占成功公式的额度。助手仍有 20 秒超时、768 MiB 内存限制。
-失败时保留源码，并在 Neovim 行尾标记“公式预览失败”。输入 `:LumenErrors` 查看行号和详细原因，
+失败时保留源码，并在 Neovim 行尾标记“预览失败”。输入 `:LumenErrors` 查看行号和详细原因，
 修正后提示自动清除；`:LumenRefresh` 可手动重试。超出 256 项或行内宽度限制时也会提示。
 演示 `nvim "$env:LUMEN_HOME\examples\dense.md"` 包含 96 个不同的行内公式、编号和一个故意写错的公式。
 Neovim 原文件和撤销历史不变；关闭预览恢复窗口原先的 conceal 选项。
@@ -282,13 +311,12 @@ Neovim 原文件和撤销历史不变；关闭预览恢复窗口原先的 concea
 光标进入环境起止行之间会显示整个环境源码，其他环境保持预览。
 
 `\includegraphics{images/photo}` 支持省略扩展名、`\graphicspath` 及 PDF 的 `page=N`。
-显示本地 PNG/JPEG/WebP/GIF/PDF；路径须留在文档目录内。图像在预览区域等比显示，
+显示本地 PNG/JPEG/WebP/GIF/PDF，可引用同工程内的图片。图像在预览区域等比显示，
 不模拟 LaTeX 的浮动体布局及所有长度/裁切参数。进入 `figure` 环境可编辑图像源码。
 基础 `tabular` 的 `l/c/r` 列、文字和 `$...$` 单元格公式可渲染为简化表格；
 最多 12 列、40 行，不复刻 booktabs 的精确样式。
 
-这是原生局部预览，不是完整 TeX 编译器。自定义宏、TikZ、EPS、合并单元格及复杂宏包排版
-尚不支持；不执行外部命令或安装宏包。识别到的失败项保留源码并显示诊断，`:LumenErrors` 查看原因。
+TeX 局部预览支持基本公式、表格和图片。从 dev.16 起可按需启用 TikZ。识别到的失败项保留源码并显示诊断，`:LumenErrors` 查看原因。
 注释与 verbatim/lstlisting/minted 内的内容不渲染。不会修改论文原文、撤销记录或系统 Neovim 配置。
 
 ## Neovim 中看图片

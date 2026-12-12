@@ -31,6 +31,7 @@ pub struct Core {
     pub rows: u16,
     pub title: String,
     pub presentation: crate::presentation::Presentation,
+    editor_navigation: Option<lumen_protocol::EditorNavigation>,
     synchronized: Vec<Token>,
     synchronized_bytes: usize,
     synchronized_since: Option<std::time::Instant>,
@@ -60,10 +61,14 @@ impl Core {
             rows,
             title: String::new(),
             presentation: crate::presentation::Presentation::default(),
+            editor_navigation: None,
             synchronized: vec![],
             synchronized_bytes: 0,
             synchronized_since: None,
         }
+    }
+    pub fn take_editor_navigation(&mut self) -> Option<lumen_protocol::EditorNavigation> {
+        self.editor_navigation.take()
     }
     pub fn feed(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
         let mut responses = Vec::new();
@@ -116,7 +121,11 @@ impl Core {
                         continue;
                     }
                     if self.term.mode().contains(TermMode::ALT_SCREEN) {
-                        self.formulas.receive(&v, self.cols, self.rows);
+                        if let Some(event) = lumen_protocol::EditorNavigation::parse(&v) {
+                            self.editor_navigation = Some(event);
+                        } else {
+                            self.formulas.receive(&v, self.cols, self.rows);
+                        }
                     }
                 }
                 Token::Kitty(v) => {
@@ -164,6 +173,7 @@ impl Core {
                                 self.inactive_graphics.clear();
                             }
                         }
+                        self.editor_navigation = None;
                         self.formulas.close_session();
                     }
                 }

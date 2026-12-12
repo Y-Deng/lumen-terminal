@@ -1,5 +1,6 @@
 -- Bounded TeX source recognition; never executes macros or edits the buffer.
 local M={}
+local tikz=dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,"S").source:sub(2)),"tikz.lua"))
 local function escaped(s,i)
   local n=0;while i>1 and s:sub(i-1,i-1)=='\\' do n=n+1;i=i-1 end
   return n%2==1
@@ -48,6 +49,7 @@ end
 function M.scan(lines,inline_scan)
   local clean={};for n,line in ipairs(lines) do clean[n]=M.comment(line) end
   local blocks,paths,i={}, {''}, 1
+  local libraries
   local environments={equation=true,displaymath=true,align=true,gather=true,multline=true,eqnarray=true}
   local skips={verbatim=true,Verbatim=true,lstlisting=true,minted=true,comment=true}
   local figure_first,figure_last
@@ -83,7 +85,19 @@ function M.scan(lines,inline_scan)
               body=body:gsub('^%s*%b{}','',1)
               block.source,block.error=M.table_source(body,spec:sub(2,-2));block.format='table'
             else block.error='Tabular needs a column specification' end
-          elseif base=='tikzpicture' then block.error='TikZ needs a TeX toolchain; native preview does not execute it'
+          elseif base=='tikzpicture' then
+            local start_byte=line:find(opener)
+            local _,end_byte=clean[ending]:find(closer,start_byte and ending==i and start_byte or 1)
+            local source
+            if ending==i then source=line:sub(start_byte,end_byte)
+            else
+              local diagram={lines[i]:sub(start_byte)}
+              for n=i+1,ending-1 do diagram[#diagram+1]=lines[n] end
+              diagram[#diagram+1]=lines[ending]:sub(1,end_byte)
+              source=table.concat(diagram,'\n')
+            end
+            libraries=libraries or tikz.libraries(table.concat(clean,'\n'))
+            block={kind='image',first=i,last=ending,tikz=source,libraries=libraries}
           elseif base=='align' or base=='eqnarray' then block.source='\\begin{aligned}'..body..'\\end{aligned}'
           end
           if block.source and #block.source>4096 then block.error='TeX preview input limit (4096 bytes)' end
@@ -123,7 +137,8 @@ function M.image_path(block,directory,resolve)
   for _,prefix in ipairs(block.tex_paths or {''}) do
     for _,ext in ipairs(extensions) do
       local path=prefix..block.path..ext
-      if resolve(path,directory) then return path end
+      local real=resolve(path,directory)
+      if real then return real end
     end
   end
   return nil,'Missing or unsupported local TeX image (PNG/JPEG/WebP/GIF/PDF)'

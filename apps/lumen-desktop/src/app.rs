@@ -20,12 +20,21 @@ use iced::{
     },
     Color, Element, Event, Length, Point, Size, Subscription, Task,
 };
+use lumen_protocol::EditorNavigation;
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 pub struct Pane {
     pub session: Option<Session>,
     pub core: Core,
     pub error: Option<String>,
+}
+
+struct EditorReturn {
+    origin: Id,
+    ticket: String,
+    origin_zoom: Option<Id>,
+    origin_floats: bool,
+    destination_floats: bool,
 }
 
 #[cfg(test)]
@@ -274,22 +283,30 @@ mod tests {
                     dir.path().join("layout.json"),
                     true,
                 );
-                let _ = app.update(Message::NewTab);
-                let _ = app.update(Message::Tab(0));
-                for pane in app.panes.values_mut() {
-                    pane.core.presentation.capture_keys = application;
-                }
                 app.locked = locked;
-                key(&mut app, "t", keyboard::Modifiers::CTRL);
-                assert_eq!(app.mode, 't');
-                key(&mut app, "l", keyboard::Modifiers::empty());
-                assert_eq!(app.active, 1);
-                assert_eq!(app.mode, ' ');
-                key(&mut app, "t", keyboard::Modifiers::CTRL);
-                key(&mut app, "h", keyboard::Modifiers::empty());
-                assert_eq!(app.active, 0);
-                assert_eq!(app.locked, locked);
-                assert_eq!(app.panes.len(), 2);
+                for count in 1..=MAX_WORKSPACES {
+                    if count > 1 {
+                        let _ = app.update(Message::NewTab);
+                    }
+                    for pane in app.panes.values_mut() {
+                        pane.core.presentation.capture_keys = application;
+                    }
+                    for active in 0..count {
+                        let _ = app.update(Message::Tab(active));
+                        let focused = app.focus().unwrap();
+                        key(&mut app, "t", keyboard::Modifiers::CTRL);
+                        assert_eq!(app.mode, 't');
+                        key(&mut app, "l", keyboard::Modifiers::empty());
+                        assert_eq!(app.active, (active + 1) % count);
+                        assert_eq!(app.mode, ' ');
+                        key(&mut app, "t", keyboard::Modifiers::CTRL);
+                        key(&mut app, "h", keyboard::Modifiers::empty());
+                        assert_eq!(app.active, active);
+                        assert_eq!(app.focus(), Some(focused));
+                        assert_eq!(app.locked, locked);
+                        assert_eq!(app.panes.len(), count);
+                    }
+                }
                 key(&mut app, "t", keyboard::Modifiers::CTRL);
                 key(&mut app, "t", keyboard::Modifiers::CTRL);
                 assert_eq!(app.mode, ' ');
@@ -497,6 +514,108 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    #[ignore = "requires an explicit Windows runtime; real ConPTY burst and quiet-pane input"]
+    fn real_shell_output_burst_keeps_quiet_pane_responsive() {
+        use std::time::Instant;
+        let root = PathBuf::from(std::env::var_os("LUMEN_EXIT_TEST_RUNTIME").expect("runtime"));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("temp")).unwrap();
+        let mut app = App::new(
+            root,
+            dir.path().into(),
+            dir.path().join("layout.json"),
+            true,
+        );
+        for _ in 1..9 {
+            let _ = app.update(Message::NewPane(Axis::Vertical));
+        }
+        let ready = Instant::now() + Duration::from_secs(20);
+        while !app
+            .panes
+            .values()
+            .all(|p| p.core.plain_text().contains("PS "))
+        {
+            assert!(Instant::now() < ready, "Burst fixture failed to start");
+            let _ = app.update(Message::Tick);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let quiet = app.next;
+        let busy: Vec<_> = app
+            .panes
+            .keys()
+            .copied()
+            .filter(|&id| id != quiet)
+            .collect();
+        for &id in &busy {
+            let _ = app.update(Message::Write(
+                id,
+                b"$lumenLine='LUMEN_BURST '+('x'*384); for($lumenI=0;$lumenI -lt 5000;$lumenI++){[Console]::WriteLine($lumenLine)}; [Console]::WriteLine('LUMEN_BURST_DONE')\r".to_vec(),
+            ));
+        }
+        let first = Instant::now() + Duration::from_secs(8);
+        while !app.panes[&busy[0]]
+            .core
+            .plain_text()
+            .lines()
+            .any(|line| line.starts_with("LUMEN_BURST xxxx"))
+        {
+            assert!(Instant::now() < first, "No actual burst output");
+            let _ = app.update(Message::Tick);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let started = Instant::now();
+        let _ = app.update(Message::Write(
+            quiet,
+            b"[Console]::WriteLine('LUMEN_QUIET_REPLY')\r".to_vec(),
+        ));
+        let has_line = |app: &App, id, expected| {
+            app.panes[&id]
+                .core
+                .plain_text()
+                .lines()
+                .any(|line| line.trim() == expected)
+        };
+        let mut reply_ms = None;
+        let mut ticks = vec![];
+        while reply_ms.is_none()
+            || busy
+                .iter()
+                .any(|&id| !has_line(&app, id, "LUMEN_BURST_DONE"))
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "Burst did not drain"
+            );
+            let tick = Instant::now();
+            let _ = app.update(Message::Tick);
+            ticks.push(tick.elapsed().as_secs_f64() * 1000.);
+            if reply_ms.is_none() && has_line(&app, quiet, "LUMEN_QUIET_REPLY") {
+                reply_ms = Some(started.elapsed().as_secs_f64() * 1000.);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ticks.sort_by(f64::total_cmp);
+        let reply_ms = reply_ms.unwrap();
+        let report = serde_json::json!({
+            "busyPanes": busy.len(),
+            "linesPerPane": 5000,
+            "quietReplyMs": reply_ms,
+            "tickP95Ms": ticks[(ticks.len()-1)*95/100],
+            "maxTickMs": ticks.last(),
+            "sampledTicks": ticks.len(),
+        });
+        println!("PTY_BURST {report}");
+        if let Some(path) = std::env::var_os("LUMEN_IO_STRESS_REPORT") {
+            std::fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+        }
+        for id in busy.into_iter().chain([quiet]) {
+            app.remove(id);
+        }
+        assert!(reply_ms < 2000., "Quiet pane reply took {reply_ms:.2} ms");
+    }
+
+    #[test]
     fn close_dialog_does_not_retarget_after_process_exit() {
         let mut w = Workspace::new("test".into(), 1);
         w.tree.as_mut().unwrap().split(1, 2, Axis::Vertical);
@@ -511,10 +630,13 @@ mod tests {
             locked: false,
             confirm: None,
             zoom: None,
+            editor_returns: BTreeMap::new(),
+            last_pty_pane: None,
             pointer: Point::ORIGIN,
             drag: None,
             area: Size::new(800., 600.),
             status: String::new(),
+            version_label: String::new(),
             state_file: PathBuf::new(),
             smoke: None,
             cleanup: vec![],
@@ -594,10 +716,13 @@ pub struct App {
     locked: bool,
     confirm: Option<CloseTarget>,
     zoom: Option<Id>,
+    editor_returns: BTreeMap<Id, EditorReturn>,
+    last_pty_pane: Option<Id>,
     pointer: Point,
     drag: Option<(Id, bool, Point, Rect)>,
     area: Size,
     status: String,
+    version_label: String,
     state_file: PathBuf,
     pub smoke: Option<crate::smoke::Smoke>,
     cleanup: Vec<std::thread::JoinHandle<()>>,
@@ -621,6 +746,7 @@ impl App {
         let display = crate::display::Settings::read(&state_file.with_file_name("display.json"));
         let display_scale = display.scale;
         let chinese_font = lumen_platform::fonts::resolve(&display.chinese_font);
+        let version_label = crate::display::version_label(&root);
         let mut app = Self {
             panes: BTreeMap::new(),
             workspaces: vec![],
@@ -632,10 +758,13 @@ impl App {
             locked: false,
             confirm: None,
             zoom: None,
+            editor_returns: BTreeMap::new(),
+            last_pty_pane: None,
             pointer: Point::ORIGIN,
             drag: None,
             area: Size::new(1200., 700.),
             status: String::new(),
+            version_label,
             state_file,
             smoke: None,
             cleanup: vec![],
@@ -693,6 +822,8 @@ impl App {
         self.workspaces.get(self.active).and_then(|w| w.focus)
     }
     fn remove(&mut self, id: Id) {
+        self.editor_returns
+            .retain(|&target, jump| target != id && jump.origin != id);
         if let Some(pane) = self.panes.remove(&id) {
             // Remove from the layout now; release the job, media cache and PTY
             // off the event loop so large previews cannot hold up sibling panes.
@@ -722,6 +853,93 @@ impl App {
         self.active = self.active.min(self.workspaces.len().saturating_sub(1));
         if self.zoom == Some(id) {
             self.zoom = None;
+        }
+    }
+    fn pane_workspace(&self, id: Id) -> Option<usize> {
+        self.workspaces
+            .iter()
+            .position(|workspace| workspace.ids().contains(&id))
+    }
+
+    fn editor_focus(&mut self, id: Id, workspace: usize, zoom: Option<Id>, show_floats: bool) {
+        self.active = workspace;
+        self.zoom = zoom;
+        self.mode = ' ';
+        self.workspaces[workspace].show_floats = show_floats;
+        let _ = self.update(Message::Focus(id));
+    }
+
+    fn editor_navigation(&mut self, id: Id, event: EditorNavigation) {
+        if self.confirm.is_some()
+            || self.settings_open
+            || !self.panes.get(&id).is_some_and(|pane| {
+                pane.session.is_some() && pane.core.term.mode().contains(TermMode::ALT_SCREEN)
+            })
+        {
+            return;
+        }
+        let Some(destination) = self.pane_workspace(id) else {
+            return;
+        };
+        match event {
+            EditorNavigation::Jumped { origin, ticket } => {
+                let Some(source) = self.focus().filter(|&source| source != id) else {
+                    return;
+                };
+                if !self.panes.get(&source).is_some_and(|pane| {
+                    pane.core.presentation.capture_keys
+                        && pane.session.as_ref().is_some_and(|session| {
+                            session
+                                .media_dir
+                                .path()
+                                .file_name()
+                                .is_some_and(|name| name == origin.as_str())
+                        })
+                }) {
+                    return;
+                }
+                // Move a zoomed viewport as a whole. The hidden origin is never resized.
+                let zoom = self.zoom.map(|_| id);
+                let show = self.workspaces[destination]
+                    .floats
+                    .iter()
+                    .any(|pane| pane.id == id);
+                self.editor_returns.insert(
+                    id,
+                    EditorReturn {
+                        origin: source,
+                        ticket,
+                        origin_zoom: self.zoom,
+                        origin_floats: self.workspace().show_floats,
+                        destination_floats: self.workspaces[destination].show_floats,
+                    },
+                );
+                self.editor_focus(id, destination, zoom, show);
+            }
+            EditorNavigation::Return if self.focus() == Some(id) => {
+                let Some(jump) = self.editor_returns.remove(&id) else {
+                    return;
+                };
+                let Some(workspace) = self.pane_workspace(jump.origin) else {
+                    return;
+                };
+                let Some(session) = self
+                    .panes
+                    .get(&jump.origin)
+                    .filter(|pane| pane.core.presentation.capture_keys)
+                    .and_then(|pane| pane.session.as_ref())
+                else {
+                    return;
+                };
+                let notice = session.media_dir.path().join("lcode-return.json");
+                self.workspaces[destination].show_floats = jump.destination_floats;
+                self.editor_focus(jump.origin, workspace, jump.origin_zoom, jump.origin_floats);
+                let _ = std::fs::write(
+                    notice,
+                    serde_json::json!({"ticket": jump.ticket}).to_string(),
+                );
+            }
+            EditorNavigation::Return => {}
         }
     }
     fn write(&mut self, id: Id, bytes: Vec<u8>) {
@@ -767,8 +985,18 @@ impl App {
                 }
             }
             Message::Tick => {
+                const PTY_CHUNKS_PER_TICK: usize = 64;
                 let mut closed = vec![];
-                for (&id, pane) in &mut self.panes {
+                let mut editor_events = vec![];
+                let mut ids: Vec<_> = self.panes.keys().copied().collect();
+                if let Some(previous) = self.last_pty_pane {
+                    let next = ids.partition_point(|id| *id <= previous);
+                    ids.rotate_left(next);
+                }
+                let deadline = std::time::Instant::now() + Duration::from_millis(6);
+                let mut remaining = PTY_CHUNKS_PER_TICK;
+                for id in ids {
+                    let pane = self.panes.get_mut(&id).unwrap();
                     for reply in pane.core.feed(&[]) {
                         if let Some(session) = &pane.session {
                             let _ = session.write(reply);
@@ -787,20 +1015,30 @@ impl App {
                     let mut end = None;
                     if let Some(session) = &pane.session {
                         for _ in 0..32 {
-                            match session.output.try_recv() {
-                                Ok(Output::Bytes(bytes)) => {
+                            if remaining == 0
+                                || (remaining < PTY_CHUNKS_PER_TICK
+                                    && std::time::Instant::now() >= deadline)
+                            {
+                                break;
+                            }
+                            let Ok(output) = session.output.try_recv() else {
+                                break;
+                            };
+                            self.last_pty_pane = Some(id);
+                            remaining -= 1;
+                            match output {
+                                Output::Bytes(bytes) => {
                                     for reply in pane.core.feed(&bytes) {
                                         if let Err(e) = session.write(reply) {
                                             pane.error = Some(e);
                                         }
                                     }
                                 }
-                                Ok(Output::Error(e)) => pane.error = Some(e),
-                                Ok(Output::Exit(code)) => {
+                                Output::Error(e) => pane.error = Some(e),
+                                Output::Exit(code) => {
                                     end = Some(code);
                                     break;
                                 }
-                                Err(_) => break,
                             }
                         }
                     }
@@ -813,10 +1051,15 @@ impl App {
                             pane.error =
                                 Some(format!("Session ended: {code:?}. Ctrl P x to close"));
                         }
+                    } else if let Some(event) = pane.core.take_editor_navigation() {
+                        editor_events.push((id, event));
                     }
                 }
                 for id in closed {
                     self.remove(id);
+                }
+                for (id, event) in editor_events {
+                    self.editor_navigation(id, event);
                 }
                 if let Some(mut smoke) = self.smoke.take() {
                     let task = smoke.step(self);
@@ -1561,7 +1804,9 @@ impl App {
         let header = row![
             column![
                 text("设置").size(22).color(chrome::TEXT),
-                text("让终端适合你的工作方式").size(12).color(chrome::MUTED)
+                text(self.version_label.as_str())
+                    .size(12)
+                    .color(chrome::MUTED)
             ]
             .spacing(5),
             Space::new().width(Length::Fill),

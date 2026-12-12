@@ -42,8 +42,7 @@ node --test tools/opencode/patches.test.mjs
 ## 编译与完整启动的区别
 
 Cargo 构建应用、工具启动器和媒体辅助程序，但不会下载或组装第三方运行时。
-当前 Session::spawn 检查 nvim/yazi 启动器和 Neovim bootstrap，缺文件时 Shell 也不能完整启动。
-单独的 target/release/lumen-iced 不是完整运行包。
+从 dev.18 起，基础 Shell 启动独立于 Neovim 和 Yazi。可先运行构建出的 `target/release/lumen-iced` 验收基础终端，再加入下述运行时验证工具集成。
 
 目标开发运行时路径约定（组装流程尚待实现并验证）：
 
@@ -90,14 +89,14 @@ cargo run -p lumen-iced --locked -- \
 
 2026-11-02 早期 macOS 26 arm64 CI 有编译和 96 项 Rust 测试通过记录，
 见 [PR #2 检查](https://github.com/Y-Deng/lumen-terminal/pull/2/checks)。
-这是历史结果，不能代表当前 dev.15 在 Mac 编译或桌面运行通过。
+这是历史结果。当前工作区的 macOS 构建和桌面行为仍待真机验证。
 
 下一步：
 
 1. 当前代码实际 Mac 编译/单测，记录架构和工具链。
 2. 原生运行时组装、基础 Shell、分屏/浮窗、终端退出。
 3. Neovim/Yazi/Lcode、Retina/Metal、字体、键盘/中文 IME/剪贴板、图片公式滚动清理。
-4. macOS PDF 后端（当前明确未实现）和稳健后台进程树清理。
+4. 验证 macOS 的 Poppler PDF 后端和后台进程清理。后端可从 PATH 或常见安装目录找到同位置的 `pdfinfo` 和 `pdftoppm`。
 5. .app 打包、签名/公证、分发安装及端到端验收。
 
 OS 实现在 crates/lumen-platform/src/macos，POSIX 共用代码在 unix，其余核心保持一份。

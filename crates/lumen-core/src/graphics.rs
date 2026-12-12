@@ -9,6 +9,7 @@ use std::{
 const MAX_SEQUENCE: usize = 12 * 1024 * 1024;
 const MAX_PIXELS: usize = 4 * 1024 * 1024;
 const MAX_STORE: usize = 64 * 1024 * 1024;
+const MAX_PICTURE_SLICES: usize = 256;
 pub enum Token {
     Ansi(Vec<u8>),
     Kitty(Vec<u8>),
@@ -233,8 +234,8 @@ impl Graphics {
                 out.push(moved);
             }
         }
-        if out.len() > 256 {
-            out.drain(..out.len() - 256);
+        if out.len() > MAX_PICTURE_SLICES {
+            out.drain(..out.len() - MAX_PICTURE_SLICES);
         }
         out.sort_by_key(|im| im.z);
         self.pictures = out;
@@ -318,8 +319,18 @@ impl Graphics {
                 }
             }
         }
-        if out.len() > 256 {
-            out.drain(..out.len() - 256);
+        if out.len() > MAX_PICTURE_SLICES {
+            let mut excess = out.len() - MAX_PICTURE_SLICES;
+            // An ordinary text write can spend only the SIXEL slice budget.
+            // Preserve every independent Kitty placement and its paint order.
+            out.retain(|picture| {
+                if excess == 0 || (only_sixel && picture.id != 0) {
+                    true
+                } else {
+                    excess -= 1;
+                    false
+                }
+            });
         }
         self.pictures = out;
     }

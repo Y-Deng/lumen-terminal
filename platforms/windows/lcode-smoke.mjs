@@ -10,11 +10,17 @@ const [exe,runtime,evidence,official]=process.argv.slice(2).map(x=>resolve(x));
 if(!evidence)throw Error('Usage: lcode-smoke.mjs EXE RUNTIME NEW_EVIDENCE');
 if(await stat(evidence).then(()=>true,()=>false))throw Error('Use a new evidence directory');
 const service=evidence+'-fixture';
+const navigation=!!process.env.LUMEN_LCODE_NAVIGATION_CHECK;
+const documentDirectory=navigation?join(service,'project/edit'):service;
 await mkdir(join(service,'config/opencode'),{recursive:true});
 for(const name of ['data','cache','state','temp'])await mkdir(join(service,name));
+if(navigation){
+  for(const folder of ['chat','edit','figures'])await mkdir(join(service,'project',folder),{recursive:true});
+  await writeFile(join(service,'project/.lumen-root'),'');
+}
 // Reproduce a populated OS temp directory without touching the user's real temp.
 for(let offset=0;offset<4200;offset+=50)await Promise.all(Array.from({length:Math.min(50,4200-offset)},(_,i)=>writeFile(join(service,'temp',`aaa-unrelated-${String(offset+i).padStart(5,'0')}.tmp`),'')));
-await writeFile(join(service,'context 中文 [x].tex'),'original disk content\n');
+await writeFile(join(documentDirectory,'context 中文 [x].tex'),'original disk content\n');
 const reply=join(service,'reply.md');
 await writeFile(reply,'# 中文公式 $E=mc^2$\n\n中文字体 $\\frac{a+b}{c}$ and English words.\n\n| 名称 | 内容 |\n| --- | --- |\n| 能量 | $E=mc^2$ |\n| 积分 | $\\int_0^1 x dx$ |\n\n$$\n\\det(A)=\\sum_{\\sigma\\in S_n}\\operatorname{sgn}(\\sigma)\\prod_{i=1}^{n}a_{i,\\sigma(i)}\n$$\n\n![preview](photos/01-red.png)\n\n```rust\nprintln!("literal $x$");\n```\n\nLUMEN_REPLY_END\n');
 const body=await readFile(reply,'utf8');
@@ -28,6 +34,11 @@ if(process.env.LUMEN_LCODE_INLINE_CHECK)await writeFile(reply,[
   '- 列表内 $x^2$ 仍在正文旁边 LIST_END\n  - 嵌套公式 $\\frac{a}{b}$ NESTED_END',
   '> 引用内 $y^2$ 与正文对齐 QUOTE_END',
   'TAIL_NATIVE',
+].join('\n\n'));
+if(navigation)await writeFile(reply,[
+  ...Array.from({length:58},(_,i)=>'LUMEN_NAV_'+String(i).padStart(2,'0')+' navigation fixture'),
+  'LUMEN_NAV_TARGET '+String.fromCharCode(96)+'edit/context 中文 [x].tex:3:5'+String.fromCharCode(96),
+  'LUMEN_NAV_END',
 ].join('\n\n'));
 const provider=spawn(process.execPath,['tests/opencode/provider.mjs','0',join(service,'provider.jsonl'),reply],{windowsHide:true,stdio:['ignore','pipe','pipe']});
 let app,parity,editorTask;
@@ -46,7 +57,7 @@ try {
   env.LUMEN_EDITOR_PANE_FIXTURE=resolve('tests/neovim/nvim_lcode_pane.lua');
   if(official)parity=await configParity({official,skin:join(runtime,'opencode/opencode.exe'),fixture:service,env});
   app=spawn(exe,['--runtime-dir',runtime,'--self-test',evidence],{windowsHide:true,stdio:['ignore','pipe','pipe'],env});
-  editorTask=sendEditorFixture({service,signal:editorAbort.signal}).catch(async error=>{
+  editorTask=sendEditorFixture({service,documentDirectory,signal:editorAbort.signal}).catch(async error=>{
     const failure={error:String(error),stack:error.stack};
     await writeFile(join(service,'editor-driver-error.json'),JSON.stringify(failure,null,2));
     return failure;
@@ -61,6 +72,9 @@ try {
   report.executableSha256=await hash(exe);
   report.runtimeHashes={};
   for(const file of ['bin/lcode.exe','bin/lumen-rich.exe','opencode/opencode.exe','integrations/nvim/lcode.lua','integrations/nvim/bootstrap.lua'])report.runtimeHashes[file]=await hash(join(runtime,file));
+  if(navigation){
+    for(const file of ['bin/lumen-media.exe','integrations/nvim/project.lua','integrations/nvim/lumen.lua','integrations/nvim/tex.lua','integrations/nvim/tikz.lua','integrations/nvim/media.lua'])report.runtimeHashes[file]=await hash(join(runtime,file));
+  }
   report.providerRequests=(await readFile(join(service,'provider.jsonl'),'utf8').catch(()=>'' )).trim().split('\n').filter(Boolean).map(JSON.parse);
   if(exitStatus===0&&report.failure===null){
     const editor=await editorTask;

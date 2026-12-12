@@ -10,7 +10,9 @@ loads both ConPTY and the tool launchers from that explicit runtime. A clean
 
 ```powershell
 cargo build --workspace --release --locked
-node platforms/windows/package.mjs RUNTIME_SEED NEW_PACKAGE target/release/lumen-iced.exe PLUGIN_CACHE PINNED_OPENCODE_EXE NOTICES
+node platforms/windows/prepare-portable-runtime.mjs NEW_RUNTIME DOWNLOAD_CACHE
+node platforms/windows/prepare-lazy.mjs PLUGIN_CACHE
+node platforms/windows/package.mjs NEW_RUNTIME NEW_PACKAGE target/release/lumen-iced.exe PLUGIN_CACHE PINNED_OPENCODE_EXE NOTICES
 node platforms/windows/smoke.mjs NEW_PACKAGE/Lumen-Iced.exe NEW_PACKAGE NEW_EVIDENCE
 node platforms/windows/lcode-smoke.mjs NEW_PACKAGE/Lumen-Iced.exe NEW_PACKAGE LCODE_EVIDENCE
 $env:LUMEN_LCODE_EVIDENCE='LCODE_EVIDENCE'
@@ -19,23 +21,28 @@ node platforms/windows/verify.mjs NEW_PACKAGE/Lumen-Iced.exe NEW_PACKAGE NEW_EVI
 node platforms/windows/seal.mjs NEW_PACKAGE NEW_EVIDENCE
 ```
 
-`RUNTIME_SEED` can be an existing complete Iced portable runtime: it supplies
-third-party Neovim, Yazi, ConPTY, MIME plugin files and licenses. All application
-and helper executables are rebuilt from this workspace; no Tauri executable is
-required. Use a fresh destination. `PLUGIN_CACHE` has `inventory.json` and a
-`plugins/` directory; `prepare-lazy.mjs` downloads the pinned revisions when needed.
+`prepare-portable-runtime.mjs` verifies the pinned Neovim, ConPTY, Yazi, and
+MIME archives/files before assembling a fresh directory. `DOWNLOAD_CACHE` can
+be empty or contain the matching inputs under the names in `runtime-inputs.mjs`.
+The app and helpers build from the same checkout. `prepare-lazy.mjs` prepares the
+pinned plugins in `PLUGIN_CACHE`.
 
-`prepare-windows-runtime.mjs` prepares pinned ConPTY; `prepare-yazi.mjs` prepares
-pinned Yazi/MIME assets under ignored `runtime/windows`. These helpers are not
-yet a complete fresh Neovim/portable bootstrap. Keep the verified runtime seed
-or implement and verify a complete pinned Windows runtime preparer before
-claiming packaging works from only a fresh source clone.
+The portable manifest records the source commit, source tree, source
+fingerprint and runtime versions. Sealing requires the same committed source
+used for assembly. Rebuilding from these inputs does not promise identical
+binary or ZIP bytes across toolchains and build locations.
 
-For dev.5, prepare the pinned OpenCode build and notices as described in
+Prepare the pinned OpenCode build and notices as described in
 `integrations/opencode/BUILD.md`. Produce ADAPTER_EVIDENCE with
 `node tools/test-opencode.mjs UPSTREAM BUN RENDERER MEDIA NEW_EVIDENCE`.
 The lcode acceptance uses an isolated local deterministic model, XDG directories,
 real upstream TUI, ConPTY and wgpu. It does not access the user's model credentials.
+
+Set `LUMEN_LCODE_NAVIGATION_CHECK=1` for a separate run of `lcode-smoke.mjs` to
+exercise sibling project directories, jumping from a reply into an unsaved
+Neovim buffer, and returning to the original reply viewport. This run also
+checks a TikZ diagram and a sibling PNG in the Neovim pane. Put `pdflatex`
+with the TikZ and `standalone` packages on PATH for this fixture.
 
 The GUI runner uses actual ConPTY/Neovim/Iced/wgpu, internal input events and
 screenshots. It does not replace OS keyboard/IME or multi-machine tests. When

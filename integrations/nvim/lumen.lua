@@ -1,10 +1,12 @@
 -- Lumen Iced: private local media IDs and native math over OSC 777.
--- No HTTP server, remote image fetching, shell commands, or user-config writes.
+-- Media previews use local files; an explicitly enabled TikZ buffer can use TeX.
 local M = {}
 local media = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "media.lua"))
 local math_renderer = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "math.lua"))
 local window_layout = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "windows.lua"))
 local tex = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "tex.lua"))
+local tikz = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "tikz.lua"))
+local project = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "project.lua"))
 local lineheight = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "lineheight.lua"))
 local markdown = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "markdown.lua"))
 local ns = vim.api.nvim_create_namespace("lumen.rich")
@@ -143,7 +145,7 @@ end
 
 function M.scan_lines(lines,filetype)
   if filetype=='tex' or filetype=='plaintex' then return tex.scan(lines,inline_math) end
-  local blocks, i, fence = {}, 1, nil
+  local blocks, i, fence, fence_tikz = {}, 1, nil, nil
   while i <= #lines do
     local line = lines[i]
     local single = line:match("^%s*%$%$(.-)%$%$%s*$")
@@ -152,9 +154,19 @@ function M.scan_lines(lines,filetype)
     local md_table = not fence and filetype=='markdown' and markdown.table_at(lines,i)
     local md_heading = not fence and filetype=='markdown' and markdown.heading(line,i)
     if fence then
-      if marker and marker:sub(1, 1) == fence:sub(1, 1) and #marker >= #fence and vim.trim(line) == marker then fence = nil end
+      if marker and marker:sub(1, 1) == fence:sub(1, 1) and #marker >= #fence and opener == marker then
+        if fence_tikz then
+          local body = table.concat(lines, "\n", fence_tikz + 1, i - 1)
+          if not body:match("\\begin%s*{tikzpicture}") then
+            body = "\\begin{tikzpicture}\n" .. body .. "\n\\end{tikzpicture}"
+          end
+          blocks[#blocks + 1] = { first = fence_tikz, last = i, kind = "image", tikz = body, libraries = "" }
+        end
+        fence, fence_tikz = nil, nil
+      end
     elseif marker then
       fence = marker
+      if filetype == "markdown" and opener:sub(#marker + 1):match("^%s*tikz%s*$") then fence_tikz = i end
     elseif md_table then
       blocks[#blocks+1]=md_table;i=md_table.last
     elseif md_heading then
@@ -220,22 +232,28 @@ end
 
 local function blocks_for(buf, ranges, foreground, limit, requests)
   local tick = vim.api.nvim_buf_get_changedtick(buf)
+  local name, filetype = vim.api.nvim_buf_get_name(buf), vim.bo[buf].filetype
+  local viewer = media.viewer(buf)
   local cached = state.buffers[buf]
-  if not cached or cached.tick ~= tick or cached.media ~= media.generation then
+  if not cached or cached.tick ~= tick or cached.name ~= name or cached.filetype ~= filetype then
     if vim.api.nvim_buf_line_count(buf) > 20000 or vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf)) > 2097152 then
       vim.api.nvim_buf_clear_namespace(buf,ns,0,-1); vim.api.nvim_buf_clear_namespace(buf,row_ns,0,-1)
       state.buffers[buf]=nil; return {}, 0
     end
-    local lines=vim.api.nvim_buf_get_lines(buf,0,-1,false)
-    local raw=media.viewer(buf) and {media.block(buf)} or M.scan_lines(lines,
-      vim.bo[buf].filetype=='plaintex' and 'plaintex' or (vim.bo[buf].filetype=='tex' or vim.api.nvim_buf_get_name(buf):lower():match('%.tex$')) and 'tex' or vim.bo[buf].filetype)
+    local raw = {}
+    if not viewer then
+      local lines = vim.api.nvim_buf_get_lines(buf,0,-1,false)
+      local kind = filetype == "plaintex" and "plaintex"
+        or (filetype == "tex" or name:lower():match("%.tex$")) and "tex" or filetype
+      raw = M.scan_lines(lines, kind)
+    end
     -- Typing before a completion menu changes changedtick, not necessarily the
     -- formula layout. Keep the effective-layout signature and stable extmarks.
     cached = cached or {}
     -- Whole-buffer replacement or typing at a conceal boundary can move marks
     -- even when the parsed math is identical. Never reuse a stale mark range.
     if cached.positions and not vim.deep_equal(cached.positions,mark_positions(buf)) then cached.signature=nil end
-    cached.tick=tick;cached.media=media.generation;cached.raw=raw;cached.lines=lines
+    cached.tick=tick; cached.name=name; cached.filetype=filetype; cached.raw=raw
     state.buffers[buf] = cached
   end
   local function visible(block)
@@ -253,11 +271,17 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
   local available=128
   for _,range in ipairs(ranges) do available=math.min(available,range[3] or 128) end
   local usable, extra_rows, above_rows, signature, image_count, selected, diagnostics = {}, {}, {}, {}, 0, 0, {}
+  local directory, root
+  local function resolve_local(path, dir)
+    local found, err = media.resolve(path, dir, root)
+    if not found and root and root ~= project.canonical(dir) then found = media.resolve(path, root) end
+    return found, found == nil and err or nil
+  end
   local function problem(block, message)
     diagnostics[#diagnostics+1]={lnum=block.first-1,col=math.max(0,(block.start_col or 1)-1),
       severity=vim.diagnostic.severity.WARN,source="Lumen",message=tostring(message):gsub("%c"," "):sub(1,1000)}
   end
-  for _, raw in ipairs(cached.raw) do
+  for _, raw in ipairs(viewer and {media.block(buf)} or cached.raw) do
     if visible(raw) then
       local block = vim.deepcopy(raw)
       block.key = tostring(block.first)..":"..tostring(block.start_col or 0)
@@ -265,14 +289,23 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
       local desired = block.format and 1 or block.kind == "image" and (block.direct and 1 or math.ceil(options.image_rows * (vim.b[buf].lumen_image_zoom or 1)))
         or (block.inline and math.max(1,options.inline_rows) or options.math_rows)
       if block.error then problem(block,block.error)
-      elseif block.kind == "image" and block.path and image_count < 8 then
+      elseif block.kind == "image" and image_count < 8
+        and (block.path or (block.tikz and not is_editing and vim.b[buf].lumen_tikz_preview)) then
         image_count = image_count+1
-        local directory=not block.direct and vim.fs.dirname(vim.api.nvim_buf_get_name(buf)) or nil
         local path,err=block.path
-        if block.tex_paths then path,err=tex.image_path(block,directory,media.resolve) end
+        if not block.direct and not directory then
+          directory = vim.fs.dirname(name) or vim.fn.getcwd()
+          root = project.root(directory)
+        end
+        if block.tikz then
+          path,err=tikz.preview(block.tikz,block.libraries,root,M.refresh)
+        elseif not block.direct then
+          if block.tex_paths then path,err=tex.image_path(block,directory,resolve_local)
+          else path,err=resolve_local(path,directory) end
+        end
         local result,load_error
-        if path then result,load_error = media.load(path,directory,block.page) end
-        if block.tex_paths and (err or (load_error and load_error~='Loading preview...')) then problem(block,err or load_error) end
+        if path then result,load_error = media.load(path,nil,block.page) end
+        if err or (not block.direct and load_error and load_error~='Loading preview...') then problem(block,err or load_error) end
         if block.direct and not result then result=media.display(buf) end
         block.asset = (block.direct or not is_editing) and result and result.id or nil
         if block.asset then selected=selected+1 end
@@ -496,6 +529,13 @@ local function update()
             first.row = origin[1] + 2; last.row = first.row
             content_rows = math.max(1, bottom - first.row + 1)
             anchored = true
+          elseif block.tikz and anchored and last.row == 0 then
+            -- Measure an offscreen closing line without extending the image
+            -- beyond the remaining visible rows.
+            local rows = vim.api.nvim_win_text_height(win, {
+              start_row = block.first - 1, start_vcol = 0, end_row = block.last - 1,
+            })
+            content_rows = math.min(300, rows.all + block.extra, bottom - first.row + 1)
           elseif first.row == 0 then
             local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
             if view.topline == block.last + 1 and (view.topfill or 0) > 0 then
@@ -555,7 +595,9 @@ function M.refresh()
   state.pending = true
   vim.defer_fn(function()
     state.pending = false
+    media.begin_view()
     local ok, err = pcall(update)
+    media.finish_view(ok)
     if not ok then
       clear_marks(); restore_windows(); emit({}, true)
       -- The idle observer may retry after a failed layout. Report the fault
@@ -573,6 +615,8 @@ end
 
 function M.disable()
   state.enabled = false
+  media.begin_view()
+  media.finish_view(true)
   restore_windows()
   clear_marks()
   state.buffers = {}; state.probes={}; state.observed=nil; emit({}, true)
@@ -590,11 +634,11 @@ function M.setup(opts)
   -- Virtual diagnostics do not edit the buffer or open disruptive floating popups.
   vim.diagnostic.config({signs=false,underline=false,update_in_insert=false,
     virtual_text={prefix="!",source=false,format=function(d)
-      return "公式预览失败: "..vim.fn.strcharpart(d.message,0,70).." [:LumenErrors]"
+      return "预览失败 · "..vim.fn.strcharpart(d.message,0,70).." [:LumenErrors]"
     end}},error_ns)
   media.setup()
   local group = vim.api.nvim_create_augroup("LumenRichPreview", { clear = true })
-  vim.api.nvim_create_autocmd({ "BufWinEnter", "TextChanged", "TextChangedI", "TextChangedP", "CursorMoved", "CursorMovedI", "WinScrolled", "VimResized", "WinResized", "ModeChanged", "WinEnter", "WinNew", "WinClosed", "ColorScheme", "CompleteChanged", "CompleteDone" }, { group = group, callback = M.refresh })
+  vim.api.nvim_create_autocmd({ "BufWinEnter", "BufFilePost", "BufWritePost", "TextChanged", "TextChangedI", "TextChangedP", "CursorMoved", "CursorMovedI", "WinScrolled", "VimResized", "WinResized", "ModeChanged", "WinEnter", "WinNew", "WinClosed", "ColorScheme", "CompleteChanged", "CompleteDone" }, { group = group, callback = M.refresh })
   vim.api.nvim_create_autocmd("SafeState",{group=group,callback=M.observe})
   -- which-key opens with eventignore=all and waits inside getchar(), where
   -- SafeState is not emitted. Observe geometry while it waits as well. This
@@ -617,13 +661,33 @@ function M.setup(opts)
     -- Pending CursorMoved/WinScrolled timers must not launch another helper after cleanup.
     state.enabled = false
     if state.observer then state.observer:stop();state.observer:close();state.observer=nil end
-    math_renderer.reset(); emit({}, true)
+    math_renderer.reset(); tikz.reset(); emit({}, true)
   end })
   vim.api.nvim_create_autocmd("BufWipeout", { group = group, callback = function(args) state.buffers[args.buf] = nil end })
   vim.api.nvim_create_user_command("LumenImage", function(args)
     if not media.supported(args.args) then vim.notify("Lumen: choose PNG, JPEG, WebP, GIF or PDF", vim.log.levels.WARN); return end
     vim.cmd("edit " .. vim.fn.fnameescape(args.args))
   end, { nargs = 1, complete = "file", force = true })
+  vim.api.nvim_create_user_command("LumenTikzEnable", function()
+    vim.b.lumen_tikz_preview = true
+    M.refresh()
+  end, { force = true })
+  vim.api.nvim_create_user_command("LumenTikzDisable", function()
+    vim.b.lumen_tikz_preview = false
+    M.refresh()
+  end, { force = true })
+  vim.api.nvim_create_user_command("LumenTikzPreamble", function(args)
+    local dir = vim.fs.dirname(vim.api.nvim_buf_get_name(0)) or vim.fn.getcwd()
+    local root = project.root(dir)
+    local name = args.bang and "" or (args.args ~= "" and args.args or nil)
+    local path, err = tikz.preamble(root, name)
+    if not path then
+      vim.notify(err, vim.log.levels.WARN)
+      return
+    end
+    vim.notify(path ~= "" and ("TikZ 导言片段 " .. path) or "当前工程使用默认 TikZ 导言区")
+    M.refresh()
+  end, { nargs = "?", bang = true, force = true })
   vim.api.nvim_create_user_command("LumenInlineRows", function(args)
     local rows = tonumber(args.args)
     if not rows or rows < 0 or rows > 8 or rows % 1 ~= 0 then vim.notify("Lumen: minimum inline rows must be 0..8 (0 = automatic)", vim.log.levels.WARN); return end
@@ -632,6 +696,7 @@ function M.setup(opts)
   vim.api.nvim_create_user_command("LumenToggle", function() if state.enabled then M.disable() else state.enabled = true; M.refresh() end end, { force = true })
   vim.api.nvim_create_user_command("LumenRefresh", function()
     media.reset()
+    tikz.reset()
     math_renderer.reset()
     clear_marks()
     state.buffers = {}; M.refresh()
@@ -641,8 +706,8 @@ function M.setup(opts)
     for _,d in ipairs(vim.diagnostic.get(nil,{namespace=error_ns})) do
       items[#items+1]={bufnr=d.bufnr,lnum=d.lnum+1,col=d.col+1,text=d.message,type="W"}
     end
-    if #items==0 then vim.notify("Lumen: 当前可见区域没有公式渲染错误"); return end
-    vim.fn.setloclist(0,{}," ",{title="Lumen formula preview errors",items=items})
+    if #items==0 then vim.notify("Lumen: 当前可见区域没有预览错误"); return end
+    vim.fn.setloclist(0,{}," ",{title="Lumen preview errors",items=items})
     vim.cmd.lopen()
   end,{force=true})
   M.refresh()

@@ -14,7 +14,32 @@ pub enum Output {
 }
 enum Input {
     Bytes(Vec<u8>),
-    Resize(u16, u16),
+    ResizeReady,
+}
+#[derive(Default)]
+struct PendingSize(Mutex<Option<(u16, u16)>>);
+impl PendingSize {
+    fn request(&self, input: &mpsc::SyncSender<Input>, cols: u16, rows: u16) -> Result<(), String> {
+        let needs_wakeup = self
+            .0
+            .lock()
+            .map_err(|e| e.to_string())?
+            .replace((cols, rows))
+            .is_none();
+        if needs_wakeup {
+            // A full queue already guarantees a wakeup. Its next receive also
+            // consumes the latest size, before processing ordinary input.
+            match input.try_send(Input::ResizeReady) {
+                Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
+                Err(mpsc::TrySendError::Disconnected(_)) => return Err("Session ended".into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn take(&self) -> Option<(u16, u16)> {
+        self.0.lock().ok()?.take()
+    }
 }
 pub struct Session {
     pub media_dir: Arc<tempfile::TempDir>,
@@ -27,6 +52,7 @@ pub struct Session {
     // Normal exit must not queue behind PTY bytes or wait for ConPTY EOF.
     pub closed: mpsc::Receiver<()>,
     input: Option<Arc<mpsc::SyncSender<Input>>>,
+    pending_size: Arc<PendingSize>,
     killer: Arc<Mutex<Box<dyn ChildKiller + Send + Sync>>>,
 }
 impl Session {
@@ -40,19 +66,6 @@ impl Session {
     ) -> Result<Self, String> {
         #[cfg(windows)]
         crate::windows::conpty_runtime::pin(root).map_err(|e| e.to_string())?;
-        if !crate::paths::tool(root, "nvim").is_file()
-            || !crate::paths::tool(root, "yazi").is_file()
-        {
-            return Err(
-                "Bundled nvim/yazi launchers missing. Keep the complete native portable directory."
-                    .into(),
-            );
-        }
-        if !std::fs::read_to_string(root.join("integrations/nvim/bootstrap.lua"))
-            .is_ok_and(|s| s.contains("LumenIced"))
-        {
-            return Err("Native Neovim integration missing. Use a complete matching Iced runtime directory.".into());
-        }
         let mut cmd = crate::shell::shell_command(shell, testing)?;
         let media_dir = Arc::new(
             tempfile::Builder::new()
@@ -61,6 +74,7 @@ impl Session {
                 .map_err(|e| e.to_string())?,
         );
         cmd.env("LUMEN_MEDIA_DIR", media_dir.path());
+        cmd.env("LUMEN_EDITOR_SCOPE", std::process::id().to_string());
         cmd.cwd(cwd);
         if testing {
             cmd.env("TEMP", cwd.join("temp"));
@@ -131,9 +145,12 @@ impl Session {
         let (output_tx, output) = mpsc::sync_channel(16);
         let (input, input_rx) = mpsc::sync_channel(128);
         let input = Arc::new(input);
+        let pending_size = Arc::<PendingSize>::default();
+        let writer_size = pending_size.clone();
         let (drained_tx, drained_rx) = mpsc::channel();
         let (closed_tx, closed) = mpsc::channel();
         let error_tx = output_tx.clone();
+        let writer_errors = output_tx.clone();
         #[cfg(windows)]
         let startup_input = Arc::downgrade(&input);
         thread::spawn(move || {
@@ -180,20 +197,23 @@ impl Session {
         });
         thread::spawn(move || {
             while let Ok(message) = input_rx.recv() {
-                let result = match message {
-                    Input::Bytes(bytes) => {
-                        if let Some(file) = &mut input_trace {
-                            let _ = writeln!(file, "{}", serde_json::json!({"bytes": bytes}));
-                        }
-                        writer.write_all(&bytes).and_then(|_| writer.flush())
+                if let Some((cols, rows)) = writer_size.take() {
+                    if let Err(error) = pair.master.resize(size(cols, rows)) {
+                        let _ =
+                            writer_errors.try_send(Output::Error(format!("PTY resize: {error}")));
                     }
-                    Input::Resize(cols, rows) => pair
-                        .master
-                        .resize(size(cols, rows))
-                        .map_err(std::io::Error::other),
-                };
-                if result.is_err() {
-                    break;
+                }
+                if let Input::Bytes(bytes) = message {
+                    if let Some(file) = &mut input_trace {
+                        let _ = writeln!(file, "{}", serde_json::json!({"bytes": bytes}));
+                    }
+                    if writer
+                        .write_all(&bytes)
+                        .and_then(|_| writer.flush())
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
             }
             // ClosePseudoConsole may block while draining: never drop it on the UI thread.
@@ -219,6 +239,7 @@ impl Session {
             output,
             closed,
             input: Some(input),
+            pending_size,
             killer,
         })
     }
@@ -229,7 +250,8 @@ impl Session {
         self.send(Input::Bytes(bytes))
     }
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
-        self.send(Input::Resize(cols, rows))
+        self.pending_size
+            .request(self.input.as_ref().ok_or("Session ended")?, cols, rows)
     }
     fn send(&self, message: Input) -> Result<(), String> {
         self.input
@@ -297,6 +319,23 @@ pub fn test_prompt() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latest_resize_survives_a_full_input_queue_without_dropping_input() {
+        let size = PendingSize::default();
+        let (input, queue) = mpsc::sync_channel(1);
+        input.try_send(Input::Bytes(b"keep".to_vec())).unwrap();
+        size.request(&input, 81, 24).unwrap();
+        size.request(&input, 119, 37).unwrap();
+        assert!(matches!(queue.try_recv(), Ok(Input::Bytes(bytes)) if bytes == b"keep"));
+        assert_eq!(size.take(), Some((119, 37)));
+        assert!(queue.try_recv().is_err());
+        size.request(&input, 120, 38).unwrap();
+        size.request(&input, 121, 39).unwrap();
+        assert!(matches!(queue.try_recv(), Ok(Input::ResizeReady)));
+        assert!(queue.try_recv().is_err());
+        assert_eq!(size.take(), Some((121, 39)));
+    }
     use std::time::Duration;
 
     #[test]

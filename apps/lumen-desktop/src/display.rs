@@ -1,6 +1,26 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+pub fn version_label(root: &Path) -> String {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Manifest {
+        version: String,
+        source_commit: Option<String>,
+    }
+    let manifest = std::fs::read(root.join("manifest.json"))
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Manifest>(&data).ok());
+    let runtime = manifest.map_or_else(
+        || "未标记".into(),
+        |manifest| match manifest.source_commit.as_deref().and_then(|s| s.get(..8)) {
+            Some(commit) => format!("{} ({commit})", manifest.version),
+            None => manifest.version,
+        },
+    );
+    format!("程序 {} · 运行时 {runtime}", env!("CARGO_PKG_VERSION"))
+}
+
 /// Move only the glyph origin to physical pixels. Keep the terminal grid, font
 /// size, hit testing and formula geometry unchanged, including fractional zoom.
 pub fn snap_text_origin(position: iced::Point, pixel_scale: f32) -> iced::Point {

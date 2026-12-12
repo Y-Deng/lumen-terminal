@@ -1,12 +1,14 @@
 import {inputsFingerprint} from '../../tools/opencode/inputs.mjs';
-// Separate native assembly only. Never overwrite or mutate a stable release.
+// Assemble the native application and independently prepared upstream runtime.
+import assert from 'node:assert/strict';
 import {cp,mkdir,readFile,readdir,writeFile,stat} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve,join,dirname,relative} from 'node:path';
-import {sourceFingerprint} from '../../tools/integrity.mjs';
+import {sourceFingerprint,sourceRevision,fileHashes} from '../../tools/integrity.mjs';
+import {windowsRuntimeInputs,windowsRuntimeVersions,windowsRuntimeDirectories} from './runtime-inputs.mjs';
 const root=resolve(import.meta.dirname,'../..');
-const source=resolve(process.argv[2]??join(root,'runtime/windows'));
+const source=resolve(process.argv[2]??join(root,'runtime/windows/prepared'));
 const version=(await readFile(join(root,'Cargo.toml'),'utf8')).match(/^version = "([^"]+)"/m)[1];
 const destination=resolve(process.argv[3]??join(root,`../Lumen-Iced-${version}-windows-x64`));
 const exe=resolve(process.argv[4]??join(root,'target/release/lumen-iced.exe'));
@@ -24,6 +26,14 @@ if(provenance.inputsSha256!==await inputsFingerprint()||provenance.executableSha
 if(process.platform!=='win32'||process.arch!=='x64')throw Error('Windows x64 assembly only');
 if(destination===source||destination.startsWith(source+'\\')||source.startsWith(destination+'\\'))throw Error('Stable and native directories must be independent');
 if(await stat(destination).then(()=>true,()=>false))throw Error('Destination already exists; choose a NEW directory');
+const runtime=JSON.parse(await readFile(join(source,'runtime-manifest.json'),'utf8').catch(error=>{
+  if(error.code==='ENOENT')throw Error('Prepare a pinned Windows runtime with platforms/windows/prepare-portable-runtime.mjs');
+  throw error;
+}));
+assert.equal(runtime.platform,'windows-x64');
+assert.deepEqual(runtime.inputs,windowsRuntimeInputs,'Runtime inputs do not match the pinned archives');
+assert.deepEqual(runtime.versions,windowsRuntimeVersions,'Runtime versions do not match the lock');
+assert.deepEqual(await fileHashes(source,windowsRuntimeDirectories),runtime.files,'Prepared runtime files changed');
 for(const file of ['nvim/bin/nvim.exe','yazi/yazi.exe','conpty/conpty.dll','conpty/OpenConsole.exe'])await stat(join(source,file));
 await stat(exe);
 await stat(launcher);
@@ -34,13 +44,17 @@ const pluginInventory=JSON.parse(await readFile(join(plugins,'inventory.json'),'
 if(pluginInventory.length!==34)throw Error('Run prepare-lazy.mjs before packaging');
 await mkdir(destination); // no recursive overwrite
 await cp(exe,join(destination,'Lumen-Iced.exe'),{errorOnExist:true,force:false});
-for(const folder of ['bin','conpty','nvim','yazi','integrations','third-party'])await cp(join(source,folder),join(destination,folder),{recursive:true,errorOnExist:true,force:false});
+for(const folder of ['bin','integrations','third-party'])await mkdir(join(destination,folder));
+for(const folder of ['conpty','nvim','yazi'])await cp(join(source,folder),join(destination,folder),{recursive:true,errorOnExist:true,force:false});
+await cp(join(source,'runtime-manifest.json'),join(destination,'third-party/windows-runtime.json'));
 // Only the NEW native package receives the isolated native math integration.
 await cp(join(root,'integrations/nvim'),join(destination,'integrations/nvim'),{recursive:true,force:true});
 await cp(join(root,'integrations/display-metrics.json'),join(destination,'integrations/display-metrics.json'),{force:true});
 await cp(launcher,join(destination,'bin/nvim.exe'),{force:true});
 await cp(yazi,join(destination,'bin/yazi.exe'),{force:true});
 await cp(join(root,'integrations/yazi'),join(destination,'integrations/yazi'),{recursive:true,force:true});
+await mkdir(join(destination,'integrations/yazi/plugins'),{recursive:true});
+await cp(join(source,'mime-ext.yazi'),join(destination,'integrations/yazi/plugins/mime-ext.yazi'),{recursive:true,errorOnExist:true,force:false});
 await cp(decoder,join(destination,'bin/lumen-media.exe'),{force:true});
 await cp(lcode,join(destination,'bin/lcode.exe'),{force:true});
 await cp(rich,join(destination,'bin/lumen-rich.exe'),{force:true});
@@ -66,8 +80,9 @@ for(const p of meta.packages.filter(p=>p.source&&included.has(p.id))){
   inventory.push({name:p.name,version:p.version,license:p.license,repository:p.repository,copied:names});
 }
 await writeFile(join(destination,'third-party/native-inventory.json'),JSON.stringify(inventory,null,2));
-const hashes={};
-async function visit(dir){for(const e of await readdir(dir,{withFileTypes:true})){const file=join(dir,e.name);if(e.isDirectory())await visit(file);else if(e.isFile())hashes[relative(destination,file).replaceAll('\\','/')]=createHash('sha256').update(await readFile(file)).digest('hex');}}
-await visit(destination);
-await writeFile(join(destination,'manifest.json'),JSON.stringify({version,channel:'iced-native-preview',platform:'windows-x64',backend:'Iced/wgpu + MiTeX/Typst; no WebView',stableRuntimeVersion:'0.10.0',sourceSha256:await sourceFingerprint(),files:hashes},null,2));
+const hashes=await fileHashes(destination);
+await writeFile(join(destination,'manifest.json'),JSON.stringify({
+  version,channel:'iced-native-preview',platform:'windows-x64',backend:'Iced/wgpu + MiTeX/Typst',
+  ...sourceRevision(),sourceSha256:await sourceFingerprint(),runtimeVersions:runtime.versions,files:hashes,
+},null,2));
 console.log(JSON.stringify({destination,fileCount:Object.keys(hashes).length,exeSha256:hashes['Lumen-Iced.exe']}));

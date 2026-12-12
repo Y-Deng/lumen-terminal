@@ -1,19 +1,23 @@
 -- Local preview broker: explicit argv, one cancellable worker, private session cache.
-local M = { generation = 0 }
+local M = {}
 local viewers, cache, order, worker, refresh, closing = {}, {}, {}, nil, nil, false
+local visible, next_visible = {}, nil
+local MAX_INACTIVE = 8
+local MAX_INACTIVE_BYTES = 32 * 1024 * 1024
 local epoch = 0
 local worker_key, worker_path
 local viewer_windows={}
 local uv = vim.uv
+local project = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "project.lua"))
 local revisions, poller = {}, nil
 local function revision(path)
   local s=uv.fs_stat(path)
   if not s then return 'missing' end
   return table.concat({s.size,s.mtime.sec,s.mtime.nsec,s.ctime.sec,s.ctime.nsec,s.ino or 0},':')
 end
-local function changed() M.generation = M.generation + 1; if refresh then refresh() end end
+local function changed() if refresh then refresh() end end
 function M.supported(path) return path:lower():match("%.(.-)$") and vim.tbl_contains({"png","jpg","jpeg","webp","gif","pdf"}, path:lower():match("%.([^.]*)$")) end
-function M.resolve(path, directory)
+function M.resolve(path, directory, boundary)
   if type(path) ~= "string" or #path > 4096 or path:find("%z") or path:find("://",1,true)
     or path:match("^[/\\][/\\]") or not M.supported(path) then return nil, "Unsupported local preview path" end
   if directory then
@@ -23,11 +27,10 @@ function M.resolve(path, directory)
   local real = uv.fs_realpath(path)
   if not real or real:match("^[/\\][/\\]") then return nil, "Missing local image/PDF" end
   if directory then
-    local root = uv.fs_realpath(directory)
+    local root = project.canonical(boundary or directory)
     if not root then return nil, "Missing document directory" end
-    local prefix, value = vim.fs.normalize(root) .. "/", vim.fs.normalize(real)
-    if vim.fn.has("win32") == 1 then prefix, value = prefix:lower(), value:lower() end
-    if value:sub(1,#prefix) ~= prefix then return nil, "Image is outside the document directory" end
+    local value = project.canonical(real)
+    if not value or not project.contains(root, value) then return nil, "Image is outside the document project" end
   end
   local stat = uv.fs_stat(real)
   local max = real:lower():match("%.pdf$") and 64 or 32
@@ -39,6 +42,43 @@ local function unlink(entry)
     local id = entry.result.id
     if id and id:match("^asset%-%w+%.lmp$") then uv.fs_unlink(vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR,id)) end
   end
+end
+local function cache_key(path, page)
+  return path .. "\0" .. (page or 1)
+end
+local function keep(key)
+  if next_visible then next_visible[key] = true end
+end
+local function trim()
+  local inactive, bytes = 0, 0
+  for _,key in ipairs(order) do
+    if not visible[key] then inactive = inactive + 1; bytes = bytes + (cache[key].bytes or 0) end
+  end
+  local index = 1
+  while inactive > MAX_INACTIVE or bytes > MAX_INACTIVE_BYTES do
+    local key = order[index]
+    if visible[key] then index = index + 1
+    else
+      table.remove(order, index)
+      local entry = cache[key]
+      for _,v in pairs(viewers) do
+        if entry.result and entry.result == v.display then
+          v.display=nil; v.display_page=nil
+        end
+      end
+      unlink(entry)
+      cache[key] = nil
+      inactive = inactive - 1
+      bytes = bytes - (entry.bytes or 0)
+    end
+  end
+end
+function M.begin_view()
+  next_visible = {}
+end
+function M.finish_view(committed)
+  if committed then visible = next_visible; trim() end
+  next_visible = nil
 end
 local function invalidate(real)
   if worker and worker_path==real then
@@ -66,6 +106,7 @@ function M.check_files()
     if v then paths[v.path]=true end
   end
   for key in pairs(cache) do paths[key:match('^(.-)%z')]=true end
+  for path in pairs(revisions) do if not paths[path] then revisions[path]=nil end end
   local stale=false
   for path in pairs(paths) do if check_revision(path) then stale=true end end
   if stale then changed() end
@@ -96,10 +137,12 @@ function M.load(path, directory, page)
   local real, err = M.resolve(path, directory)
   if not real then return nil, err end
   check_revision(real)
-  local key = real .. "\0" .. (page or 1)
+  local key = cache_key(real, page)
+  keep(key)
   if cache[key] then status(real,page or 1,cache[key]); return cache[key].result, cache[key].error end
   if worker then status(real,page or 1,{});return nil, "Loading preview..." end
-  if not vim.env.LUMEN_MEDIA_DIR then status(real,page or 1,{error="Run Neovim inside Lumen Iced"}); return nil, "Run Neovim inside Lumen Iced" end
+  local cache_root = vim.env.LUMEN_MEDIA_DIR
+  if not cache_root then status(real,page or 1,{error="Run Neovim inside Lumen Iced"}); return nil, "Run Neovim inside Lumen Iced" end
   local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media" .. (vim.fn.has("win32") == 1 and ".exe" or ""))
   if vim.fn.executable(helper) == 0 then status(real,page or 1,{error="Missing bundled lumen-media; extract the full package"}); return nil, "Missing bundled lumen-media; extract the full package" end
   local entry = {}; cache[key] = entry
@@ -112,34 +155,27 @@ function M.load(path, directory, page)
       local ok, decoded = pcall(vim.json.decode, result.stdout or "")
       if ok and decoded and decoded.id and decoded.id:match("^asset%-%w+%.lmp$") and decoded.info and result.code == 0 then
         entry.result = decoded
+        local stat = uv.fs_stat(vim.fs.joinpath(cache_root, decoded.id))
+        entry.bytes = stat and stat.size or 0
       else entry.error = ok and decoded and decoded.error or "Preview decoder failed or timed out" end
       if closing or request_epoch ~= epoch then unlink(entry); return end
       if check_revision(real) then unlink(entry);changed();return end
       order[#order+1] = key
-      while #order > 8 do
-        local victim
-        for n,old in ipairs(order) do
-          local pinned=false
-          for _,v in pairs(viewers) do if cache[old] and cache[old].result==v.display then pinned=true end end
-          if not pinned and old~=key then victim=n;break end
-        end
-        -- Hidden viewer buffers must not pin an unbounded number of pages.
-        if not victim then for n,old in ipairs(order) do if old~=key then victim=n;break end end end
-        if not victim then break end
-        local old=table.remove(order,victim)
-        for _,v in pairs(viewers) do
-          if cache[old] and cache[old].result==v.display then v.display=nil;v.display_page=nil end
-        end
-        unlink(cache[old]);cache[old]=nil
-      end
       status(real,page or 1,entry)
+      trim()
       changed()
     end)
   end)
   return nil, "Loading preview..."
 end
 function M.viewer(buf) return viewers[buf] end
-function M.display(buf) local v=viewers[buf];return v and v.display end
+function M.display(buf)
+  local v = viewers[buf]
+  if v and v.display then
+    keep(cache_key(v.path, v.display_page))
+    return v.display
+  end
+end
 function M.block(buf)
   local v = viewers[buf]
   if v then return {kind="image",first=3,last=3,path=v.path,direct=true,page=v.page} end
@@ -251,7 +287,7 @@ function M.reset()
   worker_key=nil;worker_path=nil
   for _,v in pairs(viewers) do v.display=nil;v.display_page=nil end
   for _,entry in pairs(cache) do unlink(entry) end
-  cache={};order={};revisions={};changed()
+  cache={};order={};revisions={};visible={};changed()
 end
 function M.setup()
   vim.api.nvim_create_user_command("LumenZoom",function(a)

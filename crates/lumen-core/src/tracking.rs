@@ -25,16 +25,77 @@ impl Tracking<'_> {
         }
     }
 }
+// Delegate VT operations that do not change image positions or coverage.
+macro_rules! forward_to_term {
+    ($(fn $method:ident($($arg:ident: $ty:ty),*);)*) => {
+        $(fn $method(&mut self $(, $arg: $ty)*) {
+            self.term.$method($($arg),*);
+        })*
+    };
+}
+
 impl Handler for Tracking<'_> {
-    fn set_title(&mut self, a0: Option<String>) {
-        self.term.set_title(a0);
+    forward_to_term! {
+        fn set_title(title: Option<String>);
+        fn set_cursor_style(style: Option<CursorStyle>);
+        fn set_cursor_shape(shape: CursorShape);
+        fn goto(line: i32, column: usize);
+        fn goto_line(line: i32);
+        fn goto_col(column: usize);
+        fn insert_blank(count: usize);
+        fn move_up(count: usize);
+        fn move_down(count: usize);
+        fn identify_terminal(intermediate: Option<char>);
+        fn device_status(request: usize);
+        fn move_forward(count: usize);
+        fn move_backward(count: usize);
+        fn move_down_and_cr(count: usize);
+        fn move_up_and_cr(count: usize);
+        fn put_tab(count: u16);
+        fn backspace();
+        fn carriage_return();
+        fn bell();
+        fn substitute();
+        fn set_horizontal_tabstop();
+        fn delete_chars(count: usize);
+        fn move_backward_tabs(count: u16);
+        fn move_forward_tabs(count: u16);
+        fn save_cursor_position();
+        fn restore_cursor_position();
+        fn clear_tabs(mode: TabulationClearMode);
+        fn set_tabs(count: u16);
+        fn terminal_attribute(attribute: Attr);
+        fn set_mode(mode: Mode);
+        fn unset_mode(mode: Mode);
+        fn report_mode(mode: Mode);
+        fn set_private_mode(mode: PrivateMode);
+        fn unset_private_mode(mode: PrivateMode);
+        fn report_private_mode(mode: PrivateMode);
+        fn set_keypad_application_mode();
+        fn unset_keypad_application_mode();
+        fn set_active_charset(index: CharsetIndex);
+        fn configure_charset(index: CharsetIndex, charset: StandardCharset);
+        fn set_color(index: usize, color: Rgb);
+        fn dynamic_color_sequence(prefix: String, index: usize, terminator: &str);
+        fn reset_color(index: usize);
+        fn clipboard_store(selection: u8, data: &[u8]);
+        fn clipboard_load(selection: u8, terminator: &str);
+        fn decaln();
+        fn push_title();
+        fn pop_title();
+        fn text_area_size_pixels();
+        fn text_area_size_chars();
+        fn set_hyperlink(link: Option<Hyperlink>);
+        fn set_mouse_cursor_icon(icon: CursorIcon);
+        fn report_keyboard_mode();
+        fn push_keyboard_mode(mode: KeyboardModes);
+        fn pop_keyboard_modes(count: u16);
+        fn set_keyboard_mode(mode: KeyboardModes, behavior: KeyboardModesApplyBehavior);
+        fn set_modify_other_keys(mode: ModifyOtherKeys);
+        fn report_modify_other_keys();
+        fn set_scp(path: ScpCharPath, update: ScpUpdateMode);
     }
-    fn set_cursor_style(&mut self, a0: Option<CursorStyle>) {
-        self.term.set_cursor_style(a0);
-    }
-    fn set_cursor_shape(&mut self, a0: CursorShape) {
-        self.term.set_cursor_shape(a0);
-    }
+
     fn input(&mut self, c: char) {
         let cursor = &self.term.grid().cursor;
         let width = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
@@ -66,67 +127,13 @@ impl Handler for Tracking<'_> {
                 .overwrite_text(cursor.point.line.0, end.saturating_sub(width), width);
         }
     }
-    fn goto(&mut self, a0: i32, a1: usize) {
-        self.term.goto(a0, a1);
-    }
-    fn goto_line(&mut self, a0: i32) {
-        self.term.goto_line(a0);
-    }
-    fn goto_col(&mut self, a0: usize) {
-        self.term.goto_col(a0);
-    }
-    fn insert_blank(&mut self, a0: usize) {
-        self.term.insert_blank(a0);
-    }
-    fn move_up(&mut self, a0: usize) {
-        self.term.move_up(a0);
-    }
-    fn move_down(&mut self, a0: usize) {
-        self.term.move_down(a0);
-    }
-    fn identify_terminal(&mut self, a0: Option<char>) {
-        self.term.identify_terminal(a0);
-    }
-    fn device_status(&mut self, a0: usize) {
-        self.term.device_status(a0);
-    }
-    fn move_forward(&mut self, a0: usize) {
-        self.term.move_forward(a0);
-    }
-    fn move_backward(&mut self, a0: usize) {
-        self.term.move_backward(a0);
-    }
-    fn move_down_and_cr(&mut self, a0: usize) {
-        self.term.move_down_and_cr(a0);
-    }
-    fn move_up_and_cr(&mut self, a0: usize) {
-        self.term.move_up_and_cr(a0);
-    }
-    fn put_tab(&mut self, a0: u16) {
-        self.term.put_tab(a0);
-    }
-    fn backspace(&mut self) {
-        self.term.backspace();
-    }
-    fn carriage_return(&mut self) {
-        self.term.carriage_return();
-    }
     fn linefeed(&mut self) {
         self.line_scroll();
         self.term.linefeed();
     }
-    fn bell(&mut self) {
-        self.term.bell();
-    }
-    fn substitute(&mut self) {
-        self.term.substitute();
-    }
     fn newline(&mut self) {
         self.line_scroll();
         self.term.newline();
-    }
-    fn set_horizontal_tabstop(&mut self) {
-        self.term.set_horizontal_tabstop();
     }
     fn scroll_up(&mut self, n: usize) {
         self.scroll(
@@ -161,21 +168,6 @@ impl Handler for Tracking<'_> {
         self.graphics
             .erase_line(p.line.0, p.column.0, p.column.0 + n.saturating_sub(1));
         self.term.erase_chars(n);
-    }
-    fn delete_chars(&mut self, a0: usize) {
-        self.term.delete_chars(a0);
-    }
-    fn move_backward_tabs(&mut self, a0: u16) {
-        self.term.move_backward_tabs(a0);
-    }
-    fn move_forward_tabs(&mut self, a0: u16) {
-        self.term.move_forward_tabs(a0);
-    }
-    fn save_cursor_position(&mut self) {
-        self.term.save_cursor_position();
-    }
-    fn restore_cursor_position(&mut self) {
-        self.term.restore_cursor_position();
     }
     fn clear_line(&mut self, mode: LineClearMode) {
         let p = self.term.grid().cursor.point;
@@ -212,12 +204,6 @@ impl Handler for Tracking<'_> {
         }
         self.term.clear_screen(mode);
     }
-    fn clear_tabs(&mut self, a0: TabulationClearMode) {
-        self.term.clear_tabs(a0);
-    }
-    fn set_tabs(&mut self, a0: u16) {
-        self.term.set_tabs(a0);
-    }
     fn reset_state(&mut self) {
         *self.region = 0..self.rows as i32;
         self.graphics.clear();
@@ -229,27 +215,6 @@ impl Handler for Tracking<'_> {
         }
         self.term.reverse_index();
     }
-    fn terminal_attribute(&mut self, a0: Attr) {
-        self.term.terminal_attribute(a0);
-    }
-    fn set_mode(&mut self, a0: Mode) {
-        self.term.set_mode(a0);
-    }
-    fn unset_mode(&mut self, a0: Mode) {
-        self.term.unset_mode(a0);
-    }
-    fn report_mode(&mut self, a0: Mode) {
-        self.term.report_mode(a0);
-    }
-    fn set_private_mode(&mut self, a0: PrivateMode) {
-        self.term.set_private_mode(a0);
-    }
-    fn unset_private_mode(&mut self, a0: PrivateMode) {
-        self.term.unset_private_mode(a0);
-    }
-    fn report_private_mode(&mut self, a0: PrivateMode) {
-        self.term.report_private_mode(a0);
-    }
     fn set_scrolling_region(&mut self, top: usize, bottom: Option<usize>) {
         let end = bottom.unwrap_or(self.rows as usize);
         if top < end {
@@ -257,74 +222,5 @@ impl Handler for Tracking<'_> {
                 ..end.min(self.rows as usize) as i32;
         }
         self.term.set_scrolling_region(top, bottom);
-    }
-    fn set_keypad_application_mode(&mut self) {
-        self.term.set_keypad_application_mode();
-    }
-    fn unset_keypad_application_mode(&mut self) {
-        self.term.unset_keypad_application_mode();
-    }
-    fn set_active_charset(&mut self, a0: CharsetIndex) {
-        self.term.set_active_charset(a0);
-    }
-    fn configure_charset(&mut self, a0: CharsetIndex, a1: StandardCharset) {
-        self.term.configure_charset(a0, a1);
-    }
-    fn set_color(&mut self, a0: usize, a1: Rgb) {
-        self.term.set_color(a0, a1);
-    }
-    fn dynamic_color_sequence(&mut self, a0: String, a1: usize, a2: &str) {
-        self.term.dynamic_color_sequence(a0, a1, a2);
-    }
-    fn reset_color(&mut self, a0: usize) {
-        self.term.reset_color(a0);
-    }
-    fn clipboard_store(&mut self, a0: u8, a1: &[u8]) {
-        self.term.clipboard_store(a0, a1);
-    }
-    fn clipboard_load(&mut self, a0: u8, a1: &str) {
-        self.term.clipboard_load(a0, a1);
-    }
-    fn decaln(&mut self) {
-        self.term.decaln();
-    }
-    fn push_title(&mut self) {
-        self.term.push_title();
-    }
-    fn pop_title(&mut self) {
-        self.term.pop_title();
-    }
-    fn text_area_size_pixels(&mut self) {
-        self.term.text_area_size_pixels();
-    }
-    fn text_area_size_chars(&mut self) {
-        self.term.text_area_size_chars();
-    }
-    fn set_hyperlink(&mut self, a0: Option<Hyperlink>) {
-        self.term.set_hyperlink(a0);
-    }
-    fn set_mouse_cursor_icon(&mut self, a0: CursorIcon) {
-        self.term.set_mouse_cursor_icon(a0);
-    }
-    fn report_keyboard_mode(&mut self) {
-        self.term.report_keyboard_mode();
-    }
-    fn push_keyboard_mode(&mut self, a0: KeyboardModes) {
-        self.term.push_keyboard_mode(a0);
-    }
-    fn pop_keyboard_modes(&mut self, a0: u16) {
-        self.term.pop_keyboard_modes(a0);
-    }
-    fn set_keyboard_mode(&mut self, a0: KeyboardModes, a1: KeyboardModesApplyBehavior) {
-        self.term.set_keyboard_mode(a0, a1);
-    }
-    fn set_modify_other_keys(&mut self, a0: ModifyOtherKeys) {
-        self.term.set_modify_other_keys(a0);
-    }
-    fn report_modify_other_keys(&mut self) {
-        self.term.report_modify_other_keys();
-    }
-    fn set_scp(&mut self, a0: ScpCharPath, a1: ScpUpdateMode) {
-        self.term.set_scp(a0, a1);
     }
 }
