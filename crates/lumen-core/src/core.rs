@@ -117,6 +117,18 @@ impl Core {
             let point = self.term.grid().cursor.point;
             match token {
                 Token::Rich(v) => {
+                    if let Some(packet) = v.strip_prefix(lumen_protocol::SHOW_PREFIX) {
+                        if let Some(dir) = &self.formulas.media_dir {
+                            if self
+                                .graphics
+                                .show(packet, dir.path(), point.line.0)
+                                .is_err()
+                            {
+                                self.graphics.errors += 1;
+                            }
+                        }
+                        continue;
+                    }
                     if self.presentation.receive(&v) {
                         continue;
                     }

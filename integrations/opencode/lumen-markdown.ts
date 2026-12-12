@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises"
 import { watchFile, unwatchFile } from "node:fs"
 import { join } from "node:path"
 import display from "./lumen-display.json"
-import {inlineParagraph, inlineContainer} from "./lumen-inline"
+import {bindObject, inlineParagraph, inlineContainer} from "./lumen-inline"
 import {
   BoxRenderable, ImageRenderable, NativeImage, RenderableEvents, TextRenderable,
   parseColor, rgbToHex, type ColorInput, type MarkdownBlock, type MarkdownOptions,
@@ -187,6 +187,9 @@ export function createLumenMarkdownRenderer(
             source: loaded, width: Math.max(1, Math.min(box.width, Math.ceil(info.width * scale / cellWidth))),
             height: rows, flexShrink: 0, protocol: "kitty", fit: "fit",
           })
+          if (rich.kind === "image" || rich.kind === "table" || rich.kind === "math") {
+            bindObject(picture, loaded, {kind: rich.kind, source: rich.source})
+          }
           if (fallback) fallback.visible = false
           if (error) error.visible = false
           box.add(picture)

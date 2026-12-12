@@ -27,7 +27,7 @@ for (const [file, expected] of Object.entries(runtimeFiles)) {
   if (sha256(await readFile(join(runtime, file))) !== expected)
     throw Error(`Staged runtime modified: ${file}`);
 }
-for (const file of ["lumen-iced", "lumen-media", "lumen-nvim", "lumen-yazi"])
+for (const file of ["lumen-iced", "lumen-media", "lumen-nvim", "lumen-yazi", "lumen"])
   await stat(join(binaries, file));
 for (const file of ["nvim/bin/nvim", "yazi/yazi", "yazi/ya", "fonts/NotoSansCJKsc-Regular.otf"])
   await stat(join(runtime, file));
@@ -42,7 +42,7 @@ await cp(join(root, "platforms/linux/README.md"), join(destination, "README.md")
 await cp(join(root, "platforms/linux/runtime.lock.json"), join(destination, "runtime-lock.json"));
 await mkdir(join(destination, "bin"));
 for (const [source, target] of [
-  ["lumen-iced", "lumen-iced"], ["lumen-nvim", "bin/nvim"],
+  ["lumen-iced", "lumen-iced"], ["lumen-nvim", "bin/nvim"], ["lumen","bin/lumen"],
   ["lumen-yazi", "bin/yazi"], ["lumen-media", "bin/lumen-media"],
 ]) {
   const output = join(destination, target);
@@ -59,6 +59,7 @@ Terminal=false
 Categories=System;TerminalEmulator;
 `);
 await cp(join(root, "assets/icons/lumen.png"), join(destination, "lumen-iced.png"));
+await cp(join(root, "integrations/sdk"), join(destination, "sdk"), {recursive:true});
 await cp(join(root, "platforms/linux/install-linux.sh"), join(destination, "install.sh"));
 
 const metadata = JSON.parse(execFileSync("cargo", [

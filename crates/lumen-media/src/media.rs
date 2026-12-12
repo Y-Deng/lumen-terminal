@@ -125,6 +125,33 @@ pub fn save_owned_cache(root: &Path, media: &Media, owner: &str) -> Result<Strin
     if !owner.is_empty() && (owner.len() != 16 || !owner.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err("Invalid cache owner".into());
     }
+    save_with_prefix(root, media, &format!("asset-{owner}"))
+}
+
+pub fn transfer(root: &Path, rgba: image::RgbaImage) -> Result<String, String> {
+    let dimensions = rgba.dimensions();
+    save_with_prefix(root, &single(rgba, dimensions, 1, 1), "asset-show-")
+}
+
+pub fn take_transfer(root: &Path, id: &str) -> Result<Media, String> {
+    if !valid_id(id) || !id.starts_with("asset-show-") {
+        return Err("Invalid display transfer".into());
+    }
+    let path = root.join(id);
+    let meta = std::fs::symlink_metadata(&path).map_err(error)?;
+    if !meta.is_file() || meta.len() > 2048 * 2048 * 4 + 65536 {
+        return Err("Display transfer size limit".into());
+    }
+    let result = read_cache(root, id);
+    let _ = std::fs::remove_file(path);
+    let media = result?;
+    if media.info.frames.len() != 1 {
+        return Err("Expected a single frame".into());
+    }
+    Ok(media)
+}
+
+fn save_with_prefix(root: &Path, media: &Media, prefix: &str) -> Result<String, String> {
     // A per-session directory is created by the GUI, never by a terminal escape.
     let mut size = 0;
     for e in std::fs::read_dir(root).map_err(error)? {
@@ -138,7 +165,7 @@ pub fn save_owned_cache(root: &Path, media: &Media, owner: &str) -> Result<Strin
         return Err("Preview disk budget reached; close unused image buffers".into());
     }
     let mut file = tempfile::Builder::new()
-        .prefix(&format!("asset-{owner}"))
+        .prefix(prefix)
         .suffix(".lmp")
         .tempfile_in(root)
         .map_err(error)?;

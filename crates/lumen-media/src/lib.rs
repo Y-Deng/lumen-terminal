@@ -5,3 +5,4 @@ pub mod fixtures;
 pub mod math;
 pub mod media;
 pub mod rich;
+pub mod show;

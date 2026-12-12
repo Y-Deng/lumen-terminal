@@ -60,7 +60,31 @@ fn image_placement(im: &lumen_core::graphics::Picture) -> Option<(Rectangle, Rec
 #[cfg(any(test, target_os = "windows"))]
 pub use lumen_protocol::TEXT_BASELINE;
 pub use lumen_protocol::{CELL_H, CELL_W};
+// Keep picker hit regions and the actual clipped drawing in lockstep.
+pub(crate) fn visible_picture(
+    im: &lumen_core::graphics::Picture,
+    offset: usize,
+    clip: Rectangle,
+) -> Option<(Rectangle, Rectangle)> {
+    let (mut texture, visible) = image_placement(im)?;
+    let x = clip.x + im.column as f32 * CELL_W;
+    let y = clip.y + (im.row + offset as i32) as f32 * CELL_H;
+    let slice = Rectangle {
+        x: x + im.left * CELL_W,
+        y: y + im.top * CELL_H,
+        width: (im.right.min(im.cell_width()) - im.left) * CELL_W,
+        height: (im.bottom.min(im.cell_height()) - im.top) * CELL_H,
+    };
+    let bounds = slice
+        .intersection(&clip)?
+        .intersection(&Rectangle { x, y, ..visible })?;
+    texture.x += x;
+    texture.y += y;
+    Some((texture, bounds))
+}
 pub struct TerminalView<'a> {
+    pub(crate) fixture: bool,
+    pub(crate) picker: Option<&'a crate::app::objects::Picker>,
     pub id: Id,
     pub core: &'a Core,
     pub focused: bool,
@@ -118,7 +142,7 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
             if (cols, rows) != (self.core.cols, self.core.rows) {
                 shell.publish(Message::Resize(self.id, cols, rows));
             }
-            if self.focused {
+            if self.focused && self.picker.is_none() && !self.fixture {
                 let point = self.core.term.grid().cursor.point;
                 shell.request_input_method(&input_method::InputMethod::Enabled {
                     cursor: Rectangle {
@@ -130,6 +154,32 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                     purpose: input_method::Purpose::Terminal,
                     preedit: s.preedit.clone(),
                 });
+            }
+        }
+        // Fixtures inject input at the App boundary. Do not feed a user's
+        // unrelated scrolling, keystrokes or IME text into their test PTY.
+        if self.fixture
+            && matches!(
+                event,
+                Event::Keyboard(_) | Event::Mouse(_) | Event::InputMethod(_)
+            )
+        {
+            shell.capture_event();
+            return;
+        }
+        if self.picker.is_some() {
+            s.preedit = None;
+            match event {
+                Event::InputMethod(_) => {
+                    shell.capture_event();
+                    return;
+                }
+                Event::Mouse(mouse::Event::ButtonPressed(_)) if cursor.is_over(bounds) => {
+                    shell.publish(Message::Focus(self.id));
+                    shell.capture_event();
+                    return;
+                }
+                _ => {}
             }
         }
         match event {
@@ -315,32 +365,23 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 if image_layer(im.z) != layer {
                     continue;
                 }
-                let Some((texture, visible)) = image_placement(im) else {
-                    continue;
-                };
-                let x = origin.x + im.column as f32 * CELL_W;
-                let y = origin.y + (im.row + content.display_offset as i32) as f32 * CELL_H;
-                let slice = Rectangle {
-                    x: origin.x + (im.column as f32 + im.left) * CELL_W,
-                    y: y + im.top * CELL_H,
-                    width: (im.right.min(im.cell_width()) - im.left) * CELL_W,
-                    height: (im.bottom.min(im.cell_height()) - im.top) * CELL_H,
-                };
-                let Some(image_clip) = slice
-                    .intersection(&grid_clip)
-                    .and_then(|r| r.intersection(&Rectangle { x, y, ..visible }))
-                else {
+                let Some((texture, image_clip)) = visible_picture(
+                    im,
+                    content.display_offset,
+                    Rectangle {
+                        x: origin.x,
+                        y: origin.y,
+                        width: self.core.cols as f32 * CELL_W,
+                        height: self.core.rows as f32 * CELL_H,
+                    },
+                )
+                .and_then(|(t, c)| Some((t, c.intersection(&grid_clip)?))) else {
                     continue;
                 };
                 renderer.with_layer(image_clip, |renderer| {
                     renderer.draw_image(
                         image::Image::new(images.get(&im.handle)),
-                        Rectangle {
-                            x: x + texture.x,
-                            y: y + texture.y,
-                            width: texture.width,
-                            height: texture.height,
-                        },
+                        texture,
                         image_clip,
                     )
                 });
@@ -527,6 +568,9 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
                 });
             }
         }
+        if let Some(picker) = self.picker {
+            picker.draw(renderer, grid_clip, origin, &mut images);
+        }
     }
     fn mouse_interaction(
         &self,
@@ -550,7 +594,7 @@ impl<'a> From<TerminalView<'a>> for Element<'a, Message> {
 }
 
 // Iced conversions only. All preview layout decisions live in lumen-core.
-fn model_rect(r: Rectangle) -> lumen_core::preview_layout::Rect {
+pub(crate) fn model_rect(r: Rectangle) -> lumen_core::preview_layout::Rect {
     lumen_core::preview_layout::Rect {
         x: r.x,
         y: r.y,
@@ -558,7 +602,7 @@ fn model_rect(r: Rectangle) -> lumen_core::preview_layout::Rect {
         height: r.height,
     }
 }
-fn iced_rect(r: lumen_core::preview_layout::Rect) -> Rectangle {
+pub(crate) fn iced_rect(r: lumen_core::preview_layout::Rect) -> Rectangle {
     Rectangle {
         x: r.x,
         y: r.y,

@@ -9,6 +9,12 @@ if(!directory)throw Error('Usage: node platforms/windows/smoke.mjs EXE RUNTIME N
 if(await stat(directory).then(()=>true,()=>false))throw Error('Use a NEW test directory');
 const hash=createHash('sha256').update(await readFile(executable)).digest('hex');
 const runtimeHashes={};
+runtimeHashes['bin/lumen.exe']=createHash('sha256').update(await readFile(join(runtime,'bin/lumen.exe'))).digest('hex');
+if(process.env.LUMEN_OBJECT_CHECK) {
+  for(const file of ['sdk/lumen.py','sdk/lumen.hpp','examples/render.cpp','examples/render.py','integrations/nvim/lcode.lua']){
+    runtimeHashes[file]=createHash('sha256').update(await readFile(join(runtime,file))).digest('hex');
+  }
+}
 for(const file of ['bin/lumen-media.exe','bin/nvim.exe','integrations/display-metrics.json','integrations/nvim/display.lua','integrations/nvim/metrics.lua','integrations/nvim/bootstrap.lua','integrations/nvim/lumen.lua','integrations/nvim/media.lua','integrations/nvim/math.lua','integrations/nvim/windows.lua','integrations/nvim/tex.lua','integrations/nvim/lineheight.lua'])runtimeHashes[file]=createHash('sha256').update(await readFile(join(runtime,file))).digest('hex');
 runtimeHashes['integrations/nvim/lcode.lua']=createHash('sha256').update(await readFile(join(runtime,'integrations/nvim/lcode.lua'))).digest('hex');
 const result=spawnSync(executable,['--runtime-dir',runtime,'--self-test',directory],{windowsHide:true,encoding:'utf8',timeout:420000,maxBuffer:2*1024*1024});

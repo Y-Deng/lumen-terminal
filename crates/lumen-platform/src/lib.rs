@@ -32,3 +32,25 @@ pub struct PdfPage {
     pub page: u32,
     pub pages: u32,
 }
+
+/// Query the current PTY at the time the program is run, after any pane resize.
+pub fn output_dimensions() -> Option<(u16, u16)> {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Console::{
+            GetConsoleScreenBufferInfo, GetStdHandle, CONSOLE_SCREEN_BUFFER_INFO, STD_OUTPUT_HANDLE,
+        };
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = std::mem::zeroed();
+        if GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &mut info) == 0 {
+            return None;
+        }
+        let r = info.srWindow;
+        Some(((r.Right - r.Left + 1) as u16, (r.Bottom - r.Top + 1) as u16))
+    }
+    #[cfg(unix)]
+    unsafe {
+        let mut size: libc::winsize = std::mem::zeroed();
+        (libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) == 0)
+            .then_some((size.ws_col, size.ws_row))
+    }
+}

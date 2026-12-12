@@ -214,6 +214,23 @@ impl Smoke {
                 self.since = Instant::now();
             }
             5 if self.since.elapsed() > Duration::from_secs(6) && images >= 5 => {
+                let picker = crate::app::objects::Picker::open(1, &app.panes[&1].core);
+                let sources: Vec<_> = picker.iter().flat_map(|p| p.sources()).collect();
+                std::fs::write(
+                    self.dir.join("lcode-object-sources.json"),
+                    serde_json::to_vec_pretty(&sources).unwrap(),
+                )
+                .unwrap();
+                if !sources
+                    .iter()
+                    .any(|s| s.kind == lumen_protocol::ObjectKind::Math)
+                    || !sources
+                        .iter()
+                        .any(|s| s.kind == lumen_protocol::ObjectKind::Table)
+                {
+                    return self.finish(app, Some("Lcode visible object source mismatch".into()));
+                }
+                self.pass("Object mode matches math and table sources to visible Lcode rasters");
                 let pixels: Vec<_> = app.panes[&1].core.graphics.pictures.iter().map(|p| serde_json::json!({"width":p.width,"height":p.height,"columns":p.columns,"rows":p.rows})).collect();
                 std::fs::write(
                     self.dir.join("lcode-resolution.json"),
@@ -265,6 +282,35 @@ impl Smoke {
                     return self.finish(app, Some("Reply image protocol arrived but red fixture pixels are absent from the actual wgpu screenshot".into()));
                 }
                 self.pass("Actual wgpu reply screenshot contains the decoded red image pixels");
+                use iced::keyboard::Modifiers;
+                Self::key(app, "o", Modifiers::CTRL | Modifiers::SHIFT);
+                Self::key(app, "a", Modifiers::empty());
+                Self::key(app, "c", Modifiers::empty());
+                if !app
+                    .objects
+                    .as_ref()
+                    .is_some_and(|p| p.hint().contains("Lcode 草稿"))
+                {
+                    return self.finish(app, Some("Lcode object draft destination missing".into()));
+                }
+                self.stage = 32;
+                self.since = Instant::now();
+                return app.object_key(
+                    iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+                    "",
+                    false,
+                );
+            }
+            32 if delay && text.contains("[Lumen") && text.contains("E=mc^2") => {
+                self.pass("Ctrl+Shift+O appends selected reply TeX to Lcode's draft without pressing submit");
+                self.next();
+                return self.capture("lcode-object-draft.png");
+            }
+            33 if delay => {
+                let _ = app.update(Message::Write(1, vec![3]));
+                self.next();
+            }
+            34 if delay && !text.contains("[Lumen") => {
                 self.frame = rich_fingerprint(app);
                 let _ = app.update(Message::ChineseFont("SimSun".into()));
                 self.stage = 25;

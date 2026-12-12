@@ -105,6 +105,9 @@ impl Stream {
 #[derive(Clone)]
 pub struct Picture {
     pub id: u32,
+    /// Shell objects share cell scrolling/erasure with SIXEL. They do not
+    /// consume Kitty image ids or animation slots.
+    pub object: Option<std::sync::Arc<lumen_protocol::ObjectInfo>>,
     pub handle: crate::raster::Image,
     pub width: u32,
     pub height: u32,
@@ -167,6 +170,63 @@ pub(crate) fn number(p: &HashMap<String, String>, key: &str, default: u32) -> u3
     p.get(key).and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 impl Graphics {
+    pub fn show(
+        &mut self,
+        packet: &[u8],
+        root: &std::path::Path,
+        last_row: i32,
+    ) -> Result<(), String> {
+        if packet.len() > 600_000 {
+            return Err("Object metadata too large".into());
+        }
+        let bytes = STANDARD.decode(packet).map_err(|e| e.to_string())?;
+        let packet: lumen_protocol::ShowPacket =
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if packet.v != 1
+            || !packet.object.valid()
+            || !(1..=500).contains(&packet.columns)
+            || !(1..=300).contains(&packet.rows)
+        {
+            return Err("Unsupported display packet".into());
+        }
+        let mut media = lumen_media::media::take_transfer(root, &packet.asset)?;
+        let pixels = media.pixels.remove(0);
+        let frame = &media.info.frames[0];
+        // Bound scrollback retention without evicting another producer's images.
+        let mut retained = pixels.len();
+        let mut count = 1;
+        self.pictures.reverse();
+        self.pictures.retain(|picture| {
+            if picture.object.is_none() {
+                return true;
+            }
+            count += 1;
+            retained += picture.handle.pixels().len();
+            count <= 64 && retained <= MAX_STORE
+        });
+        self.pictures.reverse();
+        self.pictures.push(Picture {
+            id: 0,
+            object: Some(std::sync::Arc::new(packet.object)),
+            handle: crate::raster::Image::from_rgba(frame.width, frame.height, pixels),
+            width: frame.width,
+            height: frame.height,
+            column: 2,
+            row: last_row + 1 - i32::from(packet.rows),
+            columns: packet.columns.into(),
+            rows: packet.rows.into(),
+            z: 0,
+            placement: 0,
+            crop: None,
+            top: 0.,
+            bottom: f32::INFINITY,
+            left: 0.,
+            right: f32::INFINITY,
+        });
+        self.pictures.sort_by_key(|picture| picture.z);
+        Ok(())
+    }
+
     pub fn tick(&mut self, now: Instant) {
         let mut changed = Vec::new();
         for (&id, im) in &mut self.images {
@@ -382,14 +442,15 @@ impl Graphics {
         if action == "d" {
             match p.get("d").map(String::as_str).unwrap_or("a") {
                 "a" | "A" => {
-                    self.pictures.clear();
+                    self.pictures.retain(|p| p.object.is_some());
                     if p.get("d").is_some_and(|d| d == "A") {
                         self.images.clear();
                     }
                 }
                 "i" | "I" => {
                     self.pictures.retain(|im| {
-                        im.id != id
+                        im.object.is_some()
+                            || im.id != id
                             || (number(&p, "p", 0) != 0 && im.placement != number(&p, "p", 0))
                     });
                     if p.get("d").is_some_and(|d| d == "I")
@@ -511,11 +572,12 @@ impl Graphics {
                 let (w, h) = (image.width, image.height);
                 self.pictures
                     .retain(|im| im.id != id || im.placement != number(&p, "p", 0));
-                if self.pictures.len() >= 64 {
+                if self.pictures.iter().filter(|p| p.object.is_none()).count() >= 64 {
                     return Err("ENOMEM:placement limit".into());
                 }
                 self.pictures.push(Picture {
                     id,
+                    object: None,
                     handle: image.handle(),
                     width: w,
                     height: h,
@@ -560,13 +622,24 @@ impl Graphics {
                 // Client-driven SIXEL animation replaces the previous frame at this anchor.
                 self.pictures
                     .retain(|im| im.id != 0 || im.row != row || im.column != column);
-                if self.pictures.iter().filter(|im| im.id == 0).count() >= 8 {
-                    if let Some(first) = self.pictures.iter().position(|im| im.id == 0) {
+                if self
+                    .pictures
+                    .iter()
+                    .filter(|im| im.id == 0 && im.object.is_none())
+                    .count()
+                    >= 8
+                {
+                    if let Some(first) = self
+                        .pictures
+                        .iter()
+                        .position(|im| im.id == 0 && im.object.is_none())
+                    {
                         self.pictures.remove(first);
                     }
                 }
                 self.pictures.push(Picture {
                     id: 0,
+                    object: None,
                     handle: crate::raster::Image::from_rgba(w, h, pixels),
                     width: w,
                     height: h,
@@ -705,6 +778,102 @@ fn read_number(bytes: &[u8], i: &mut usize) -> Result<Option<usize>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn object_packet(root: &std::path::Path, index: usize) -> lumen_protocol::ShowPacket {
+        let rgba = image::RgbaImage::from_pixel(9, 20, image::Rgba([10, 20, 30, 255]));
+        lumen_protocol::ShowPacket {
+            v: 1,
+            columns: 1,
+            rows: 1,
+            asset: lumen_media::media::transfer(root, rgba).unwrap(),
+            object: lumen_protocol::ObjectInfo {
+                kind: lumen_protocol::ObjectKind::Plot,
+                source: index.to_string(),
+                origin: None,
+            },
+        }
+    }
+    fn encode(packet: &lumen_protocol::ShowPacket) -> String {
+        STANDARD.encode(serde_json::to_vec(packet).unwrap())
+    }
+    #[test]
+    fn show_only_consumes_valid_single_use_assets_in_its_own_directory() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let mut graphics = Graphics::default();
+        let mut packet = object_packet(a.path(), 1);
+        let good = encode(&packet);
+        assert!(graphics.show(good.as_bytes(), b.path(), 1).is_err());
+        packet.v = 2;
+        assert!(graphics
+            .show(encode(&packet).as_bytes(), a.path(), 1)
+            .is_err());
+        packet.v = 1;
+        packet.object.source = "A".repeat(65537);
+        assert!(graphics
+            .show(encode(&packet).as_bytes(), a.path(), 1)
+            .is_err());
+        packet.object.source = "data".into();
+        for name in ["../asset-show-X.lmp", "asset-abc.lmp", "display-font.json"] {
+            packet.asset = name.into();
+            assert!(graphics
+                .show(encode(&packet).as_bytes(), a.path(), 1)
+                .is_err());
+        }
+        assert!(graphics.pictures.is_empty());
+        graphics.show(good.as_bytes(), a.path(), 1).unwrap();
+        assert!(graphics.show(good.as_bytes(), a.path(), 1).is_err());
+        assert_eq!(std::fs::read_dir(a.path()).unwrap().count(), 0);
+    }
+    #[test]
+    fn shell_object_budget_and_history_preserve_kitty_assets() {
+        let root = tempfile::tempdir().unwrap();
+        let mut g = Graphics::default();
+        g.kitty(b"a=T,i=17,f=24,s=1,v=1,q=2;/wAA", 8, 1);
+        for i in 0..70 {
+            g.scroll(0, 24, -1, true);
+            g.show(
+                encode(&object_packet(root.path(), i)).as_bytes(),
+                root.path(),
+                20,
+            )
+            .unwrap();
+        }
+        assert!(g.pictures.iter().any(|p| p.id == 17));
+        let items: Vec<_> = g
+            .pictures
+            .iter()
+            .filter_map(|p| p.object.as_ref().map(|o| (p.row, o.source.as_str())))
+            .collect();
+        assert_eq!(items.len(), 64);
+        assert_eq!(items[0], (-43, "6"));
+        assert_eq!(items[63], (20, "69"));
+        g.kitty(b"a=d,d=A,q=2;", 0, 0);
+        assert_eq!(g.pictures.len(), 64);
+        g.overwrite_text(20, 2, 1);
+        assert_eq!(g.pictures.len(), 63);
+        g.clear();
+        assert!(g.pictures.is_empty());
+    }
+    #[test]
+    fn shell_osc_round_trips_at_every_boundary_without_exposing_payload_as_text() {
+        let bytes = b"x\x1b]777;lumen;show;YWJj\x07y";
+        for split in 0..=bytes.len() {
+            let mut stream = Stream::default();
+            let mut out = stream.feed(&bytes[..split]);
+            out.extend(stream.feed(&bytes[split..]));
+            let mut ansi = vec![];
+            let mut frames = vec![];
+            for token in out {
+                match token {
+                    Token::Rich(v) => frames.push(v),
+                    Token::Ansi(v) => ansi.extend(v),
+                    _ => panic!("unexpected token"),
+                }
+            }
+            assert_eq!(ansi, b"xy");
+            assert_eq!(frames, [b"show;YWJj"]);
+        }
+    }
     #[test]
     fn kitty_source_rectangle_intersects_and_survives_refresh() {
         let mut g = Graphics::default();

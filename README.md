@@ -1,6 +1,7 @@
 # Lumen — shared native terminal workspace
 
-Windows 开发预览 `0.9.0-dev.18` 增加了多分屏图片缓存修复、工程级 TikZ 导言片段、PTY 尺寸合并和运行时版本信息。
+Windows 开发预览 `0.9.0-dev.19` 在 Shell 中加入了 `lumen demo`、`lumen show` 和管道绘图。按 `Ctrl+Shift+O` 可以在当前窗格选择公式、表格或图片，在原位放大、复制源码、保存预览或送往 Lcode 和 Neovim。
+Python 和 C++ 示例见 [render.py](examples/render.py) 和 [render.cpp](examples/render.cpp)。传输格式和资源上限见 [对象接口](docs/OBJECTS.md)。
 Windows 发行使用按哈希锁定的 Neovim、ConPTY、Yazi 和 MIME 插件输入，包清单记录源码提交和文件哈希。
 制作方法见 [Windows 开发](platforms/windows/README.md)，用户操作见 [使用说明](docs/USAGE.md)。
 

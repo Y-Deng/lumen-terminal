@@ -4,6 +4,51 @@ include!(concat!(env!("OUT_DIR"), "/metrics.rs"));
 
 use serde::{Deserialize, Serialize};
 
+/// Passive data only. A source is a literal for copying, never a command or a
+/// request to open a local path. Pixel transfer is separate from this record.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObjectKind {
+    Math,
+    Image,
+    Pdf,
+    Table,
+    Plot,
+    Code,
+    Heading,
+    Paragraph,
+    Tikz,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ObjectInfo {
+    pub kind: ObjectKind,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+impl ObjectInfo {
+    pub fn valid(&self) -> bool {
+        self.source.len() <= 65536
+            && !self.source.contains(['\0', '\x1b'])
+            && self.origin.as_ref().is_none_or(|s| s.len() <= 4096)
+    }
+}
+
+/// The last reserved row is at the current cursor when the packet arrives.
+/// Each asset is a single-use handoff inside the owning PTY's private directory.
+#[derive(Serialize, Deserialize)]
+pub struct ShowPacket {
+    pub v: u8,
+    pub asset: String,
+    pub columns: u16,
+    pub rows: u16,
+    pub object: ObjectInfo,
+}
+
+pub const SHOW_PREFIX: &[u8] = b"show;";
+
 /// Application-neutral presentation negotiation inside OSC 777. The terminal
 /// owns its grid; an adapter can request dense image reports and key passthrough.
 #[derive(Debug, Clone, Serialize, Deserialize)]

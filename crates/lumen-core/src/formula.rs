@@ -46,6 +46,8 @@ pub struct Item {
     #[serde(default)]
     pub source: String,
     #[serde(default)]
+    pub object: Option<lumen_protocol::ObjectInfo>,
+    #[serde(default)]
     pub inline: bool,
     #[serde(default)]
     pub align_left: bool,
@@ -375,6 +377,7 @@ impl Formulas {
             if f.items.iter().any(|i| {
                 !matches!(i.kind.as_str(), "math" | "image")
                     || i.source.len() > 4096
+                    || i.object.as_ref().is_some_and(|o| !o.valid())
                     || i.id.len() > 128
                     || i.width == 0
                     || i.height == 0

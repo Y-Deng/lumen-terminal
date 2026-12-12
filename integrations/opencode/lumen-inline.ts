@@ -7,6 +7,52 @@ import {
   type RenderNodeContext, type TextChunk,
 } from "@opentui/core"
 import display from "./lumen-display.json"
+import { crc32 } from "node:zlib"
+import { join } from "node:path"
+import { renameSync, writeFileSync } from "node:fs"
+
+// OpenTUI owns the Kitty ids. Match the exact transmitted RGBA raster, including
+// padding, without inferring source from text or stale screen coordinates.
+type ObjectSource = { kind: "math" | "table" | "image"; source: string }
+const published = new Map<ImageRenderable, { key: string; value: ObjectSource }>()
+let pendingPublish = false
+function publishObjects() {
+  if (pendingPublish) return
+  pendingPublish = true
+  queueMicrotask(() => {
+    pendingPublish = false
+    const root = process.env.LUMEN_MEDIA_DIR
+    if (!root) return
+    const objects = new Map<string, ObjectSource | null>()
+    let bytes = 0
+    for (const { key, value } of published.values()) {
+      const prior = objects.get(key)
+      if (prior !== undefined) {
+        if (prior?.source !== value.source || prior.kind !== value.kind) objects.set(key, null)
+        continue
+      }
+      bytes += Buffer.byteLength(JSON.stringify(value))
+      if (bytes > 1024 * 1024 || objects.size >= 512) continue
+      objects.set(key, value)
+    }
+    const file = join(root, "display-objects.json")
+    try {
+      writeFileSync(file + ".tmp", JSON.stringify(Object.fromEntries(objects)), { mode: 0o600 })
+      renameSync(file + ".tmp", file)
+    } catch { /* A closing pane may already have released its private directory. */ }
+  })
+}
+export function bindObject(picture: ImageRenderable, image: NativeImage, value: ObjectSource) {
+  if (!process.env.LUMEN_MEDIA_DIR || Buffer.byteLength(value.source) > 65536 || value.source.startsWith("data:")) return
+  const raw = image.raw("rgba8")
+  const key = [raw.width, raw.height, crc32(raw.data)].join("-")
+  published.set(picture, { key, value })
+  picture.once(RenderableEvents.DESTROYED, () => {
+    published.delete(picture)
+    publishObjects()
+  })
+  publishObjects()
+}
 
 export type InlineInk = {png: string; width: number; height: number; baseline: number; density: number}
 type Piece = {text: string; span: MarkdownInlineSpan; columns: number; ink?: InlineInk; scale?: number}
@@ -127,6 +173,7 @@ export function inlineParagraph(
               const padded = image.extend({top, left: inset, right: Math.max(0, Math.round(piece.columns * display.cell_width * ink.density) - image.width - inset), bottom: Math.max(0, Math.round(line.rows * display.cell_height * ink.density) - image.height - top), background: [Math.round(bg.r * 255), Math.round(bg.g * 255), Math.round(bg.b * 255), 255]})
               image.dispose()
               const picture = new ImageRenderable(context, {source: padded, width: piece.columns, height: line.rows, left, top: 0, position: "absolute", flexShrink: 0, fit: "fill", protocol: "kitty"})
+              bindObject(picture, padded, {kind: "math", source: piece.span.math!})
               picture.once(RenderableEvents.DESTROYED, () => padded.dispose())
               row.add(picture)
             }

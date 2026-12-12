@@ -19,3 +19,4 @@ typst-render.workspace = true
 typst-assets.workspace = true
 mitex.workspace = true
 comemo.workspace = true
+csv.workspace = true

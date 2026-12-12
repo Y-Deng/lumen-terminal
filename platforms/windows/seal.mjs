@@ -40,10 +40,16 @@ if(verification.unitTests<87||!verification.cursorReflow||!verification.popupSta
 if(Object.keys(report.exitTimingsMs??{}).length!==2||Object.values(report.exitTimingsMs).some(ms=>!Number.isFinite(ms)||ms>=750))throw Error('GUI exit latency missing or over budget');
 for(const file of ['bin/lumen-media.exe','bin/nvim.exe','integrations/nvim/bootstrap.lua','integrations/nvim/lumen.lua','integrations/nvim/media.lua','integrations/nvim/math.lua','integrations/nvim/windows.lua','integrations/nvim/tex.lua','integrations/nvim/lineheight.lua'])if(report.runtimeHashes?.[file]!==manifest.files[file])throw Error('Runtime evidence stale: '+file);
 if(manifest.channel!=='iced-native-preview')throw Error('Not a native preview package');
+if(manifest.version==='0.9.0-dev.19'){
+  if(!verification.objectChecks || report.runtimeHashes?.['bin/lumen.exe']!==manifest.files['bin/lumen.exe'])throw Error('Inline shell objects not verified');
+  const lcode=JSON.parse(await readFile(join(evidence,'lcode/result.json'),'utf8'));
+  if(!lcode.passed.some(p=>p.startsWith('Ctrl+Shift+O appends selected reply TeX'))) throw Error('Object to draft acceptance missing');
+}
 for(const [name,expected] of Object.entries(manifest.files))if(hash(await readFile(join(dir,name)))!==expected)throw Error('Package modified: '+name);
 const zip=dir+'.zip';
 if(await stat(zip).then(()=>true,()=>false))throw Error('Archive exists; refusing to overwrite');
 await mkdir(join(dir,'test-evidence')); // one-time sealing only
+if(verification.objectChecks)await cp(join(evidence,'objects'),join(dir,'test-evidence/objects'),{recursive:true,errorOnExist:true,force:false});
 if(verification.displayClarity)await cp(join(evidence,'display-clarity'),join(dir,'test-evidence/display-clarity'),{recursive:true,errorOnExist:true,force:false});
 if(verification.inlineNativeProse)await cp(join(evidence,'lcode-inline'),join(dir,'test-evidence/lcode-inline'),{recursive:true,errorOnExist:true,force:false});
 if(verification.opencodeMathCases)await cp(join(evidence,'math-corpus'),join(dir,'test-evidence/math-corpus'),{recursive:true,errorOnExist:true,force:false});

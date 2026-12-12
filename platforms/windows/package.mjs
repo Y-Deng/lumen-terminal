@@ -58,6 +58,8 @@ await cp(join(source,'mime-ext.yazi'),join(destination,'integrations/yazi/plugin
 await cp(decoder,join(destination,'bin/lumen-media.exe'),{force:true});
 await cp(lcode,join(destination,'bin/lcode.exe'),{force:true});
 await cp(rich,join(destination,'bin/lumen-rich.exe'),{force:true});
+await cp(join(dirname(exe),'lumen.exe'),join(destination,'bin/lumen.exe'));
+await cp(join(root,'integrations/sdk'),join(destination,'sdk'),{recursive:true});
 await mkdir(join(destination,'opencode'));
 await cp(opencode,join(destination,'opencode/opencode.exe'),{errorOnExist:true,force:false});
 await cp(join(root,'integrations/opencode/NOTICE.md'),join(destination,'third-party/OpenCode-Lumen.md'));

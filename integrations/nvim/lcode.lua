@@ -204,12 +204,31 @@ local function receive_jumps()
   end
   local closed=false
   local function handle(file,id)
-    local request=read_json(file,8192)
+    local request=read_json(file,256*1024)
     if not request then return end
     local ok,err=pcall(function()
       if request.v~=1 or request.id~=id or request.target~=owner or not token(id)
         or type(request.createdAt)~='number' or math.abs(os.time()*1000-request.createdAt)>12000
-        or type(request.origin)~='string' or #request.origin>46 or not request.origin:match('^lumen%-preview%-%w+$')
+        then error('请求已失效') end
+      if request.selection=='object' then
+        if type(request.source)~='string' or #request.source>65536 or request.source:find('%z')
+          or request.cwd~=canonical(vim.fn.getcwd()) or vim.api.nvim_get_mode().mode~='n' then error('请回到 Neovim 普通模式重新选择') end
+        local lines=vim.split(request.source:gsub('\r\n','\n'),'\n',{plain=true})
+        if request.action=='register' then
+          vim.fn.setreg('l',lines,'v')
+        elseif request.action=='scratch' then
+          -- A disposable, unsaved buffer. Never interpret a file path, a
+          -- modeline or the source text as an editor command.
+          local buf=vim.api.nvim_create_buf(false,true)
+          vim.bo[buf].modeline=false
+          vim.bo[buf].bufhidden='wipe'
+          vim.api.nvim_buf_set_lines(buf,0,-1,false,lines)
+          vim.api.nvim_open_win(buf,true,{split='below',win=0})
+          vim.bo[buf].filetype=({math='tex',tikz='tex',heading='markdown',paragraph='markdown',plot='csv'})[request.filetype] or 'text'
+        else error('未知对象操作') end
+        return
+      end
+      if type(request.origin)~='string' or #request.origin>46 or not request.origin:match('^lumen%-preview%-%w+$')
         or type(request.file)~='string' or #request.file>4096 or request.file:find('%c')
         or type(request.line)~='number' or request.line<1 or request.line%1~=0
         or type(request.column)~='number' or request.column<1 or request.column%1~=0 then

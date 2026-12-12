@@ -20,6 +20,8 @@ mod lcode_alt_n;
 mod lcode_inline;
 #[path = "lcode_nav.rs"]
 mod lcode_nav;
+#[path = "objects.rs"]
+mod objects;
 
 pub struct Smoke {
     pub dir: PathBuf,
@@ -208,6 +210,9 @@ impl Smoke {
         }
         if let Some(e) = self.screenshot_error.take() {
             return self.finish(app, Some(e));
+        }
+        if std::env::var_os("LUMEN_OBJECT_CHECK").is_some() {
+            return self.object_step(app);
         }
         if std::env::var_os("LUMEN_DISPLAY_CLARITY").is_some() {
             return self.clarity_step(app);

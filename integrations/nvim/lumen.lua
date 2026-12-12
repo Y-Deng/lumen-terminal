@@ -70,9 +70,33 @@ function M.configure_syntax()
   for _,buf in ipairs(vim.api.nvim_list_bufs()) do reload(buf) end
 end
 
+local function object_info(buf, block)
+  local name = vim.api.nvim_buf_get_name(buf)
+  local kind = block.tikz and "tikz" or block.format or block.kind
+  local source = block.source
+  if block.kind == "image" and not block.tikz then
+    source = block.path or name
+    if source:lower():match("%.pdf$") then kind = "pdf" end
+  elseif not block.inline then
+    -- Preserve the original delimiters, labels, comments and table syntax.
+    local from = vim.api.nvim_buf_get_offset(buf, block.first - 1)
+    local to = vim.api.nvim_buf_get_offset(buf, block.last)
+    if to - from > 65536 then return nil end
+    source = table.concat(vim.api.nvim_buf_get_lines(buf, block.first-1, block.last, false), "\n")
+  end
+  if not source or #source > 65536 or source:find('%z') or source:find('\27',1,true) then return nil end
+  return {kind=kind,source=source,origin=vim.fn.fnamemodify(name,":t")..":"..block.first}
+end
+
 local function emit(items, force)
   local images, seen, budget, accepted = {}, {}, 0, {}
+  local metadata_bytes = 0
   for _, item in ipairs(items) do
+    if item.object then
+      local bytes = #vim.json.encode(item.object)
+      if metadata_bytes + bytes > 512*1024 then item.object=nil
+      else metadata_bytes = metadata_bytes + bytes end
+    end
     if item.source then
       local key = item.source
       if not seen[key] and #images < MAX_ITEMS and budget + #key <= 3 * 1024 * 1024 then
@@ -508,6 +532,7 @@ local function update()
         if block.anchor then
           if not anchors[block.anchor] and #items < MAX_ITEMS then
             local item={id="slot:"..block.anchor,kind="math",anchor=block.anchor,
+              object=object_info(info.buf,block),
               row=0,col=0,width=block.columns,height=1+block.extra,inline=true,source=block.asset,
               raster_scale=block.raster_scale,baseline=block.baseline,baseline_offset=block.baseline_offset,above=block.above or 0,clips={}}
             anchors[block.anchor] = item;items[#items+1] = item
@@ -572,6 +597,7 @@ local function update()
           if block.kind == "image" or budget + cost <= 100000 then
             if block.kind == "math" then budget = budget + cost end
             items[#items + 1] = { id = win .. ":" .. info.buf .. ":" .. block.first, kind = block.kind,
+              object = object_info(info.buf,block),
               row = first.row - 1, col = col, width = item_width, height = height,
               source = block.asset, inline = block.inline or false, clips = view.clips,
               raster_scale = block.raster_scale,

@@ -1,3 +1,5 @@
+#[path = "objects.rs"]
+pub(crate) mod objects;
 use crate::{
     backend::{Output, Session},
     chrome,
@@ -635,6 +637,7 @@ mod tests {
             pointer: Point::ORIGIN,
             drag: None,
             area: Size::new(800., 600.),
+            objects: None,
             status: String::new(),
             version_label: String::new(),
             state_file: PathBuf::new(),
@@ -671,6 +674,7 @@ enum CloseTarget {
 }
 #[derive(Clone, Debug)]
 pub enum Message {
+    ObjectResult(String),
     Tick,
     Key(keyboard::Event),
     Write(Id, Vec<u8>),
@@ -721,6 +725,7 @@ pub struct App {
     pointer: Point,
     drag: Option<(Id, bool, Point, Rect)>,
     area: Size,
+    pub(crate) objects: Option<objects::Picker>,
     status: String,
     version_label: String,
     state_file: PathBuf,
@@ -763,6 +768,7 @@ impl App {
             pointer: Point::ORIGIN,
             drag: None,
             area: Size::new(1200., 700.),
+            objects: None,
             status: String::new(),
             version_label,
             state_file,
@@ -822,6 +828,9 @@ impl App {
         self.workspaces.get(self.active).and_then(|w| w.focus)
     }
     fn remove(&mut self, id: Id) {
+        if self.objects.as_ref().is_some_and(|p| p.pane == id) {
+            self.objects = None;
+        }
         self.editor_returns
             .retain(|&target, jump| target != id && jump.origin != id);
         if let Some(pane) = self.panes.remove(&id) {
@@ -954,6 +963,33 @@ impl App {
         }
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        if let Some(picker) = &self.objects {
+            match &message {
+                Message::Key(_)
+                | Message::Tick
+                | Message::Pointer(_)
+                | Message::Release
+                | Message::Area(_)
+                | Message::MonitorScale(_)
+                | Message::ObjectResult(_)
+                | Message::Screenshot(_, _)
+                | Message::AcceptanceError(_) => (),
+                Message::Resize(id, cols, rows)
+                    if *id != picker.pane
+                        || self
+                            .panes
+                            .get(id)
+                            .is_some_and(|p| (p.core.cols, p.core.rows) == (*cols, *rows)) => {}
+                Message::MouseWheel(id, _, _, delta, _) if *id == picker.pane => {
+                    if let Some(p) = &mut self.objects {
+                        p.wheel(*delta);
+                    }
+                    return Task::none();
+                }
+                Message::Paste(_) => return Task::none(),
+                _ => self.objects = None,
+            }
+        }
         self.cleanup.retain(|task| !task.is_finished());
         // Iced can deliver queued pointer/key events before the exit task runs.
         if !(!self.workspaces.is_empty()
@@ -976,6 +1012,7 @@ impl App {
             return Task::none();
         }
         match message {
+            Message::ObjectResult(text) => self.status = text,
             Message::WindowOpened(id) => {
                 return iced::window::scale_factor(id).map(Message::MonitorScale);
             }
@@ -1382,6 +1419,16 @@ impl App {
             Key::Character(c) => c.to_ascii_lowercase(),
             _ => String::new(),
         };
+        if modifiers == (keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT) && c == "o" {
+            self.toggle_objects();
+            return Task::none();
+        }
+        if self.objects.is_some() {
+            if modifiers.control() || modifiers.alt() || modifiers.logo() {
+                return Task::none();
+            }
+            return self.object_key(key.as_ref(), &c, modifiers.shift());
+        }
         if modifiers.control() && c == "g" {
             self.locked = !self.locked;
             self.mode = ' ';
@@ -1761,15 +1808,20 @@ impl App {
             }
             .to_string()
         };
-        let label = if application_keys && !self.locked {
+        let label = if self.objects.is_some() {
+            "OBJECT"
+        } else if application_keys && !self.locked {
             "OpenCode"
         } else {
             &mode
         };
-        let hint = if application_keys && !self.locked {
+        let object_hint = self.objects.as_ref().map(objects::Picker::hint);
+        let hint = if let Some(hint) = object_hint.as_deref() {
+            hint
+        } else if application_keys && !self.locked {
             "Ctrl P  命令菜单    Ctrl T  标签    Alt N  新建    Alt F  浮窗    Ctrl G  窗格操作"
         } else {
-            "Ctrl P  窗格    Alt F  浮窗    Ctrl ,  设置"
+            "Ctrl P  窗格    Alt F  浮窗    Ctrl Shift O  对象    Ctrl ,  设置"
         };
         let badge = container(text(label.to_owned()).size(10).color(chrome::ACCENT))
             .padding([2, 7])
@@ -1784,9 +1836,15 @@ impl App {
         let footer = container(
             row![
                 badge,
-                text(hint).size(11).color(chrome::MUTED),
+                text(hint.to_owned())
+                    .size(11)
+                    .wrapping(iced::widget::text::Wrapping::None)
+                    .color(chrome::MUTED),
                 Space::new().width(Length::Fill),
-                text(&self.status).size(10).color(chrome::MUTED),
+                text(&self.status)
+                    .size(10)
+                    .wrapping(iced::widget::text::Wrapping::None)
+                    .color(chrome::MUTED),
                 button(text(format!("{:.0}%", self.display_scale * 100.)).size(10))
                     .padding([1, 6])
                     .style(chrome::quiet)
@@ -1931,6 +1989,8 @@ impl App {
         };
         let focused = self.focus() == Some(id) && self.confirm.is_none() && !self.settings_open;
         let terminal = TerminalView {
+            fixture: self.testing,
+            picker: self.objects.as_ref().filter(|p| focused && p.pane == id),
             id,
             core: &p.core,
             focused,

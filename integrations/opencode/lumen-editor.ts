@@ -42,6 +42,12 @@ function position(value: any): value is Position {
 const visible = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`)
 export function formatEditorContext(value: unknown): string {
   const r = value as EditorContext
+  if (r?.selection === "object") {
+    const source = (value as { source?: unknown }).source
+    if (r.v !== 1 || typeof source !== "string" || !source || Buffer.byteLength(source) > MAX_CONTEXT_BYTES
+        || typeof r.filetype !== "string" || !/^[a-z]{1,16}$/.test(r.filetype)) throw Error("Invalid display object")
+    return "[Lumen · " + r.filetype + "]\n" + visible(source) + "\n\n"
+  }
   if (!r || r.v !== 1 || !/^[a-f0-9]{32}$/.test(r.id) || typeof r.target !== "string"
     || !Number.isFinite(r.createdAt) || typeof r.cwd !== "string" || !path.isAbsolute(r.cwd)
     || typeof r.file !== "string" || !path.isAbsolute(r.file) || typeof r.filetype !== "string"

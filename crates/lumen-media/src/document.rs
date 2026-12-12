@@ -1,4 +1,4 @@
-//! Bounded, literal-safe Markdown presentation for the OpenCode companion pane.
+//! Bounded, literal-safe Markdown blocks for rich terminal output.
 use crate::math;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -12,6 +12,17 @@ pub enum Kind {
 pub struct Block {
     pub kind: Kind,
     pub source: String,
+}
+
+/// Recognize a standalone image reference, without fetching or opening it.
+pub fn image_reference(line: &str) -> Option<&str> {
+    let (_, path) = line.trim().strip_prefix("![")?.split_once("](")?;
+    let path = path.strip_suffix(')')?.trim();
+    let path = path
+        .strip_prefix('<')
+        .and_then(|p| p.strip_suffix('>'))
+        .unwrap_or(path);
+    (!path.is_empty() && !path.contains('\n')).then_some(path)
 }
 
 fn cells(line: &str) -> Option<Vec<String>> {
@@ -167,12 +178,20 @@ pub fn parse(source: &str) -> Result<Vec<Block>, String> {
         // Preserve lists and separate physical paragraphs; wrapping is native typesetting.
         let mut text = lines[at].to_string();
         at += 1;
+        if image_reference(&text).is_some() {
+            blocks.push(Block {
+                kind: Kind::Paragraph,
+                source: text,
+            });
+            continue;
+        }
         while at < lines.len()
             && !lines[at].trim().is_empty()
             && text.len() + lines[at].len() < 1500
         {
             let next = lines[at].trim();
             if next.starts_with(['#', '|', '-', '*', '>'])
+                || image_reference(next).is_some()
                 || next.starts_with("```")
                 || next.starts_with("~~~")
                 || next.starts_with("$$")

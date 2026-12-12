@@ -173,6 +173,23 @@ if(process.env.LUMEN_LCODE_EVIDENCE){
   }
 }
 for(const [file,hash] of Object.entries(report.runtimeHashes??{}))if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Tested runtime changed: '+file);
+if(process.env.LUMEN_OBJECT_EVIDENCE) {
+  const dir=resolve(process.env.LUMEN_OBJECT_EVIDENCE);
+  const objects=JSON.parse(await readFile(join(dir,'result.json'),'utf8'));
+  if (objects.failure!==null || objects.exitStatus!==0 || objects.executableSha256!==executableSha256 ||
+      !objects.runtimeHashes['bin/lumen.exe'] || !['PowerShell returns','Scrollback brings back','Neovim inline','Confirmed transfer','Clear-Host'].every(s=>objects.passed.some(p=>p.startsWith(s)))) {
+    throw Error('CLI and object-mode acceptance failed or stale');
+  }
+  for (const [file,hash] of Object.entries(objects.runtimeHashes)){
+    if(sha256(await readFile(join(runtime,file)))!==hash)throw Error('Object-mode runtime changed: '+file);
+  }
+  for (const file of ['objects-demo.png','objects-badges.png','objects-zoom.png','objects-history.png','objects-neovim.png','objects-scratch.png']){
+    if(!(await readFile(join(dir,file))).length)throw Error('Empty object screenshot: '+file);
+  }
+  await cp(dir,join(evidence,'objects'),{recursive:true,filter:p=>p===dir||p===join(dir,'result.json')||p===join(dir,'scratch-check.txt')||p.startsWith(join(dir,'objects-'))&&p.endsWith('.png')});
+  summary.objectChecks=objects.passed.length;
+  summary.sdkCheck=objects.passed.some(p=>p.startsWith('Python SDK')) && objects.passed.some(p=>p.startsWith('C++17 SDK')) && objects.passed.some(p=>p.startsWith('ArrowRight'));
+}
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
 await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+sparseLayout+'\n'+position+'\n'+dense+'\n'+images+'\n'+splitMedia+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);
 console.log(JSON.stringify(summary,null,2));

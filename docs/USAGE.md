@@ -1,5 +1,41 @@
 # Lumen Iced — 原生版使用说明
 
+## 0.9.0-dev.19 · 在终端里查看和使用计算结果
+
+在 Lumen 的 PowerShell 输入 `lumen demo`。命令结束后可以继续输入，向上滚动可找回尚未被清理的图像。
+
+```powershell
+lumen math '\int_0^1 x^2\,dx=\frac{1}{3}'
+@('z,D','0,0','0.25,0.56','0.5,0.5','0.75,0.19','1,0') | lumen plot
+@('name,value','alpha,1','beta,2') | lumen table
+'# Energy $E=mc^2$' | lumen markdown
+lumen show "$env:LUMEN_HOME\examples\lumen-show.md"
+git diff --no-color | lumen diff
+```
+
+换成自己的文件即可运行 `lumen show '.\图 1.png'`、`lumen show paper.pdf --page 2`、`lumen plot fit.csv`。`lumen show` 会按扩展名识别图片、PDF、Markdown、CSV、TSV 和补丁文件。GIF 取首帧，PDF 一次展示一页，连续翻页仍可用 `nvim paper.pdf`。`lumen diff` 将统一差异按行着色。省略路径的 `lumen show` 将管道文本当作 Markdown。
+
+### 对象操作
+
+1. 在 Shell、内置 Neovim、Yazi 或 Lcode 中按 `Ctrl+Shift+O`，再按画面中的字母。超过 26 个对象时用 `PageUp` 和 `PageDown` 翻页。
+2. `Tab` 和 `Shift+Tab` 切换对象，`Backspace` 返回字母选择，`Esc` 退出。`+`、`-` 或滚轮缩放，`H J K L` 平移，`0` 复位。查看 `lumen plot` 曲线时，`←`、`→` 逐个读取输入数据点，`Home` 和 `End` 跳到首尾。
+3. `V` 查看或收起源码，可用 `J`、`K` 或滚轮上下浏览。`Y` 复制源内容。`S` 将当前预览的完整像素另存为 PNG，Windows 目录为 `%LOCALAPPDATA%\LumenIced\exports`。它不带选取标记，分辨率取决于预览缓存。
+4. 同一工作区先打开 `lcode` 或 `nvim`。选好对象后按 `C` 追加到 Lcode 输入草稿，按 `E` 在 Neovim 新开临时窗口，按 `I` 写入 Neovim 的小写 `l` 寄存器。用左右键选目标，核对底栏的窗格号和文件或会话标题后按 `Enter` 确认。按 `Esc` 可取消选择目标。Neovim 应处于普通模式，Lcode 应处于可输入状态。草稿留给你自行发送，临时窗口不会改动原文件。使用寄存器时原有的 `l` 内容会被替换，切到编辑位置后在普通模式按 `"lp` 粘贴。
+
+公式的源内容通常为 TeX。表格和曲线可以取回其 Markdown、CSV 或 TSV 数据。文件图片和 PDF 返回路径，发送给 Lcode 的内容是文字，未附加二进制文件。纯 Kitty/SIXEL 图片或缺少可靠来源的对象仅支持查看和保存。选择器保存打开时的快照，流式回复更新后可以退出并重新选择。
+
+### 从计算脚本输出
+
+便携包 `sdk` 目录提供 Python 3.10+ 和 C++17 接口。解释器和编译器需自行准备，接口只依赖标准库及 Lumen 随包命令。
+
+```powershell
+python "$env:LUMEN_HOME\examples\render.py"
+clang++ -std=c++17 "-I$env:LUMEN_HOME\sdk" "$env:LUMEN_HOME\examples\render.cpp" -o render.exe
+.\render.exe
+```
+
+管道和文件文本采用 UTF-8，每次最多 64 KiB。CSV/TSV 表格上限为 40 行、12 列。曲线接受一列 y 或两列 x,y 及可选表头，按输入顺序连接 2 至 4096 个数据点。Markdown 支持标题、正文、数学公式、表格、代码，以及文件所在目录内的独立相对路径图片。管道文本不读取图片文件。Shell 每个屏幕的历史对象最多保留 64 个或 64 MiB 像素，清屏、覆盖和会话关闭会影响可见内容。
+
 ## 0.9.0-dev.18：分屏缓存、版本信息和工程 TikZ 导言
 
 可见图片跨 Neovim 分屏共用预览缓存。图片加载或外部更新只刷新相关预览，文档没有改动时复用解析结果。

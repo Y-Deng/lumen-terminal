@@ -2367,7 +2367,7 @@ checksum = "7f66e8d5d03f609abc3a39e6f08e4164ebf1447a732906d39eb9b99b7919ef39"
 
 [[package]]
 name = "lumen-core"
-version = "0.9.0-dev.18"
+version = "0.9.0-dev.19"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -2385,11 +2385,12 @@ dependencies = [
 
 [[package]]
 name = "lumen-iced"
-version = "0.9.0-dev.18"
+version = "0.9.0-dev.19"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
  "bytes",
+ "crc32fast",
  "iced",
  "image",
  "lumen-core",
@@ -2404,10 +2405,11 @@ dependencies = [
 
 [[package]]
 name = "lumen-media"
-version = "0.9.0-dev.18"
+version = "0.9.0-dev.19"
 dependencies = [
  "base64 0.22.1",
  "comemo",
+ "csv",
  "image",
  "lumen-platform",
  "lumen-protocol",
@@ -2422,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-platform"
-version = "0.9.0-dev.18"
+version = "0.9.0-dev.19"
 dependencies = [
  "fontdb",
  "image",
@@ -2438,7 +2440,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-protocol"
-version = "0.9.0-dev.18"
+version = "0.9.0-dev.19"
 dependencies = [
  "serde",
  "serde_json",
