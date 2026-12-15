@@ -103,6 +103,16 @@ impl Core {
             return responses;
         }
         let tokens = self.stream.feed(data);
+        self.apply_tokens(tokens)
+    }
+    pub fn apply_batch(&mut self, batch: crate::graphics::Batch) -> Vec<Vec<u8>> {
+        match batch {
+            crate::graphics::Batch::Plain(data) => self.feed(&data),
+            crate::graphics::Batch::Tokens(tokens) => self.apply_tokens(tokens),
+        }
+    }
+    fn apply_tokens(&mut self, tokens: Vec<Token>) -> Vec<Vec<u8>> {
+        let mut responses = Vec::new();
         // The vte Processor buffers ANSI during mode 2026. Graphics are intercepted
         // outside that processor, so passing its markers through would place every
         // image at the previous frame's cursor. Stage the entire mixed frame here.
@@ -129,6 +139,7 @@ impl Core {
             if self.synchronized_since.is_some() {
                 self.synchronized_bytes += match &token {
                     Token::Ansi(v) | Token::Kitty(v) | Token::Sixel(v) | Token::Rich(v) => v.len(),
+                    Token::Prepared(p) => p.size,
                 };
                 self.synchronized.push(token);
                 if self.synchronized_bytes > 16 * 1024 * 1024 {
@@ -168,6 +179,21 @@ impl Core {
                         } else {
                             self.formulas.receive(&v, self.cols, self.rows);
                         }
+                    }
+                }
+                Token::Prepared(p) => {
+                    if let Some(bytes) = p.kitty {
+                        if let Some(r) = self.graphics.kitty_ready(
+                            &bytes,
+                            point.column.0,
+                            point.line.0,
+                            Some(p.pixels),
+                        ) {
+                            responses.push(r);
+                        }
+                    } else {
+                        self.graphics
+                            .sixel_ready(p.pixels, point.column.0, point.line.0);
                     }
                 }
                 Token::Kitty(v) => {

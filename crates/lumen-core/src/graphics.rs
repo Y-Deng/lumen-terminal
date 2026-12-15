@@ -15,7 +15,11 @@ pub enum Token {
     Kitty(Vec<u8>),
     Sixel(Vec<u8>),
     Rich(Vec<u8>),
+    Prepared(Box<Prepared>),
 }
+#[path = "decoder.rs"]
+mod decoder;
+pub use decoder::{Batch, Decoder, Prepared};
 #[derive(Default)]
 pub struct Stream {
     state: u8,
@@ -413,6 +417,16 @@ impl Graphics {
         self.pictures = out;
     }
     pub fn kitty(&mut self, bytes: &[u8], column: usize, row: i32) -> Option<Vec<u8>> {
+        self.kitty_ready(bytes, column, row, None)
+    }
+    pub(crate) fn kitty_ready(
+        &mut self,
+        bytes: &[u8],
+        column: usize,
+        row: i32,
+        pixels: Option<Decoded>,
+    ) -> Option<Vec<u8>> {
+        let pixels = if self.pending.is_some() { None } else { pixels };
         let text = std::str::from_utf8(bytes).ok()?;
         let (header, payload) = text.split_once(';').unwrap_or((text, ""));
         let p: HashMap<String, String> = header
@@ -488,20 +502,20 @@ impl Graphics {
             return None;
         }
         let mut p = p;
-        let mut data = payload.as_bytes().to_vec();
+        let mut data = std::borrow::Cow::Borrowed(payload.as_bytes());
         if let Some((original, mut old)) = self.pending.take() {
             old.extend_from_slice(&data);
             let more = number(&p, "m", 0);
             p = original;
             p.insert("m".into(), more.to_string());
-            data = old;
+            data = std::borrow::Cow::Owned(old);
         }
         if data.len() > MAX_SEQUENCE {
             self.errors += 1;
             return None;
         }
         if number(&p, "m", 0) == 1 {
-            self.pending = Some((p, data));
+            self.pending = Some((p, data.into_owned()));
             return None;
         }
         let action = p.get("a").map(String::as_str).unwrap_or("t");
@@ -518,38 +532,7 @@ impl Graphics {
                 return Err("ENOTSUP:transport/compression/placeholders".into());
             }
             if action != "p" {
-                let mut raw = STANDARD.decode(&data).map_err(|_| "EINVAL:base64")?;
-                if p.get("o").is_some_and(|s| s == "z") {
-                    let mut decoded = Vec::new();
-                    flate2::read::ZlibDecoder::new(raw.as_slice())
-                        .take((MAX_PIXELS * 4 + 1) as u64)
-                        .read_to_end(&mut decoded)
-                        .map_err(|_| "EINVAL:zlib")?;
-                    if decoded.len() > MAX_PIXELS * 4 {
-                        return Err("E2BIG:zlib".into());
-                    }
-                    raw = decoded;
-                }
-                let (w, h, rgba) = match number(&p, "f", 32) {
-                    100 => decode_image(&raw)?,
-                    f @ (24 | 32) => {
-                        let w = number(&p, "s", 0);
-                        let h = number(&p, "v", 0);
-                        let pixels = checked_pixels(w, h)?;
-                        if raw.len() != pixels * (f as usize / 8) {
-                            return Err("EINVAL:pixel count".into());
-                        }
-                        let rgba = if f == 32 {
-                            raw
-                        } else {
-                            raw.chunks_exact(3)
-                                .flat_map(|p| [p[0], p[1], p[2], 255])
-                                .collect()
-                        };
-                        (w, h, rgba)
-                    }
-                    _ => return Err("ENOTSUP:pixel format".into()),
-                };
+                let (w, h, rgba) = pixels.unwrap_or_else(|| decode_kitty(&p, &data))?;
                 if action == "q" {
                     return Ok(());
                 }
@@ -635,7 +618,10 @@ impl Graphics {
         Some(format!("\x1b_Gi={id};{status}\x1b\\").into_bytes())
     }
     pub fn sixel(&mut self, bytes: &[u8], column: usize, row: i32) {
-        match decode_sixel(bytes) {
+        self.sixel_ready(decode_sixel(bytes), column, row);
+    }
+    pub(crate) fn sixel_ready(&mut self, pixels: Decoded, column: usize, row: i32) {
+        match pixels {
             Ok((w, h, pixels)) => {
                 // Client-driven SIXEL animation replaces the previous frame at this anchor.
                 self.pictures
@@ -685,6 +671,42 @@ fn checked_pixels(w: u32, h: u32) -> Result<usize, String> {
     } else {
         Ok(size)
     }
+}
+type Decoded = Result<(u32, u32, Vec<u8>), String>;
+fn decode_kitty(p: &HashMap<String, String>, data: &[u8]) -> Decoded {
+    let mut raw = STANDARD.decode(data).map_err(|_| "EINVAL:base64")?;
+    if p.get("o").is_some_and(|s| s == "z") {
+        let mut decoded = Vec::new();
+        flate2::read::ZlibDecoder::new(raw.as_slice())
+            .take((MAX_PIXELS * 4 + 1) as u64)
+            .read_to_end(&mut decoded)
+            .map_err(|_| "EINVAL:zlib")?;
+        if decoded.len() > MAX_PIXELS * 4 {
+            return Err("E2BIG:zlib".into());
+        }
+        raw = decoded;
+    }
+    let (w, h, rgba) = match number(p, "f", 32) {
+        100 => decode_image(&raw)?,
+        f @ (24 | 32) => {
+            let w = number(p, "s", 0);
+            let h = number(p, "v", 0);
+            let pixels = checked_pixels(w, h)?;
+            if raw.len() != pixels * (f as usize / 8) {
+                return Err("EINVAL:pixel count".into());
+            }
+            let rgba = if f == 32 {
+                raw
+            } else {
+                raw.chunks_exact(3)
+                    .flat_map(|p| [p[0], p[1], p[2], 255])
+                    .collect()
+            };
+            (w, h, rgba)
+        }
+        _ => return Err("ENOTSUP:pixel format".into()),
+    };
+    Ok((w, h, rgba))
 }
 fn decode_image(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes))

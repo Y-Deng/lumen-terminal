@@ -1,5 +1,9 @@
 #[path = "grid_text.rs"]
 mod grid_text;
+#[path = "retained.rs"]
+pub(crate) mod retained;
+#[path = "terminal_gpu.rs"]
+mod terminal_gpu;
 use crate::{app::Message, core::Core, layout::Id};
 use alacritty_terminal::{
     term::cell::{Cell, Flags},
@@ -85,6 +89,7 @@ pub(crate) fn visible_picture(
     Some((texture, bounds))
 }
 pub struct TerminalView<'a> {
+    pub sampling: bool,
     pub(crate) fixture: bool,
     pub(crate) picker: Option<&'a crate::app::objects::Picker>,
     pub id: Id,
@@ -97,6 +102,7 @@ pub struct TerminalView<'a> {
 }
 #[derive(Default)]
 struct State {
+    retained: std::cell::RefCell<retained::Cache>,
     text: std::cell::RefCell<grid_text::Cache>,
     selecting: bool,
     workspace_size: Option<Size>,
@@ -339,8 +345,8 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         _: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        #[cfg(windows)]
-        let start = self.fixture.then(std::time::Instant::now);
+        let start =
+            (self.sampling || (cfg!(windows) && self.fixture)).then(std::time::Instant::now);
         let state = tree.state.downcast_ref::<State>();
         let mut images = state.images.borrow_mut();
         images.prune();
@@ -395,7 +401,13 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
             }
         };
         draw_images(renderer, 0);
+        let mut grid = state.retained.borrow_mut();
+        let accelerated = grid.prepare(self, origin, content.display_offset);
         renderer.with_layer(clip, |renderer| {
+            if accelerated && content.selection.is_none() {
+                grid.backgrounds(renderer, origin);
+                return;
+            }
             // Collapse identical adjacent background cells into a single quad.
             // Keep selection and inverse colors beneath negative-z images.
             let mut span: Option<(Rectangle, Color)> = None;
@@ -456,6 +468,10 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         });
         draw_images(renderer, 1);
         renderer.with_layer(clip, |renderer| {
+            if accelerated {
+                grid.paint(self, renderer, origin, clip);
+                return;
+            }
             state
                 .text
                 .borrow_mut()
@@ -554,9 +570,16 @@ impl Widget<Message, Theme, Renderer> for TerminalView<'_> {
         if let Some(picker) = self.picker {
             picker.draw(renderer, grid_clip, origin, &mut images);
         }
-        #[cfg(windows)]
         if let Some(start) = start {
-            crate::smoke::performance::record_draw(start.elapsed());
+            let dt = start.elapsed();
+            if self.sampling {
+                crate::diagnostics::DRAW_US
+                    .fetch_add(dt.as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            #[cfg(windows)]
+            if self.fixture {
+                crate::smoke::performance::record_draw(dt);
+            }
         }
     }
     fn mouse_interaction(

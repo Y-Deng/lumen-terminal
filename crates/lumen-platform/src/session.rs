@@ -7,8 +7,8 @@ use std::{
     thread,
 };
 
-pub enum Output {
-    Bytes(Vec<u8>),
+pub enum Output<T = Vec<u8>> {
+    Bytes(T),
     Exit(Option<u32>),
     Error(String),
 }
@@ -41,14 +41,14 @@ impl PendingSize {
         self.0.lock().ok()?.take()
     }
 }
-pub struct Session {
+pub struct Session<T = Vec<u8>> {
     pub media_dir: Arc<tempfile::TempDir>,
     #[cfg(windows)]
     _job: crate::windows::process_job::ProcessJob,
     #[cfg(target_os = "linux")]
     process_session: Arc<crate::linux::process_session::ProcessSession>,
     pub pid: Option<u32>,
-    pub output: mpsc::Receiver<Output>,
+    pub output: mpsc::Receiver<Output<T>>,
     // Normal exit must not queue behind PTY bytes or wait for ConPTY EOF.
     pub closed: mpsc::Receiver<()>,
     input: Option<Arc<mpsc::SyncSender<Input>>>,
@@ -75,6 +75,29 @@ impl Session {
         rows: u16,
         testing: bool,
         wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, String> {
+        Self::spawn_mapped(
+            root,
+            shell,
+            cwd,
+            (cols, rows),
+            testing,
+            wake,
+            std::convert::identity,
+        )
+    }
+}
+impl<T: Send + 'static> Session<T> {
+    /// Transform reads on the existing reader thread, before notifying the GUI.
+    /// The bounded FIFO preserves protocol ordering and applies backpressure.
+    pub fn spawn_mapped(
+        root: &Path,
+        shell: &str,
+        cwd: &Path,
+        (cols, rows): (u16, u16),
+        testing: bool,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        mut prepare: impl FnMut(Vec<u8>) -> T + Send + 'static,
     ) -> Result<Self, String> {
         #[cfg(windows)]
         crate::windows::conpty_runtime::pin(root).map_err(|e| e.to_string())?;
@@ -193,7 +216,7 @@ impl Session {
                         #[cfg(not(windows))]
                         let bytes = buf[..n].to_vec();
                         if !bytes.is_empty() {
-                            if output_tx.send(Output::Bytes(bytes)).is_err() {
+                            if output_tx.send(Output::Bytes(prepare(bytes))).is_err() {
                                 break;
                             }
                             output_ready();
@@ -281,10 +304,10 @@ impl Session {
             .map_err(|e| e.to_string())
     }
 }
-fn report_exit(
+fn report_exit<T>(
     code: Option<u32>,
     drained: mpsc::Receiver<()>,
-    output: mpsc::SyncSender<Output>,
+    output: mpsc::SyncSender<Output<T>>,
     closed: mpsc::Sender<()>,
 ) {
     if code == Some(0) {
@@ -298,7 +321,7 @@ fn report_exit(
     }
 }
 
-impl Drop for Session {
+impl<T> Drop for Session<T> {
     fn drop(&mut self) {
         self.input.take();
         #[cfg(target_os = "linux")]

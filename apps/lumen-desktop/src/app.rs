@@ -28,7 +28,7 @@ use lumen_protocol::EditorNavigation;
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 pub struct Pane {
-    pub session: Option<Session>,
+    pub session: Option<Session<lumen_core::graphics::Batch>>,
     pub core: Core,
     pub error: Option<String>,
 }
@@ -636,6 +636,7 @@ mod tests {
             zoom: None,
             editor_returns: BTreeMap::new(),
             last_pty_pane: None,
+            meter: None,
             wake: wake::Wake::default(),
             pointer: Point::ORIGIN,
             drag: None,
@@ -725,6 +726,7 @@ pub struct App {
     zoom: Option<Id>,
     editor_returns: BTreeMap<Id, EditorReturn>,
     last_pty_pane: Option<Id>,
+    pub(crate) meter: Option<crate::diagnostics::Meter>,
     wake: wake::Wake,
     pointer: Point,
     drag: Option<(Id, bool, Point, Rect)>,
@@ -769,6 +771,7 @@ impl App {
             zoom: None,
             editor_returns: BTreeMap::new(),
             last_pty_pane: None,
+            meter: None,
             wake: wake::Wake::default(),
             pointer: Point::ORIGIN,
             drag: None,
@@ -798,14 +801,15 @@ impl App {
         self.next += 1;
         let id = self.next;
         let notify = self.wake.callback();
-        let (session, error) = match Session::spawn_with_wake(
+        let mut decoder = lumen_core::graphics::Decoder::default();
+        let (session, error) = match Session::spawn_mapped(
             &self.root,
             lumen_platform::DEFAULT_SHELL,
             &self.cwd,
-            100,
-            30,
+            (100, 30),
             self.testing,
             notify.clone(),
+            move |bytes| decoder.prepare(bytes),
         ) {
             Ok(s) => (Some(s), None),
             Err(e) => (None, Some(e)),
@@ -966,6 +970,8 @@ impl App {
             if let Some(s) = &p.session {
                 if let Err(e) = s.write(bytes) {
                     p.error = Some(e);
+                } else if let Some(meter) = &mut self.meter {
+                    meter.sent(id);
                 }
             }
         }
@@ -1030,6 +1036,9 @@ impl App {
                 }
             }
             Message::Tick => {
+                if let Some(meter) = &mut self.meter {
+                    meter.frame();
+                }
                 self.wake.acknowledge();
                 const PTY_CHUNKS_PER_TICK: usize = 64;
                 let mut closed = vec![];
@@ -1078,7 +1087,10 @@ impl App {
                             remaining -= 1;
                             match output {
                                 Output::Bytes(bytes) => {
-                                    for reply in pane.core.feed(&bytes) {
+                                    if let Some(meter) = &mut self.meter {
+                                        meter.output(id);
+                                    }
+                                    for reply in pane.core.apply_batch(bytes) {
                                         if let Err(e) = session.write(reply) {
                                             pane.error = Some(e);
                                         }
@@ -1406,6 +1418,23 @@ impl App {
         }
     }
     fn key(&mut self, event: keyboard::Event) -> Task<Message> {
+        if let keyboard::Event::KeyPressed {
+            key: Key::Named(Named::F12),
+            modifiers,
+            repeat,
+            ..
+        } = &event
+        {
+            if *modifiers == (keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT) {
+                if !repeat {
+                    self.meter = self
+                        .meter
+                        .is_none()
+                        .then(crate::diagnostics::Meter::default);
+                }
+                return Task::none();
+            }
+        }
         let keyboard::Event::KeyPressed {
             key,
             modifiers,
@@ -1665,7 +1694,9 @@ impl App {
                     vec![iced::time::every(Duration::from_millis(20)).map(|_| Message::Tick)];
             }
         }
-        if self.smoke.is_none() && self.needs_tick() {
+        if self.meter.is_some() {
+            subscriptions = vec![iced::window::frames().map(|_| Message::Tick)];
+        } else if self.smoke.is_none() && self.needs_tick() {
             subscriptions.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick));
         }
         if self.drag.is_some()
@@ -1792,6 +1823,20 @@ impl App {
                         .into(),
                     );
                 }
+            }
+            if let Some(meter) = &self.meter {
+                let label = if meter.label.is_empty() {
+                    "GPU   正在采样…"
+                } else {
+                    &meter.label
+                };
+                layers.push(
+                    pin(container(text(label).size(12).color(chrome::ACCENT))
+                        .padding([9, 13])
+                        .style(chrome::card))
+                    .position(Point::new((size.width - 290.).max(0.), 12.))
+                    .into(),
+                );
             }
             if self.settings_open {
                 layers.push(opaque(
@@ -2038,6 +2083,7 @@ impl App {
         };
         let focused = self.focus() == Some(id) && self.confirm.is_none() && !self.settings_open;
         let terminal = TerminalView {
+            sampling: self.meter.is_some(),
             fixture: self.testing,
             picker: self.objects.as_ref().filter(|p| focused && p.pane == id),
             id,

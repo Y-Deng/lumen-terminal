@@ -1,5 +1,6 @@
 //! Opt-in Windows probe. Runs only in --self-test. No OS key injector or remote service.
 use super::*;
+use crate::diagnostics::{GLYPH_UPLOADS, GPU_BYTES, ROW_UPLOADS};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 static DRAWS: AtomicU64 = AtomicU64::new(0);
@@ -22,7 +23,19 @@ fn summary(series: &[u64]) -> serde_json::Value {
     let mut samples = series.to_vec();
     samples.sort_unstable();
     serde_json::json!({"n": samples.len(), "medianUs": samples[samples.len()/2],
-        "p95Us": samples[samples.len()*95/100], "maxUs":samples.last()})
+        "p95Us": samples[samples.len()*95/100], "p99Us": samples[samples.len()*99/100], "maxUs":samples.last()})
+}
+fn toggle_meter(app: &mut App) {
+    use iced::keyboard::{key, Event, Key, Location, Modifiers};
+    let _ = app.update(Message::Key(Event::KeyPressed {
+        key: Key::Named(key::Named::F12),
+        modified_key: Key::Named(key::Named::F12),
+        physical_key: key::Physical::Code(key::Code::F12),
+        location: Location::Standard,
+        modifiers: Modifiers::CTRL | Modifiers::SHIFT,
+        text: None,
+        repeat: false,
+    }));
 }
 impl Smoke {
     pub(crate) fn benchmark_frames(&self) -> bool {
@@ -87,6 +100,8 @@ impl Smoke {
             }
             4 if self.since.elapsed() >= Duration::from_millis(1800) => {
                 p.idle = (DRAWS.swap(0, Relaxed), self.since.elapsed().as_millis());
+                ROW_UPLOADS.store(0, Relaxed);
+                GLYPH_UPLOADS.store(0, Relaxed);
                 DRAW_US.store(0, Relaxed);
                 self.next();
             }
@@ -102,7 +117,19 @@ impl Smoke {
                         return self.finish(app, Some(format!("only {frames} terminal draws")));
                     }
                     // Exclude the initial eight frames while caches warm up.
-                    let report = serde_json::json!({"interval":summary(&p.intervals[8..]),"draws":frames,"drawMeanUs":draw_us/frames});
+                    let uploads = ROW_UPLOADS.swap(0, Relaxed);
+                    let report = serde_json::json!({"interval":summary(&p.intervals[8..]),"draws":frames,"drawMeanUs":draw_us/frames,
+                        "rowUploads":uploads,"newGlyphs":GLYPH_UPLOADS.swap(0,Relaxed),"gridGpuBytes":GPU_BYTES.load(Relaxed)});
+                    if crate::widget::retained::enabled()
+                        && (uploads == 0 || uploads > frames * if self.stage == 5 { 5 } else { 2 })
+                    {
+                        return self.finish(
+                            app,
+                            Some(format!(
+                                "unexpected row upload count {uploads} for {frames} draws"
+                            )),
+                        );
+                    }
                     if self.stage == 5 {
                         if core.term.grid().display_offset() != 0 {
                             return self
@@ -120,7 +147,8 @@ impl Smoke {
                         )
                         .unwrap();
                         self.pass("Real wgpu scrolling and single-cell updates");
-                        return self.finish(app, None);
+                        toggle_meter(app);
+                        self.next();
                     }
                 } else if self.stage == 5 {
                     if p.intervals.len() == 60 && core.term.grid().display_offset() != 180 {
@@ -138,6 +166,21 @@ impl Smoke {
                 } else {
                     core.feed(format!("\x1b[1;1H{}", p.intervals.len() % 10).as_bytes());
                 }
+            }
+            7 if self.since.elapsed() > Duration::from_millis(800) => {
+                self.next();
+                return self.capture("meter.png");
+            }
+            8 if self.dir.join("meter.png").is_file() => {
+                if app.meter.as_ref().is_none_or(|m| !m.label.contains("FPS")) {
+                    return self.finish(app, Some("missing diagnostics".into()));
+                }
+                toggle_meter(app);
+                if app.meter.is_some() {
+                    return self.finish(app, Some("diagnostics did not close".into()));
+                }
+                self.pass("Captured the diagnostics layer after Ctrl+Shift+F12");
+                return self.finish(app, None);
             }
             _ => {}
         }

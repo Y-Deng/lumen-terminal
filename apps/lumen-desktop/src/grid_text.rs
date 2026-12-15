@@ -46,7 +46,7 @@ pub(super) struct Cache {
     budget: usize,
 }
 
-fn reference(system: &mut FontSystem, font: Font, c: char) -> Option<Reference> {
+pub(super) fn reference(system: &mut FontSystem, font: Font, c: char) -> Option<Reference> {
     let mut buffer = Buffer::new_empty(Metrics::new(FONT_SIZE, CELL_H));
     buffer.set_text(
         system,

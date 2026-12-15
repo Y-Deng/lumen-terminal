@@ -13,6 +13,8 @@ lumen-core.workspace = true
 lumen-media.workspace = true
 lumen-platform.workspace = true
 iced.workspace = true
+iced_wgpu = { version = "=0.14.0", default-features = false }
+bytemuck = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["sync", "time"] }
 alacritty_terminal.workspace = true
 serde.workspace = true
