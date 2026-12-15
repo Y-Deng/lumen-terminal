@@ -36,16 +36,39 @@ fn main() {
             return Err("Network paths are not supported".into());
         }
         let media = lumen_media::media::decode(&path, page)?;
-        let id = lumen_media::media::save_cache(&root, &media)?;
-        Ok(serde_json::json!({"id":id,"info":media.info}))
+        let mut value = save(&root, &media, "")?;
+        if value.get("id").is_some() {
+            value["info"] = serde_json::to_value(media.info).map_err(|e| e.to_string())?;
+        }
+        Ok(value)
     })();
     match result {
-        Ok(value) => println!("{value}"),
+        Ok(value) => {
+            println!("{value}");
+            if value.get("error").is_some() {
+                std::process::exit(1);
+            }
+        }
         Err(error) => {
             println!("{}", serde_json::json!({"error":error}));
             std::process::exit(1);
         }
     }
+}
+
+fn save(
+    root: &std::path::Path,
+    media: &lumen_media::media::Media,
+    owner: &str,
+) -> Result<serde_json::Value, String> {
+    use lumen_media::media::{store_preview, CacheWrite};
+    Ok(match store_preview(root, media, owner)? {
+        CacheWrite::Stored { id, bytes } => serde_json::json!({"id":id,"bytes":bytes}),
+        CacheWrite::Full { required, deficit } => serde_json::json!({
+            "error":"Preview disk budget reached",
+            "cache_required":required, "cache_deficit":deficit
+        }),
+    })
 }
 
 fn render_math(root: &std::path::Path, input: &[u8]) -> Result<serde_json::Value, String> {
@@ -97,10 +120,13 @@ fn render_math(root: &std::path::Path, input: &[u8]) -> Result<serde_json::Value
                 };
                 let size = rgba.dimensions();
                 let media = lumen_media::media::single(rgba, size, 1, 1);
-                let id = lumen_media::media::save_owned_cache(root, &media, &owner)?;
-                Ok::<_, String>(
-                    serde_json::json!({"id":id,"width":size.0,"height":size.1,"baseline":baseline}),
-                )
+                let mut value = save(root, &media, &owner)?;
+                if value.get("id").is_some() {
+                    value["width"] = size.0.into();
+                    value["height"] = size.1.into();
+                    value["baseline"] = serde_json::json!(baseline);
+                }
+                Ok::<_, String>(value)
             })();
             result.unwrap_or_else(|error| serde_json::json!({"error":error}))
         })

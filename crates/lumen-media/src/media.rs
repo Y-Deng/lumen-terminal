@@ -122,6 +122,33 @@ pub fn save_cache(root: &Path, media: &Media) -> Result<String, String> {
     save_owned_cache(root, media, "")
 }
 pub fn save_owned_cache(root: &Path, media: &Media, owner: &str) -> Result<String, String> {
+    store_preview(root, media, owner)?.into_id()
+}
+
+pub enum CacheWrite {
+    Stored { id: String, bytes: u64 },
+    Full { required: u64, deficit: u64 },
+}
+
+impl CacheWrite {
+    fn into_id(self) -> Result<String, String> {
+        match self {
+            Self::Stored { id, .. } => Ok(id),
+            Self::Full { .. } => Err("Preview disk budget reached".into()),
+        }
+    }
+}
+
+fn cache_limit(value: Option<&str>) -> u64 {
+    value
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|mib| (16..=2048).contains(mib))
+        .unwrap_or(256)
+        * 1024
+        * 1024
+}
+
+pub fn store_preview(root: &Path, media: &Media, owner: &str) -> Result<CacheWrite, String> {
     if !owner.is_empty() && (owner.len() != 16 || !owner.bytes().all(|b| b.is_ascii_hexdigit())) {
         return Err("Invalid cache owner".into());
     }
@@ -130,7 +157,7 @@ pub fn save_owned_cache(root: &Path, media: &Media, owner: &str) -> Result<Strin
 
 pub fn transfer(root: &Path, rgba: image::RgbaImage) -> Result<String, String> {
     let dimensions = rgba.dimensions();
-    save_with_prefix(root, &single(rgba, dimensions, 1, 1), "asset-show-")
+    save_with_prefix(root, &single(rgba, dimensions, 1, 1), "asset-show-")?.into_id()
 }
 
 pub fn take_transfer(root: &Path, id: &str) -> Result<Media, String> {
@@ -151,25 +178,53 @@ pub fn take_transfer(root: &Path, id: &str) -> Result<Media, String> {
     Ok(media)
 }
 
-fn save_with_prefix(root: &Path, media: &Media, prefix: &str) -> Result<String, String> {
-    // A per-session directory is created by the GUI, never by a terminal escape.
-    let mut size = 0;
-    for e in std::fs::read_dir(root).map_err(error)? {
-        let e = e.map_err(error)?;
-        if e.file_name().to_string_lossy().ends_with(".lmp") {
-            size += e.metadata().map_err(error)?.len();
-        }
-    }
-    let bytes = media.pixels.iter().map(Vec::len).sum::<usize>();
-    if size + bytes as u64 > 256 * 1024 * 1024 {
-        return Err("Preview disk budget reached; close unused image buffers".into());
+fn save_with_prefix(root: &Path, media: &Media, prefix: &str) -> Result<CacheWrite, String> {
+    let limit = cache_limit(std::env::var("LUMEN_PREVIEW_CACHE_MIB").ok().as_deref());
+    write_bounded(root, media, prefix, limit)
+}
+
+fn write_bounded(
+    root: &Path,
+    media: &Media,
+    prefix: &str,
+    limit: u64,
+) -> Result<CacheWrite, String> {
+    let json = serde_json::to_vec(&media.info).map_err(error)?;
+    let bytes =
+        (MAGIC.len() + 4 + json.len() + media.pixels.iter().map(Vec::len).sum::<usize>()) as u64;
+    if bytes > limit {
+        return Ok(CacheWrite::Full {
+            required: bytes,
+            deficit: bytes - limit,
+        });
     }
     let mut file = tempfile::Builder::new()
         .prefix(prefix)
         .suffix(".lmp")
         .tempfile_in(root)
         .map_err(error)?;
-    let json = serde_json::to_vec(&media.info).map_err(error)?;
+    // Reserve our exact length before counting concurrent image and math writes.
+    // The ID is not published until all pixels are written. Drop rolls back a refusal.
+    file.as_file().set_len(bytes).map_err(error)?;
+    let mut size = bytes;
+    for e in std::fs::read_dir(root).map_err(error)? {
+        let e = e.map_err(error)?;
+        if e.file_name().to_string_lossy().ends_with(".lmp")
+            && Some(e.file_name().as_os_str()) != file.path().file_name()
+        {
+            match e.metadata() {
+                Ok(meta) => size = size.saturating_add(meta.len()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(error(err)),
+            }
+        }
+    }
+    if size > limit {
+        return Ok(CacheWrite::Full {
+            required: bytes,
+            deficit: size - limit,
+        });
+    }
     file.write_all(MAGIC).map_err(error)?;
     file.write_all(&(json.len() as u32).to_le_bytes())
         .map_err(error)?;
@@ -179,7 +234,10 @@ fn save_with_prefix(root: &Path, media: &Media, prefix: &str) -> Result<String, 
     }
     file.flush().map_err(error)?;
     let (_, path) = file.keep().map_err(error)?;
-    Ok(path.file_name().unwrap().to_string_lossy().into_owned())
+    Ok(CacheWrite::Stored {
+        id: path.file_name().unwrap().to_string_lossy().into_owned(),
+        bytes,
+    })
 }
 fn resize(rgba: image::RgbaImage, edge: u32) -> image::RgbaImage {
     if rgba.width() <= edge && rgba.height() <= edge {
@@ -366,4 +424,46 @@ fn gif_plays(bytes: &[u8]) -> u32 {
         }
     }
     1
+}
+
+#[cfg(test)]
+mod disk_budget_tests {
+    use super::*;
+
+    #[test]
+    fn limits_are_bounded_and_invalid_settings_revert_to_default() {
+        for value in [
+            None,
+            Some("15"),
+            Some("2049"),
+            Some("12.5"),
+            Some("invalid"),
+        ] {
+            assert_eq!(cache_limit(value), 256 << 20);
+        }
+        assert_eq!(cache_limit(Some("16")), 16 << 20);
+        assert_eq!(cache_limit(Some("2048")), 2048 << 20);
+    }
+
+    #[test]
+    fn includes_headers_and_refused_write_leaves_other_files_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let media = single(image::RgbaImage::new(4, 5), (4, 5), 1, 1);
+        let size = 80 + 12 + serde_json::to_vec(&media.info).unwrap().len() as u64;
+        let CacheWrite::Stored { id, bytes } = write_bounded(root, &media, "asset-", size).unwrap()
+        else {
+            panic!("exact fit refused");
+        };
+        assert_eq!(bytes, size);
+        assert_eq!(std::fs::metadata(root.join(&id)).unwrap().len(), size);
+        let CacheWrite::Full { required, deficit } =
+            write_bounded(root, &media, "asset-", 2 * size - 1).unwrap()
+        else {
+            panic!("header overflow accepted");
+        };
+        assert_eq!((required, deficit), (size, 1));
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 1);
+        assert!(read_cache(root, &id).is_ok());
+    }
 }

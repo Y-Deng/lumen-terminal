@@ -40,7 +40,7 @@ end
 local function unlink(entry)
   if entry and entry.result and vim.env.LUMEN_MEDIA_DIR then
     local id = entry.result.id
-    if id and id:match("^asset%-%w+%.lmp$") then uv.fs_unlink(vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR,id)) end
+    if id and id:match("^asset%-%w+%.lmp$") then return uv.fs_unlink(vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR,id)) end
   end
 end
 local function cache_key(path, page)
@@ -49,13 +49,13 @@ end
 local function keep(key)
   if next_visible then next_visible[key] = true end
 end
-local function trim()
-  local inactive, bytes = 0, 0
+local function trim(required)
+  local inactive, bytes, freed = 0, 0, 0
   for _,key in ipairs(order) do
     if not visible[key] then inactive = inactive + 1; bytes = bytes + (cache[key].bytes or 0) end
   end
   local index = 1
-  while inactive > MAX_INACTIVE or bytes > MAX_INACTIVE_BYTES do
+  while inactive > 0 and (inactive > MAX_INACTIVE or bytes > MAX_INACTIVE_BYTES or freed < (required or 0)) do
     local key = order[index]
     if visible[key] then index = index + 1
     else
@@ -66,18 +66,30 @@ local function trim()
           v.display=nil; v.display_page=nil
         end
       end
-      unlink(entry)
+      if unlink(entry) then freed = freed + entry.bytes end
       cache[key] = nil
       inactive = inactive - 1
       bytes = bytes - (entry.bytes or 0)
     end
   end
+  return freed
 end
+M.reclaim = trim
 function M.begin_view()
   next_visible = {}
 end
 function M.finish_view(committed)
-  if committed then visible = next_visible; trim() end
+  if committed then
+    visible = next_visible
+    for i=#order,1,-1 do
+      local key = order[i]
+      if not visible[key] and cache[key].quota then
+        cache[key] = nil
+        table.remove(order,i)
+      end
+    end
+    trim()
+  end
   next_visible = nil
 end
 local function invalidate(real)
@@ -133,13 +145,18 @@ local function status(real, page, entry)
     end
   end
 end
-function M.load(path, directory, page)
+function M.load(path, directory, page, retried)
   local real, err = M.resolve(path, directory)
   if not real then return nil, err end
   check_revision(real)
   local key = cache_key(real, page)
   keep(key)
-  if cache[key] then status(real,page or 1,cache[key]); return cache[key].result, cache[key].error end
+  if cache[key] then
+    for i, old in ipairs(order) do
+      if old == key then table.remove(order, i); order[#order+1] = key; break end
+    end
+    status(real,page or 1,cache[key]); return cache[key].result, cache[key].error
+  end
   if worker then status(real,page or 1,{});return nil, "Loading preview..." end
   local cache_root = vim.env.LUMEN_MEDIA_DIR
   if not cache_root then status(real,page or 1,{error="Run Neovim inside Lumen Iced"}); return nil, "Run Neovim inside Lumen Iced" end
@@ -155,11 +172,24 @@ function M.load(path, directory, page)
       local ok, decoded = pcall(vim.json.decode, result.stdout or "")
       if ok and decoded and decoded.id and decoded.id:match("^asset%-%w+%.lmp$") and decoded.info and result.code == 0 then
         entry.result = decoded
-        local stat = uv.fs_stat(vim.fs.joinpath(cache_root, decoded.id))
-        entry.bytes = stat and stat.size or 0
+        entry.bytes = decoded.bytes or (uv.fs_stat(vim.fs.joinpath(cache_root, decoded.id)) or {}).size or 0
       else entry.error = ok and decoded and decoded.error or "Preview decoder failed or timed out" end
       if closing or request_epoch ~= epoch then unlink(entry); return end
       if check_revision(real) then unlink(entry);changed();return end
+      if ok and decoded and decoded.cache_deficit then
+        if not retried and visible[key] then
+          local needed = decoded.cache_deficit
+          local freed = trim(needed)
+          if freed < needed and M.reclaim_math then freed = freed + M.reclaim_math(needed-freed) end
+          if freed > 0 then
+            cache[key] = nil
+            M.load(real, nil, page, true)
+            return
+          end
+        end
+        entry.quota = true
+        entry.error = "预览缓存空间不足，可用 :LumenCache 调整"
+      end
       order[#order+1] = key
       status(real,page or 1,entry)
       trim()

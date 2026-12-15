@@ -3,6 +3,8 @@
 local M = {}
 local media = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "media.lua"))
 local math_renderer = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "math.lua"))
+media.reclaim_math = math_renderer.reclaim
+math_renderer.reclaim_media = media.reclaim
 local window_layout = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "windows.lua"))
 local tex = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "tex.lua"))
 local tikz = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "tikz.lua"))
@@ -254,7 +256,7 @@ local function mark_positions(buf)
   return out
 end
 
-local function blocks_for(buf, ranges, foreground, limit, requests)
+local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
   local tick = vim.api.nvim_buf_get_changedtick(buf)
   local name, filetype = vim.api.nvim_buf_get_name(buf), vim.bo[buf].filetype
   local viewer = media.viewer(buf)
@@ -281,9 +283,16 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
     state.buffers[buf] = cached
   end
   local function visible(block)
+    local near = false
     for _, range in ipairs(ranges) do
       local last = block.last + (block.kind == "image" and 1 or 0)
       if last >= range[1] and block.first <= range[2] then return true end
+      local span = range[2]-range[1]+1
+      if last >= range[1]-span and block.first <= range[2]+span then near = true end
+    end
+    if near and block.kind == "math" and block.source and not block.error then
+      math_renderer.mark_near(nearby, block.source, foreground,
+        block.inline == true and not M.expanded_math(block.source), block.format)
     end
     return false
   end
@@ -336,11 +345,12 @@ local function blocks_for(buf, ranges, foreground, limit, requests)
       elseif block.kind == "math" then
         local compact = block.inline == true and not M.expanded_math(block.source)
         local result = math_renderer.get(block.source, foreground, compact,block.format)
-        if result and result.error then problem(block,result.error)
+        if result and result.error and not result.quota then problem(block,result.error)
         elseif selected >= limit then problem(block,"Visible preview limit (256). Scroll or narrow the visible region.")
         else
         selected=selected+1
         requests[#requests+1] = {source=block.source,foreground=foreground,compact=compact,format=block.format}
+        if result and result.quota and result.error then problem(block,result.error) end
         if result and result.id and not is_editing then
           block.asset = result.id
           block.raster_scale = block.format=="table" and 1 or math_renderer.scale
@@ -467,14 +477,14 @@ local function update()
     local geometry=table.concat(widths,":")
     if #widths>0 and cached.geometry~=geometry then cached.geometry=geometry;cached.signature=nil end
   end
-  local prepared_buffers, remaining, math_requests = {}, MAX_ITEMS, {}
+  local prepared_buffers, remaining, math_requests, nearby = {}, MAX_ITEMS, {}, {}
   for _, win in ipairs(wins) do
     local buf = vim.api.nvim_win_get_buf(win)
     if vim.bo[buf].buftype == "" or media.viewer(buf) then
       local blocks = prepared_buffers[buf]
       if not blocks then
         local selected
-        blocks, selected = blocks_for(buf,ranges[buf],foreground,remaining,math_requests)
+        blocks, selected = blocks_for(buf,ranges[buf],foreground,remaining,math_requests,nearby)
         prepared_buffers[buf] = blocks; remaining = remaining-selected
       end
       local has_inline = false
@@ -493,7 +503,7 @@ local function update()
     end
   end
   -- One combined request set pins every visible buffer's assets during eviction.
-  math_renderer.prepare(math_requests, M.refresh)
+  math_renderer.prepare(math_requests, M.refresh, nearby)
   for buf in pairs(state.buffers) do if not visible_buffers[buf] then
     if vim.api.nvim_buf_is_valid(buf) then
       vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1); vim.api.nvim_buf_clear_namespace(buf,row_ns,0,-1)
@@ -641,6 +651,7 @@ end
 
 function M.disable()
   state.enabled = false
+  math_renderer.prepare({}, nil)
   media.begin_view()
   media.finish_view(true)
   restore_windows()
@@ -720,6 +731,20 @@ function M.setup(opts)
     options.inline_rows = rows; clear_marks(); state.buffers = {}; M.refresh()
   end, { nargs = 1, force = true })
   vim.api.nvim_create_user_command("LumenToggle", function() if state.enabled then M.disable() else state.enabled = true; M.refresh() end end, { force = true })
+  vim.api.nvim_create_user_command("LumenCache", function(args)
+    if args.args ~= "" then
+      local n = args.args:match("^%d+$") and tonumber(args.args)
+      if not n or n < 16 or n > 2048 then
+        vim.notify("用法  :LumenCache 16–2048（MiB）", vim.log.levels.WARN)
+        return
+      end
+      vim.env.LUMEN_PREVIEW_CACHE_MIB = tostring(n)
+      vim.cmd.LumenRefresh()
+    end
+    local bytes, count = math_renderer.stats()
+    vim.notify(("Lumen 预览上限 %d MiB · 公式与排版缓存 %.1f MiB（%d 项）"):format(
+      math_renderer.limit(), bytes/1048576, count))
+  end, { nargs = "?", force = true })
   vim.api.nvim_create_user_command("LumenRefresh", function()
     media.reset()
     tikz.reset()

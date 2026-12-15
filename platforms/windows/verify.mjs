@@ -63,6 +63,8 @@ if(!layout.includes('PASS: prerendered compact slots'))throw Error('Lua layout v
 if(!layout.includes('PASS: text-only edits retain marks; identical buffer replacement repairs invalid ranges'))throw Error('Incremental layout regression verification missing');
 const dense=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_dense.lua'],{LUMEN_HOME:runtime});
 if(!dense.includes('PASS: 256 formulas'))throw Error('Dense math/diagnostic verification missing');
+const previewCache=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_cache.lua'],{LUMEN_HOME:runtime,LUMEN_IMAGE_FIXTURES:evidence});
+if(!previewCache.includes('PASS: preview cache bytes'))throw Error('Preview cache pressure verification missing');
 const images=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_images.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
 const splitMedia=run(join(runtime,'nvim/bin/nvim.exe'),['--headless','-u','NONE','-n','-i','NONE','-l','tests/neovim/nvim_media_splits.lua'],{LUMEN_IMAGE_FIXTURES:evidence,LUMEN_HOME:runtime});
 if(!splitMedia.includes('PASS: nine visible images across splits'))throw Error('Split media cache regression failed');
@@ -92,6 +94,7 @@ if(process.env.LUMEN_OPENCODE_TEST_SESSION||process.env.LUMEN_NATIVE_TEST_DIR)
   throw Error('Retired OpenCode API client tests are in macos-dev-base-2026-12-01:legacy/opencode-api; use Lcode TUI acceptance');
 const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,sparseLineHeight:true,errorRecovery:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};
 summary.mediaSplitCache=true;
+summary.previewCachePressure=true;
 if(process.env.LUMEN_CLARITY_EVIDENCE){
   const dir=resolve(process.env.LUMEN_CLARITY_EVIDENCE);
   const clarity=JSON.parse(await readFile(join(dir,'result.json'),'utf8'));
@@ -191,5 +194,5 @@ if(process.env.LUMEN_OBJECT_EVIDENCE) {
   summary.sdkCheck=objects.passed.some(p=>p.startsWith('Python SDK')) && objects.passed.some(p=>p.startsWith('C++17 SDK')) && objects.passed.some(p=>p.startsWith('ArrowRight'));
 }
 await writeFile(join(evidence,'verification.json'),JSON.stringify(summary,null,2));
-await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+sparseLayout+'\n'+position+'\n'+dense+'\n'+images+'\n'+splitMedia+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);
+await writeFile(join(evidence,'verification.log'),unit+'\n'+clippy+'\n'+exitLatency+'\n'+lua+'\n'+layout+'\n'+sparseLayout+'\n'+position+'\n'+dense+'\n'+previewCache+'\n'+images+'\n'+splitMedia+'\n'+rich+'\n'+pdf+'\n'+imageOnly+'\n'+mathSize+'\n'+lazy+'\n'+opencode);
 console.log(JSON.stringify(summary,null,2));

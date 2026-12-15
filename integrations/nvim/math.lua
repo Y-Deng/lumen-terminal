@@ -2,7 +2,9 @@
 -- Lumen receives bounded private raster IDs, never LaTeX to interpret (protocol v3).
 local M = { generation = 0 }
 local display = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)), 'metrics.lua'))
-local cache, order, worker, epoch, callback = {}, {}, nil, 0, nil
+local cache, worker, epoch, callback = {}, nil, 0, nil
+local visible, nearby, tick, count, bytes = {}, {}, 0, 0, 0
+local MiB = 1024 * 1024
 local next_slot = 0
 local CACHE_LIMIT, SLOT_COUNT, SLOT_BASE = 384, 480, 0xf0000
 local owner = vim.fn.sha256(tostring(vim.uv.hrtime())..":"..vim.fn.getpid()..":"..tostring({})):sub(1,16)
@@ -20,35 +22,101 @@ function M.sync_font()
   if M.font==font then return false end
   M.reset();M.font=font;return true
 end
+local function owned(id)
+  return type(id) == "string" and id:match("^asset%-"..owner.."%w+%.lmp$")
+end
 local function unlink(entry)
-  if entry and entry.id and vim.env.LUMEN_MEDIA_DIR then
-    vim.uv.fs_unlink(vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR, entry.id))
-  end
+  if not entry.id then return true end
+  if not owned(entry.id) or not vim.env.LUMEN_MEDIA_DIR then return false end
+  local ok, _, code = vim.uv.fs_unlink(vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR, entry.id))
+  return ok or code == "ENOENT"
 end
 function M.get(source, foreground, compact,format) return cache[key(source, foreground, compact,format)] end
-function M.prepare(requests, changed)
-  callback = changed
+function M.mark_near(set, source, foreground, compact, format)
+  set[key(source, foreground, compact, format)] = true
+end
+function M.limit()
+  local env = vim.env.LUMEN_PREVIEW_CACHE_MIB or ""
+  local n = env:match("^%+?%d+$") and tonumber(env)
+  return n and n >= 16 and n <= 2048 and n or 256
+end
+function M.stats() return bytes, count end
+
+-- Leave a quarter of the quota for PDFs, images and the next batch. Visible
+-- assets may borrow this headroom. Only sort candidates when under pressure.
+function M.reclaim(required, slots)
+  local soft = M.limit() * MiB * 0.75
+  local capacity = CACHE_LIMIT - (slots or 0)
+  local freed = 0
+  local function enough()
+    return count <= capacity and bytes <= soft and freed >= required
+  end
+  if enough() then return 0 end
+  local candidates = {}
+  for k, entry in pairs(cache) do
+    if not visible[k] and not entry.pending then candidates[#candidates+1] = k end
+  end
+  table.sort(candidates, function(a,b)
+    if nearby[a] ~= nearby[b] then return not nearby[a] end
+    return cache[a].used < cache[b].used
+  end)
+  for _, k in ipairs(candidates) do
+    local entry = cache[k]
+    if (entry.bytes or count > capacity) and unlink(entry) then
+      local size = entry.bytes or 0
+      cache[k], count, bytes, freed = nil, count-1, bytes-size, freed+size
+      if enough() then break end
+    end
+  end
+  return freed
+end
+
+function M.prepare(requests, changed, near)
+  callback, nearby = changed, near or {}
+  -- A worker may span several scrolls. Its completion must honor the newest
+  -- combined viewport, including other splits, even if it started elsewhere.
+  local previous = visible
+  visible = {}
+  for _, r in ipairs(requests) do
+    local k = key(r.source, r.foreground, r.compact, r.format)
+    visible[k] = true
+    if cache[k] then tick = tick+1; cache[k].used = tick end
+  end
+  local released = false
+  for k in pairs(previous) do
+    if not visible[k] and cache[k] and cache[k].id then released = true end
+    if not visible[k] and cache[k] and cache[k].quota then
+      cache[k], count = nil, count-1
+    end
+  end
+  if released then
+    for k in pairs(visible) do
+      if cache[k] and cache[k].quota and not cache[k].retry then
+        cache[k], count = nil, count-1
+      end
+    end
+  end
   if worker then return end
   local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media" .. (vim.fn.has("win32") == 1 and ".exe" or ""))
   local unavailable = not vim.env.LUMEN_MEDIA_DIR and "Missing private media directory"
     or (vim.fn.executable(helper) == 0 and "Bundled math renderer is missing")
-  local batch, keys, wanted, bytes, changed_error = {}, {}, {}, 0, false
-  for _, r in ipairs(requests) do wanted[key(r.source, r.foreground, r.compact,r.format)] = true end
+  local batch, keys, input_bytes, changed_error = {}, {}, 0, false
+  local missing = 0
+  for k in pairs(visible) do if not cache[k] then missing = missing+1 end end
+  M.reclaim(0, math.min(missing, 24))
   for _, r in ipairs(requests) do
     local k = key(r.source, r.foreground, r.compact,r.format)
-    if not cache[k] and #batch < 24 and bytes + #r.source < 90000 then
-      -- Evict only entries not used by this visible frame. Never churn a visible asset.
-      while #order >= CACHE_LIMIT do
-        local victim
-        for n, old in ipairs(order) do if not wanted[old] then victim = n; break end end
-        if not victim then break end
-        local old = table.remove(order, victim); unlink(cache[old]); cache[old] = nil
-      end
-      if #order < CACHE_LIMIT then
-        cache[k] = unavailable and {error=unavailable} or {}
-        order[#order+1] = k
-        if unavailable then changed_error=true
-        else keys[#keys+1] = k; local request=vim.tbl_extend('force',r,{font=M.font});batch[#batch+1] = request; bytes=bytes+#r.source end
+    local entry = cache[k]
+    if (not entry and count < CACHE_LIMIT or entry and entry.retry)
+        and #batch < 24 and input_bytes + #r.source < 90000 then
+      if not entry then count = count+1 end
+      tick = tick+1
+      cache[k] = {used=tick, pending=not unavailable, error=unavailable, retried=entry and entry.retry}
+      if unavailable then changed_error=true
+      else
+        keys[#keys+1] = k
+        batch[#batch+1] = vim.tbl_extend('force',r,{font=M.font})
+        input_bytes = input_bytes+#r.source
       end
     end
   end
@@ -60,24 +128,47 @@ function M.prepare(requests, changed)
       local ok, decoded = pcall(vim.json.decode, result.stdout or "")
       local results = ok and decoded and decoded.results or {}
       if request_epoch ~= epoch then
-        for _, r in ipairs(results) do if type(r.id) == "string" and r.id:match("^asset%-%w+%.lmp$") then unlink(r) end end
+        for _, r in ipairs(results) do unlink(r) end
         return
       end
       worker = nil
+      local quota, required, free = {}, 0, nil
+      local limit = M.limit() * MiB
       for n, k in ipairs(keys) do
-        local r = results[n]
-        if result.code == 0 and r and type(r.id) == "string" and r.id:match("^asset%-%w+%.lmp$")
+        local r, entry = results[n], cache[k]
+        entry.pending = nil
+        if result.code == 0 and r and owned(r.id) and type(r.bytes) == "number" and r.bytes > 0
           and type(r.width) == "number" and type(r.height) == "number" and r.width > 0 and r.height > 0 then
-          -- A slot is a 128-character private-use range. Each character encodes
-          -- its horizontal pixel slice; wraps and horizontal scrolling remain exact.
           local used = {}; for _, e in pairs(cache) do if e.anchor then used[e.anchor] = true end end
           for _ = 1, SLOT_COUNT do
             local anchor = SLOT_BASE + next_slot * 128; next_slot = (next_slot+1)%SLOT_COUNT
             if not used[anchor] then r.anchor = anchor; break end
           end
-          if r.anchor then cache[k] = r
-          else unlink(r); cache[k]={error="Inline placement capacity exceeded"} end
-        else cache[k] = {error=r and r.error or "Math renderer failed or timed out"} end
+          if r.anchor then
+            r.used, cache[k], bytes = entry.used, r, bytes+r.bytes
+            if free then free = free-r.bytes end
+          else unlink(r); entry.error="Inline placement capacity exceeded" end
+        elseif r and r.cache_required and r.cache_deficit then
+          entry.quota = true
+          entry.error = ("预览缓存空间不足（上限 %d MiB），可用 :LumenCache 调整"):format(M.limit())
+          if not visible[k] then cache[k], count = nil, count-1
+          elseif not entry.retried and r.cache_required <= limit then
+            quota[#quota+1] = entry
+            required = required + r.cache_required
+            -- Failed requests all refer to the same shared free space.
+            free = r.cache_required - r.cache_deficit
+          end
+        else
+          if r then unlink(r) end
+          entry.error = r and r.error or "Math renderer failed or timed out"
+        end
+      end
+      local needed = math.min(limit,required) - (free or 0)
+      local freed = M.reclaim(needed)
+      if freed < needed and M.reclaim_media then freed = freed+M.reclaim_media(needed-freed) end
+      if freed > 0 then
+        -- A single retry through the normal refresh path, only for failures.
+        for _, entry in ipairs(quota) do entry.retry, entry.error = true, nil end
       end
       M.generation = M.generation+1
       if callback then callback() end
@@ -133,6 +224,7 @@ function M.reset()
       if kind == "file" and name:match("^asset%-"..owner.."%w+%.lmp$") then vim.uv.fs_unlink(vim.fs.joinpath(dir,name)) end
     end
   end
-  cache = {}; order = {}; M.generation = M.generation+1
+  cache, visible, nearby, count, bytes = {}, {}, {}, 0, 0
+  M.generation = M.generation+1
 end
 return M
