@@ -21,6 +21,25 @@
 --   },
 -- }
 
+local math_filetypes = { tex = true, plaintex = true, latex = true, markdown = true }
+
+local function math_exit(line, col)
+  -- Only inspect the current line, and ignore escaped dollars and backslashes.
+  local before = line:sub(1, col - 1):gsub("\\[\\$]", " ")
+  if before:sub(-1) == "\\" then return end
+  local opening
+  for delimiter in before:gmatch("%$%$?") do
+    if not opening then
+      opening = delimiter
+    elseif opening == delimiter then
+      opening = nil
+    end
+  end
+  if opening and line:sub(col, col + #opening - 1) == opening then
+    return vim.keycode("<C-g>U<Right>"):rep(#opening)
+  end
+end
+
 return {
   {
     "saghen/blink.cmp",
@@ -34,10 +53,16 @@ return {
             return cmp.select_next()
           end
 
-          -- 2. 如果补全菜单没有打开，再判断是否需要跳出括号/引号
+          -- 2. 菜单关闭后，检查是否需要跳出公式、括号或引号
           local col = vim.fn.col(".")
           local line = vim.fn.getline(".")
           local next_char = line:sub(col, col)
+
+          if next_char == "$" and math_filetypes[vim.bo.filetype] and vim.bo.buftype == ""
+            and vim.fn.mode() == "i" and vim.fn.pumvisible() == 0 then
+            local jump = math_exit(line, col)
+            if jump then return jump end
+          end
 
           if next_char:match("[%]%)}>'\"`;]") then
             vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Right>", true, false, true), "n", false)
