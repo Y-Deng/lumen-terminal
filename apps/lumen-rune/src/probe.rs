@@ -1,0 +1,294 @@
+//! Opt-in Windows acceptance run. Match the dev.22 Iced workload in
+//! apps/lumen-desktop/src/acceptance/performance.rs. Never run on the user's shell.
+use super::*;
+use alacritty_terminal::grid::Scroll;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub(super) struct Probe {
+    stage: u8,
+    since: Option<Instant>,
+    sent: Option<Instant>,
+    frame: u64,
+    echo: Vec<u64>,
+    intervals: Vec<u64>,
+    scroll: Value,
+    idle: u64,
+}
+
+fn summary(series: &[u64]) -> Value {
+    let mut a = series.to_vec();
+    a.sort_unstable();
+    json!({"n":a.len(),"medianUs":a[a.len()/2],"p95Us":a[a.len()*95/100],
+        "p99Us":a[a.len()*99/100],"maxUs":a.last()})
+}
+fn capture(tx: &mut Tx, file: &'static str) {
+    tx.capture_subtree("screen", move |s: &mut State, result, _| {
+        match result.and_then(|pixels| pixels.to_png().map_err(|e| e.to_string())) {
+            Ok(bytes) => fs::write(s.conf.cwd.join(file), bytes).unwrap(),
+            Err(err) => {
+                let _ = fs::write(s.conf.cwd.join("capture-error.txt"), err);
+            }
+        }
+    });
+}
+fn hotkey(s: &mut State, tx: &mut Tx, k: Key, ctrl: bool, shift: bool, alt: bool) {
+    let mut mods = rune::Mods::NONE;
+    mods.ctrl = ctrl;
+    mods.cmd = ctrl;
+    mods.shift = shift;
+    mods.alt = alt;
+    on_key(s, &KeyEvent { key: k, mods }, tx);
+}
+fn alt(s: &mut State, tx: &mut Tx, k: &str) {
+    hotkey(s, tx, Key::Text(k.into()), false, false, true)
+}
+impl Probe {
+    fn next(&mut self) {
+        self.since = Some(Instant::now());
+        self.stage += 1;
+    }
+    pub fn step(&mut self, s: &mut State, tx: &mut Tx) -> bool {
+        let age = self.since.get_or_insert_with(Instant::now).elapsed();
+        let d = s.conf.cwd.clone();
+        if age > Duration::from_secs(23) {
+            let msg = format!(
+                "stalled stage {}: {}",
+                self.stage,
+                s.active().unwrap().core.plain_text()
+            );
+            fs::write(d.join("failure.txt"), msg).unwrap();
+            tx.quit();
+            return false;
+        }
+        let draws = s.draws.get();
+        let scale = s.scale;
+        let t = s.active().unwrap();
+        let ms = age.as_millis();
+        match self.stage {
+            0 if ms >= 1100 && t.core.plain_text().contains('>') => {
+                self.sent = Some(Instant::now());
+                t.send(vec![b'x']);
+                self.next();
+            }
+            1 if t
+                .core
+                .plain_text()
+                .contains(&"x".repeat(self.echo.len() + 1)) =>
+            {
+                self.echo
+                    .push(self.sent.unwrap().elapsed().as_micros() as u64);
+                if self.echo.len() < 40 {
+                    self.sent = Some(Instant::now());
+                    t.send(vec![b'x']);
+                } else {
+                    self.next();
+                }
+            }
+            2 if ms >= 300 => {
+                let mut payload = String::from("\x1b[?25l\x1b[2J\x1b[H");
+                let n = t.core.cols.saturating_sub(15) as usize / 10;
+                let body = "Lumen abc ".repeat(n);
+                for i in 0..500 {
+                    payload.push_str(&format!("\x1b[48;2;35;39;54m{i:04} \x1b[38;2;181;204;235m{body} \x1b[1m中文e\u{301}\x1b[0m\r\n"));
+                }
+                t.core.feed(payload.as_bytes());
+                self.next();
+            }
+            3 if ms >= 250 => {
+                capture(tx, "grid.png");
+                self.next();
+            }
+            4 if ms >= 300 && d.join("grid.png").exists() => {
+                self.idle = draws;
+                self.next();
+            }
+            5 if ms >= 1800 => {
+                self.idle = draws - self.idle;
+                self.sent = None;
+                self.next();
+            }
+            6 | 7 => {
+                // Never count two polls of the same commit as separate draws.
+                tx.wake_after(Duration::ZERO);
+                if self.frame == draws {
+                    return false;
+                }
+                self.frame = draws;
+                let now = Instant::now();
+                if let Some(previous) = self.sent.replace(now) {
+                    self.intervals.push((now - previous).as_micros() as u64);
+                }
+                let n = self.intervals.len();
+                if n == 120 {
+                    let report = json!({"interval":summary(&self.intervals[8..])});
+                    if self.stage == 6 {
+                        assert_eq!(t.core.term.grid().display_offset(), 0);
+                        self.scroll = report;
+                        self.sent = None;
+                        self.intervals.clear();
+                    } else {
+                        let perf = json!({"grid":[t.core.cols,t.core.rows],"echo":summary(&self.echo[3..]),
+                            "scroll":self.scroll,"singleCell":report,"idleViewCommits":self.idle});
+                        fs::write(
+                            d.join("performance.json"),
+                            serde_json::to_vec_pretty(&perf).unwrap(),
+                        )
+                        .unwrap();
+                        t.send(vec![3]);
+                        t.core.feed(b"\x1b[?25h");
+                    }
+                    self.next();
+                } else if self.stage == 6 {
+                    if n == 60 {
+                        assert_eq!(t.core.term.grid().display_offset(), 180);
+                    }
+                    t.core
+                        .term
+                        .scroll_display(Scroll::Delta(if n < 60 { 3 } else { -3 }));
+                } else {
+                    t.core.feed(format!("\x1b[1;1H{}", n % 10).as_bytes());
+                }
+                return true;
+            }
+            8 if ms >= 500 => {
+                if std::env::var_os("LUMEN_RUNE_PERF_ONLY").is_some() {
+                    tx.quit();
+                    return false;
+                }
+                hotkey(s, tx, Key::Command('m'), true, true, false);
+                assert!(s.reading);
+                self.next();
+            }
+            9 if ms >= 1800 => {
+                capture(tx, "reader.png");
+                self.next();
+            }
+            10 if d.join("reader.png").exists() => {
+                hotkey(s, tx, Key::Escape, false, false, false);
+                alt(s, tx, "n");
+                self.next();
+            }
+            11 if ms > 1000 && t.core.plain_text().contains("PS ") => {
+                t.send(b"Write-Output ('SPLIT_'+'OK')\r".to_vec());
+                self.next();
+            }
+            12 if t.core.plain_text().contains("SPLIT_OK") => {
+                assert_eq!(s.tabs.get_mut()[0].tiles.len(), 2);
+                capture(tx, "split.png");
+                self.next();
+            }
+            13 if d.join("split.png").exists() => {
+                alt(s, tx, "f");
+                alt(s, tx, "n");
+                alt(s, tx, "h");
+                assert_eq!(s.tabs.get_mut()[0].floats.len(), 2);
+                assert_eq!(s.active().unwrap().id, 3);
+                self.next();
+            }
+            14 if ms >= 1300 && t.core.plain_text().contains("PS ") => {
+                capture(tx, "floating.png");
+                self.next();
+            }
+            15 if d.join("floating.png").exists() => {
+                alt(s, tx, "f");
+                assert_eq!(s.active().unwrap().id, 2);
+                hotkey(s, tx, Key::Command('t'), true, false, false);
+                hotkey(s, tx, Key::Text("n".into()), false, false, false);
+                self.next();
+            }
+            16 if ms > 1000 && t.core.plain_text().contains("PS ") => {
+                t.send(b"exit\r".to_vec());
+                self.next();
+            }
+            17 if t.id == 2 => {
+                use std::io::Write;
+                fs::File::create_new(d.join("sample.md"))
+                    .unwrap()
+                    .write_all(include_bytes!("../sample.md"))
+                    .unwrap();
+                t.send(b"nvim sample.md\r".to_vec());
+                self.next();
+            }
+            18 if ms > 1800 && !t.core.formulas.overlays.is_empty() => {
+                fs::write(
+                    d.join("overlay-count.txt"),
+                    t.core.formulas.overlays.len().to_string(),
+                )
+                .unwrap();
+                capture(tx, "neovim.png");
+                self.next();
+            }
+            19 if d.join("neovim.png").exists() => {
+                t.send(b"\x1b:qa!\r".to_vec());
+                self.next();
+            }
+            20 if ms > 1000
+                && t.core.formulas.overlays.is_empty()
+                && !t.alt_screen()
+                && t.core.plain_text().contains("PS ") =>
+            {
+                t.core.feed(b"\x1b[?25l\x1b[2J\x1b[10;3HKitty RGB\x1b[12;3H\x1b_Ga=T,f=24,s=1,v=1,c=12,r=5,C=1,q=2;/wAA\x1b\\\x1b[10;20HSIXEL\x1b[12;20H\x1bPq#1;2;0;100;0!96~-!96~-!96~-!96~-!96~-!96~-!96~-!96~\x1b\\");
+                assert_eq!(t.core.graphics.pictures.len(), 2);
+                self.next();
+            }
+            21 if ms > 200 => {
+                capture(tx, "graphics.png");
+                self.next();
+            }
+            22 if d.join("graphics.png").exists() => {
+                t.core
+                    .feed(b"\x1b_Ga=d,d=A,q=2;\x1b\\\x1b[2J\x1b[H\x1b[?25h");
+                assert!(t.core.graphics.pictures.is_empty());
+                hotkey(s, tx, Key::Command('='), true, false, false);
+                self.next();
+            }
+            23 if ms > 150 && scale > 1. => {
+                hotkey(s, tx, Key::Command('0'), true, false, false);
+                self.next();
+            }
+            24 if ms > 200 && scale == 1. => {
+                capture(tx, "cleared.png");
+                self.next();
+            }
+            25 if d.join("cleared.png").exists() => {
+                use std::io::Write;
+                fs::File::create_new(d.join("readable.md")).unwrap()
+                    .write_all(b"# Readable inline operators\n\nFraction $\\frac{a+b}{c}$ and integral $\\int_0^1 x\\,dx$ end\nFollowing text stays below both formulas.\n").unwrap();
+                t.send(b"nvim readable.md\r".to_vec());
+                self.next();
+            }
+            26 if ms > 1500 && t.core.formulas.overlays.len() >= 2 => {
+                capture(tx, "readable.png");
+                self.next();
+            }
+            27 if d.join("readable.png").exists() => {
+                t.send(b"\x1b:qa!\r".to_vec());
+                self.next();
+            }
+            28 if ms > 800
+                && t.core.formulas.overlays.is_empty()
+                && !t.alt_screen()
+                && t.core.plain_text().contains("PS ") =>
+            {
+                fs::write(d.join("smoke-ok.txt"),"PowerShell, split, 2 floats, focus, tab exit, Neovim overlays and exit cleanup, Kitty/SIXEL, zoom reset, fractions and integrals").unwrap();
+                tx.quit();
+                return false;
+            }
+            _ => {
+                tx.wake_after(Duration::from_millis(if self.stage == 1 {
+                    100
+                } else {
+                    50
+                }));
+                return false;
+            }
+        }
+        tx.wake_after(Duration::from_millis(10));
+        true
+    }
+}

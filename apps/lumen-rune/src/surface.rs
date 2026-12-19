@@ -1,0 +1,357 @@
+//! Adapter from Lumen's terminal grid and private rasters to Rune display elements.
+use alacritty_terminal::{
+    index::{Column, Line},
+    term::cell::{Cell, Flags},
+    vte::ansi::CursorShape,
+};
+use lumen_core::{
+    core::Core,
+    preview_layout::{Point, Rect},
+    raster::{Color as Ink, Image},
+};
+use rune::{Color, El, GridRow, Pixels, Span, el, grid, tok::TextStyle};
+use std::{collections::HashMap, rc::Rc};
+
+pub const CW: f32 = 9.;
+pub const CH: f32 = 20.;
+pub const BG: u32 = 0x14181b;
+pub const ACCENT: u32 = 0x80dfc0;
+fn ink(c: Ink) -> Color {
+    Color::srgb_u8(c.r, c.g, c.b)
+}
+
+struct Row {
+    raw: Vec<Cell>,
+    layout: Rc<GridRow>,
+    private: bool,
+    block: Option<usize>,
+}
+#[derive(Default)]
+pub struct Surface {
+    rows: HashMap<usize, Row>,
+    pixels: HashMap<u64, Pixels>,
+    scale: f32,
+    palette: Vec<Option<alacritty_terminal::vte::ansi::Rgb>>,
+}
+
+fn shape(core: &Core, cells: &[Cell], scale: f32, block: Option<usize>) -> Row {
+    // Consolas has a 1126/2048 em advance. Keep its ASCII advance on the PTY grid.
+    let style = TextStyle::new(CW * scale * 2048. / 1126., 400.)
+        .mono()
+        .lh(CH * scale)
+        .features("'liga' 0, 'calt' 0, 'kern' 0");
+    let mut line = String::with_capacity(cells.len());
+    let mut spans = Vec::new();
+    let mut pinned = Vec::new();
+    let mut fills = Vec::<(u16, u16, Ink)>::new();
+    let mut current = None;
+    let mut private = false;
+    for (i, c) in cells.iter().enumerate() {
+        let (fg, bg) = if c.flags.contains(Flags::INVERSE) {
+            (c.bg, c.fg)
+        } else {
+            (c.fg, c.bg)
+        };
+        // Rune's opaque grid caret covers the glyph. Recolor the cell instead,
+        // including both columns of a double-width character.
+        let cursor = block == Some(i)
+            || (c.flags.contains(Flags::WIDE_CHAR_SPACER) && i > 0 && block == Some(i - 1));
+        let (fg, bg) = if cursor {
+            (Ink::from_rgb8(20, 24, 27), Ink::from_rgb8(255, 213, 114))
+        } else {
+            (core.color(fg), core.color(bg))
+        };
+        let x = i as u16;
+        if (bg.r, bg.g, bg.b) != (20, 24, 27) {
+            match fills.last_mut() {
+                Some((_, end, last)) if *last == bg && *end == x => *end += 1,
+                _ => fills.push((x, x + 1, bg)),
+            }
+        }
+        let flags = c.flags & (Flags::BOLD | Flags::ITALIC | Flags::ALL_UNDERLINES | Flags::DIM);
+        if current != Some((fg, flags)) {
+            current = Some((fg, flags));
+            let mut span = Span::new(i, cells.len()).color(ink(fg));
+            if flags.contains(Flags::BOLD) {
+                span = span.bold();
+            }
+            if flags.contains(Flags::ITALIC) {
+                span = span.italic();
+            }
+            if flags.intersects(Flags::ALL_UNDERLINES) {
+                span = span.underline(ink(fg));
+            }
+            if let Some(prev) = spans.last_mut() {
+                let prev: &mut Span = prev;
+                prev.end = i as u32;
+            }
+            spans.push(span);
+        }
+        if matches!(c.c,'\u{e000}'..='\u{f8ff}'|'\u{f0000}'..='\u{ffffd}') {
+            private = true;
+        }
+        if c.flags
+            .intersects(Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            || core.formulas.hides_cell(c.c, c.fg)
+        {
+            line.push(' ');
+        } else if c.c.is_ascii() && c.zerowidth().is_none() {
+            line.push(c.c);
+        } else {
+            line.push(' ');
+            let mut text = c.c.to_string();
+            if let Some(rest) = c.zerowidth() {
+                text.extend(rest.iter());
+            }
+            let wide = c.flags.contains(Flags::WIDE_CHAR);
+            let mut font = style;
+            if wide {
+                font = TextStyle::new(
+                    15. * scale,
+                    if flags.contains(Flags::BOLD) {
+                        650.
+                    } else {
+                        400.
+                    },
+                )
+                .family(rune::Family::Named("Microsoft YaHei UI"))
+                .lh(CH * scale);
+            }
+            pinned.push((x, if wide { 2 } else { 1 }, text, font, ink(fg)));
+        }
+    }
+    let mut layout = GridRow::new(line, spans, style).byte_order(true).wraps(
+        cells
+            .last()
+            .is_some_and(|c| c.flags.contains(Flags::WRAPLINE)),
+    );
+    for (x, w, text, font, fg) in pinned {
+        layout = layout.cell(x, w, text, font, fg);
+    }
+    for (a, b, color) in fills {
+        layout = layout.fill(a, b, ink(color));
+    }
+    Row {
+        raw: cells.to_vec(),
+        layout: Rc::new(layout),
+        private,
+        block,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preview_anchors_are_rechecked_even_if_characters_do_not_change() {
+        let core = Core::new(80, 24);
+        for c in ['\u{e000}', '\u{f8ff}', '\u{f0000}', '\u{fef80}', 'A', '中'] {
+            let mut cell = Cell::default();
+            cell.c = c;
+            assert_eq!(
+                shape(&core, &[cell], 1., None).private,
+                !matches!(c, 'A' | '中')
+            );
+        }
+    }
+    #[test]
+    fn moving_block_invalidates_only_cursor_row() {
+        let mut core = Core::new(80, 24);
+        core.feed(b"abc\x1b[H");
+        let mut surface = Surface::default();
+        let _ = surface.paint(&core, 1., true);
+        let old: Vec<_> = surface.rows.values().map(|r| r.layout.clone()).collect();
+        core.feed(b"\x1b[C");
+        let _ = surface.paint(&core, 1., true);
+        assert_eq!(
+            surface
+                .rows
+                .values()
+                .filter(|r| old.iter().any(|p| Rc::ptr_eq(p, &r.layout)))
+                .count(),
+            23
+        );
+        assert!(surface.rows.values().any(|r| r.block == Some(1)));
+        let _ = surface.paint(&core, 1., false);
+        assert!(surface.rows.values().all(|r| r.block.is_none()));
+    }
+}
+
+struct Layer {
+    clip: Rect,
+    bounds: Rect,
+    bg: Option<Ink>,
+    image: Image,
+}
+impl Surface {
+    pub fn paint(&mut self, core: &Core, scale: f32, active: bool) -> El {
+        let colors = core.term.colors();
+        let n = alacritty_terminal::term::color::COUNT;
+        if self.scale != scale
+            || self.palette.len() != n
+            || (0..n).any(|i| colors[i] != self.palette[i])
+        {
+            self.rows.clear();
+            self.palette = (0..n).map(|i| colors[i]).collect();
+            self.scale = scale;
+        }
+        let content = core.term.renderable_content();
+        let offset = content.display_offset;
+        let data = core.term.grid();
+        let cursor = &content.cursor;
+        let pos = cursor.point;
+        let show = active && offset == 0 && cursor.shape != CursorShape::Hidden && pos.line.0 >= 0;
+        let mut old = std::mem::take(&mut self.rows);
+        let mut rows = Vec::with_capacity(core.rows as usize);
+        for y in 0..core.rows {
+            let cells =
+                &data[Line(y as i32 - offset as i32)][Column(0)..Column(core.cols as usize)];
+            let key = cells.as_ptr() as usize;
+            let block = (show && cursor.shape == CursorShape::Block && pos.line.0 == i32::from(y))
+                .then_some(pos.column.0);
+            let row = old
+                .remove(&key)
+                .filter(|r| !r.private && r.block == block && r.raw == cells)
+                .unwrap_or_else(|| shape(core, cells, scale, block));
+            rows.push(row.layout.clone());
+            self.rows.insert(key, row);
+        }
+        let clip = Rect {
+            x: 0.,
+            y: 0.,
+            width: core.cols as f32 * CW,
+            height: core.rows as f32 * CH,
+        };
+        let mut panel = el()
+            .size(clip.width * scale, clip.height * scale)
+            .clip_rounded(0.);
+        let mut text = grid(core.cols, CW * scale, CH * scale, rows).absolute(0., 0.);
+        if show {
+            text = text
+                .grid_caret(pos.column.0 as u16, pos.line.0 as u16)
+                .ime_cursor();
+        }
+        let mut layers = Vec::new();
+        for im in &core.graphics.pictures {
+            let [sx, sy, sw, sh] = im.source_rect();
+            if sw == 0 || sh == 0 {
+                continue;
+            }
+            let x = im.column as f32 * CW;
+            let y = (im.row + offset as i32) as f32 * CH;
+            let fit = (im.cell_width() * CW / sw as f32).min(im.cell_height() * CH / sh as f32);
+            let slice = Rect {
+                x: x + im.left * CW,
+                y: y + im.top * CH,
+                width: (im.right - im.left) * CW,
+                height: (im.bottom - im.top) * CH,
+            };
+            let visible = Rect {
+                x,
+                y,
+                width: sw as f32 * fit,
+                height: sh as f32 * fit,
+            };
+            if let Some(c) = slice
+                .intersection(&clip)
+                .and_then(|r| r.intersection(&visible))
+            {
+                layers.push((
+                    im.z,
+                    Layer {
+                        clip: c,
+                        bg: None,
+                        image: im.handle.clone(),
+                        bounds: Rect {
+                            x: x - sx as f32 * fit,
+                            y: y - sy as f32 * fit,
+                            width: im.width as f32 * fit,
+                            height: im.height as f32 * fit,
+                        },
+                    },
+                ));
+            }
+        }
+        layers.sort_by_key(|p| p.0);
+        if offset == 0 {
+            for p in core.formulas.placements(&core.term) {
+                if let Some(g) = p.geometry(Point::default(), clip) {
+                    for c in g.clips {
+                        layers.push((
+                            i32::MAX,
+                            Layer {
+                                clip: c,
+                                bounds: g.image,
+                                bg: Some(p.overlay.background),
+                                image: p.overlay.raster.handle.clone(),
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        let mut visible = HashMap::<u64, Pixels>::new();
+        let mut glyphs = Some(text);
+        for (z, layer) in layers {
+            if z >= 0
+                && let Some(text) = glyphs.take()
+            {
+                panel = panel.child(text);
+            }
+            let id = layer.image.id();
+            let img = visible.entry(id).or_insert_with(|| {
+                self.pixels.remove(&id).unwrap_or_else(|| {
+                    Pixels::from_rgba(
+                        layer.image.width(),
+                        layer.image.height(),
+                        layer.image.pixels().to_vec(),
+                    )
+                })
+            });
+            let (a, b) = (layer.clip, layer.bounds);
+            let mut crop = el()
+                .absolute(a.x * scale, a.y * scale)
+                .size(a.width * scale, a.height * scale)
+                .clip_rounded(0.);
+            if let Some(bg) = layer.bg {
+                crop = crop.fill(ink(bg));
+            }
+            panel = panel.child(
+                crop.child(
+                    el().pixels(img)
+                        .absolute((b.x - a.x) * scale, (b.y - a.y) * scale)
+                        .size(b.width * scale, b.height * scale),
+                ),
+            );
+        }
+        self.pixels = visible;
+        if let Some(text) = glyphs {
+            panel = panel.child(text);
+        }
+        if show {
+            let color = Color::srgb(0xffd572);
+            let (x, y) = (
+                pos.column.0 as f32 * CW * scale,
+                pos.line.0 as f32 * CH * scale,
+            );
+            let stroke = (3. * scale).round();
+            panel = match cursor.shape {
+                CursorShape::Beam => {
+                    panel.child(el().absolute(x, y).size(stroke, CH * scale).fill(color))
+                }
+                CursorShape::Underline => panel.child(
+                    el().absolute(x, y + CH * scale - stroke)
+                        .size(CW * scale, stroke)
+                        .fill(color),
+                ),
+                CursorShape::HollowBlock => panel.child(
+                    el().absolute(x, y)
+                        .size(CW * scale, CH * scale)
+                        .border(1., color),
+                ),
+                _ => panel,
+            };
+        }
+        panel
+    }
+}

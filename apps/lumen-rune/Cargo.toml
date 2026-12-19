@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "lumen-rune"
+version = "0.1.0-alpha.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune = { path = "../../../lumen-rune-src-521264d/crates/rune", default-features = false, features = ["desktop-shell", "text-full", "text-selection", "tt-hinting", "autohint", "embedded-fonts", "partial-damage", "retained-paint", "headless", "png", "cpu-boot", "text-edit"] }
+rune-kit = { path = "../../../lumen-rune-src-521264d/crates/rune-kit", default-features = false, features = ["markdown", "math"] }
+lumen-core = { path = "../../crates/lumen-core" }
+lumen-platform = { path = "../../crates/lumen-platform" }
+alacritty_terminal = "=0.25.1"
+serde_json = "1"
+
+[profile.release]
+opt-level = 2
+debug = 0
+codegen-units = 16

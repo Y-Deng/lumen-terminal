@@ -1,0 +1,61 @@
+// Node 22+. Stage only the signed-off files in the dev.22 runtime inventory.
+// Pre-populated files must match. Never overwrite an unrecognized installation.
+import { readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { resolve, join, dirname, basename } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const app = dirname(fileURLToPath(import.meta.url));
+const rune = resolve(app, '../../../lumen-rune-src-521264d');
+const sha = data => createHash('sha256').update(data).digest('hex');
+const [iced, exe, out] = process.argv.slice(2).map(p => resolve(p));
+if (!out || existsSync(join(out, 'manifest.json')) || existsSync(join(out,'Lumen-Iced.exe')))
+  throw Error('Provide the dev.22 directory, built executable and a separate staging directory.');
+const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, encoding:'utf8', windowsHide:true, maxBuffer:32*1024*1024});
+const revision = run('git', ['rev-parse','HEAD'], rune).trim();
+if (revision !== '521264d37095fc50112d955e08dfcfebd3f56433') throw Error('Unexpected Rune revision');
+const dev = JSON.parse(await readFile(join(iced, 'manifest.json'), 'utf8'));
+if (dev.sourceCommit !== 'c477d9a326fd52e2e84f403e563d3cbe047f06f9') throw Error('Expected Iced dev.22');
+const meta = JSON.parse(run('cargo',['metadata','--locked','--offline','--format-version','1',
+  '--filter-platform','x86_64-pc-windows-msvc','--manifest-path',join(app,'Cargo.toml')], app));
+const allowed = /^(bin|conpty|examples|integrations|nvim|opencode|plugins|sdk|third-party|yazi)\//;
+let count=0;
+async function stage(rel, data, hash=sha(data)) {
+  if (rel.split(/[\\/]/).some(s => !s || s==='..' || s.includes(':'))) throw Error(rel);
+  const dest=join(out,rel);
+  if (sha(data)!==hash) throw Error('Source mismatch '+rel);
+  if (existsSync(dest)) {
+    if (sha(await readFile(dest))!==hash) throw Error('Refusing to overwrite '+rel);
+    return;
+  }
+  await mkdir(dirname(dest),{recursive:true});
+  await writeFile(dest,data,{flag:'wx'});
+}
+for (const [rel, hash] of Object.entries(dev.files)) {
+  if (!allowed.test(rel)) continue;
+  await stage(rel,await readFile(join(iced,rel)),hash);
+  count++;
+}
+await stage('Lumen-Rune.exe',await readFile(exe));
+await stage('sample.md',await readFile(join(app,'sample.md')));
+const notices=run('git',['ls-files','-z'],rune).split('\0').filter(f=>/license|notice|^ofl\.txt$|^copying/i.test(basename(f)));
+for(const rel of notices) await stage('third-party/rune/'+rel,await readFile(join(rune,rel)));
+const inventory=[];
+for(const p of meta.packages) {
+  const entry={name:p.name,version:p.version,license:p.license,repository:p.repository};
+  if(p.source?.startsWith('registry+')) {
+    const dir=dirname(p.manifest_path);
+    const files=(await readdir(dir,{withFileTypes:true})).filter(f=>f.isFile() && /^(licen[sc]e|copying|notice|copyright|ofl)/i.test(f.name));
+    entry.notices=[];
+    for (const f of files) {
+      const rel='third-party/rune-cargo/'+p.name+'-'+p.version+'/'+f.name;
+      await stage(rel,await readFile(join(dir,f.name)));
+      entry.notices.push(rel);
+    }
+  }
+  inventory.push(entry);
+}
+await stage('third-party/rune-cargo.json',JSON.stringify({revision,inventory},null,2)+'\n');
+console.log({verifiedRuntimeFiles:count,packages:inventory.length,runeNotices:notices.length});
