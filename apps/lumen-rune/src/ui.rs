@@ -1,0 +1,785 @@
+//! Compact native shell. UI elements have stable keys so a tab exit cannot
+//! retarget an outstanding press to the next shell.
+use super::*;
+use crate::{preferences::COLORS, surface::BG};
+use lumen_core::layout::Rect;
+use rune::{
+    Color, Cursor, Cx, El, Icon, ScrollSpec, TextStyle, WheelEvent, col, el, icon, row, text,
+};
+use rune_kit::{Kit, Markdown};
+const BAR: f32 = 40.;
+const FOOT: f32 = 24.;
+const BASE: u32 = 0x101419;
+const PANEL: u32 = 0x191f26;
+const WELL: u32 = 0x11171d;
+const EDGE: u32 = 0x303942;
+const TXT: u32 = 0xe3e9ee;
+const MID: u32 = 0xa9b5c1;
+const MUTED: u32 = 0x8898a9;
+
+macro_rules! glyph{
+    ($name:ident,$d:literal)=>{static $name:Icon=Icon{name:stringify!($name),view:24.,
+        body:concat!(r#"<path fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d=""#,$d,r#""/>"#)};};
+}
+glyph!(
+    LOGO,
+    "M12 1v6m0 10v6M1 12h6m10 0h6M4.5 4.5l4 4m7 7 4 4m0-15-4 4m-7 7-4 4M12 7l5 5-5 5-5-5z"
+);
+glyph!(TERM, "M4 6l6 6-6 6m8 0h8");
+glyph!(PLUS, "M5 12h14M12 5v14");
+glyph!(SPLIT, "M3 4h18v16H3zM12 4v16");
+glyph!(STACK, "M3 4h18v16H3zM3 12h18");
+glyph!(FLOAT, "M17 7V4H3v12h4m1-7h13v11H8z");
+glyph!(
+    BOOK,
+    "M12 6v15c-2-2-6-3-10-2V4c4-1 8 0 10 2 2-2 6-3 10-2v15c-4-1-8 0-10 2"
+);
+glyph!(
+    SET,
+    "M3 6h4m4 0h10M3 12h11m4 0h3M3 18h5m4 0h9M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M12 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
+);
+glyph!(X, "M6 6l12 12M18 6 6 18");
+glyph!(DOWN, "M6 9l6 6 6-6");
+glyph!(BACK, "M20 12H4m7-7-7 7 7 7");
+glyph!(CHECK, "M5 12l4 4 10-10");
+glyph!(EXPAND, "M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5");
+glyph!(SAVE, "M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6");
+glyph!(OPEN, "M4 18h16l2-10H11L9 5H3z");
+fn c(rgb: u32) -> Color {
+    Color::srgb(rgb)
+}
+fn label(value: impl Into<String>, color: u32, size: f32) -> El {
+    text(value.into())
+        .font(TextStyle::new(size, 500.))
+        .color(c(color))
+}
+fn glyph(i: &'static Icon, color: u32) -> El {
+    icon(i, 16.).color(c(color))
+}
+fn spacer() -> El {
+    el().grow(1.)
+}
+fn line() -> El {
+    el().w_full().h(1.).fill(c(EDGE))
+}
+fn divider() -> El {
+    el().size(1., 15.).fill(c(EDGE))
+}
+fn interactive(btn: El) -> El {
+    btn.cursor(Cursor::Pointer).hover_fill(c(0x303b46))
+}
+fn tool(i: &'static Icon, name: &str, ink: u32) -> El {
+    let mut b = row()
+        .items_center()
+        .h(28.)
+        .px(8.)
+        .gap(6.)
+        .radius(6.)
+        .child(glyph(i, ink));
+    if !name.is_empty() {
+        b = b.child(label(name, ink, 12.));
+    }
+    interactive(b)
+}
+fn accent(s: &State) -> u32 {
+    COLORS[s.prefs.display.accent].0
+}
+pub(super) fn tab_range(w: f32, len: usize, active: usize) -> std::ops::Range<usize> {
+    let room = w - if w >= 850. { 496. } else { 276. };
+    let count = ((room / 148.).floor() as usize).max(1).min(len);
+    let start = active.saturating_sub(count / 2).min(len - count);
+    start..start + count
+}
+fn header(s: &State, w: f32) -> El {
+    let a = accent(s);
+    let wide = w >= 850.;
+    let mut bar = row()
+        .size(w, BAR)
+        .items_center()
+        .px(10.)
+        .gap(4.)
+        .fill(c(BASE))
+        .child(icon(&LOGO, 21.).color(c(a)));
+    if wide {
+        bar = bar.child(label("Lumen", TXT, 14.)).child(el().w(9.));
+    }
+    bar = bar.child(divider()).child(el().w(5.));
+    for i in tab_range(w, s.tabs.len(), s.current) {
+        let selected = i == s.current;
+        let id = s.tabs[i].tile;
+        let ink = if selected { a } else { MUTED };
+        let tab = row()
+            .key(format!("tab-{id}"))
+            .size(142., 30.)
+            .radius(6.)
+            .px(10.)
+            .gap(8.)
+            .items_center()
+            .fill(c(if selected { 0x242d36 } else { BASE }))
+            .child(glyph(&TERM, ink))
+            .child(label("PowerShell", if selected { TXT } else { MID }, 12.5))
+            .child(spacer())
+            .child(label(format!("{:02}", i + 1), ink, 11.));
+        bar = bar.child(interactive(tab).on_press(move |s: &mut State| {
+            if let Some(index) = s.tabs.iter().position(|t| t.tile == id) {
+                s.select(index);
+            }
+        }));
+    }
+    let t = s.tabs.get(s.current);
+    let floating = t.is_some_and(|t| t.ws.focused_float());
+    let names = |name: &'static str| if wide { name } else { "" };
+    bar = bar
+        .child(tool(&PLUS, "", MID).on_press(|s: &mut State| s.spawn(true, Axis::Vertical)))
+        .child(spacer());
+    if s.prefix && w > 1000. {
+        bar = bar.child(label("TAB    H  /  L  /  N", a, 11.));
+    }
+    bar.child(tool(&SPLIT, names("分屏"), MID).on_press(|s: &mut State| s.split(Axis::Vertical)))
+        .child(
+            tool(&FLOAT, names("浮窗"), if floating { a } else { MID })
+                .on_press(|s: &mut State| s.toggle()),
+        )
+        .child(
+            tool(
+                &BOOK,
+                names(if s.reading { "终端" } else { "阅读" }),
+                if s.reading { a } else { MID },
+            )
+            .on_press(|s: &mut State| s.reading = !s.reading),
+        )
+        .child(divider())
+        .child(
+            tool(&SET, "设置", TXT)
+                .key("settings")
+                .on_press(|s: &mut State| s.open(Panel::Display)),
+        )
+        .on_wheel(|s: &mut State, e: WheelEvent, _: &mut Tx| {
+            if s.panel == Panel::Closed && e.dy != 0. && !e.cancelled && s.tabs.len() > 1 {
+                s.change(if e.dy > 0. { -1 } else { 1 });
+            }
+            true
+        })
+}
+fn pane(s: &State, p: &mut Terminal, r: Rect, focus: bool, border: bool) -> El {
+    let id = p.id;
+    let mut shell = el()
+        .key(format!("term-{id}"))
+        .absolute(r.x, r.y)
+        .size(r.w, r.h)
+        .fill(c(BG))
+        .clip_rounded(if border { 6. } else { 0. })
+        .on_press(move |s: &mut State| s.focus(id))
+        .on_wheel(move |s: &mut State, e: WheelEvent, _: &mut Tx| {
+            if s.panel != Panel::Closed || e.cancelled {
+                return true;
+            }
+            s.focus(id);
+            if e.mods.ctrl {
+                if e.dy != 0. {
+                    s.zoom(e.dy.signum() as i8);
+                }
+            } else {
+                let d = &s.prefs.display;
+                let (scale, lines) = (d.scale, d.lines);
+                if let Some(p) = s.active() {
+                    p.scroll(e, scale, lines);
+                }
+            }
+            true
+        });
+    if border {
+        shell = shell.border(1., c(if focus { accent(s) } else { EDGE }));
+    }
+    let scale = s.prefs.display.scale;
+    let family = s.prefs.family();
+    let screen = p.render(
+        (r.w - 12.).max(1.),
+        (r.h - 12.).max(1.),
+        scale,
+        focus,
+        family,
+    );
+    shell.child(screen.absolute(6., 6.))
+}
+fn status(s: &State, t: &Tab, p: &Terminal, w: f32) -> El {
+    let a = accent(s);
+    let mut f = row()
+        .size(w, FOOT)
+        .items_center()
+        .px(13.)
+        .gap(10.)
+        .fill(c(BASE))
+        .child(el().size(6., 6.).radius(3.).fill(c(a)))
+        .child(label(
+            if p.starting() {
+                "启动中"
+            } else if t.zoom {
+                "聚焦"
+            } else if t.ws.focused_float() {
+                "浮窗"
+            } else {
+                "本地"
+            },
+            a,
+            11.,
+        ));
+    if let Some(note) = s.note.as_ref().or(s.prefs.error.as_ref()) {
+        f = f.child(label(note, 0xf5c07b, 11.));
+    } else if w > 810. {
+        f = f.child(divider());
+        for (key, desc) in [("Alt N", "新建"), ("Alt H / L", "切换"), ("Ctrl T", "标签")] {
+            f = f
+                .child(label(key, MID, 11.))
+                .child(label(desc, MUTED, 11.))
+                .child(el().w(3.));
+        }
+    }
+    f.child(spacer())
+        .child(label(
+            format!("{} × {}", p.core.cols, p.core.rows),
+            MID,
+            11.,
+        ))
+        .child(divider())
+        .child(label("UTF-8", MUTED, 11.))
+        .child(
+            interactive(row().px(6.).h(20.).radius(4.).items_center().child(label(
+                format!("{:.0}%", s.prefs.display.scale * 100.),
+                a,
+                11.,
+            )))
+            .on_press(|s: &mut State| s.open(Panel::Display)),
+        )
+}
+fn terminal(s: &State, w: f32, h: f32) -> El {
+    let mut panes = s.panes.borrow_mut();
+    let Some(t) = s.tabs.get(s.current) else {
+        return el();
+    };
+    let foot = if s.prefs.display.status { FOOT } else { 0. };
+    let h = (h - foot).max(1.);
+    let full = Rect { x: 0., y: 0., w, h };
+    let mut rects = Vec::new();
+    if t.zoom {
+        if let Some(id) = t.ws.focus {
+            rects.push((id, full));
+        }
+    } else if let Some(tree) = &t.ws.tree {
+        tree.rects(full, &mut rects);
+    }
+    let split = rects.len() > 1;
+    let mut body = el().size(w, h).clip_rounded(0.);
+    for (id, r) in rects {
+        if let Some(p) = panes.get_mut(&id) {
+            body = body.child(pane(s, p, r, t.ws.focus == Some(id), split));
+        }
+    }
+    if !t.zoom
+        && t.ws.focused_float()
+        && let Some(id) = t.ws.focus
+        && let Some(p) = panes.get_mut(&id)
+    {
+        let (pw, ph) = ((w * 0.78).round(), (h * 0.76).round());
+        let (x, y) = (((w - pw) / 2.).round(), ((h - ph) / 2.).round());
+        let n = t.ws.floats.iter().position(|f| f.id == id).unwrap_or(0) + 1;
+        let a = accent(s);
+        let card = col()
+            .absolute(x, y)
+            .size(pw, ph)
+            .radius(10.)
+            .fill(c(PANEL))
+            .border(1., c(0x526770))
+            .shadow(14., 36., Color::srgba_u8(0, 0, 0, 150))
+            .child(
+                row()
+                    .h(34.)
+                    .w_full()
+                    .items_center()
+                    .px(12.)
+                    .gap(9.)
+                    .child(glyph(&TERM, a))
+                    .child(label("PowerShell", TXT, 12.))
+                    .child(divider())
+                    .child(label(format!("浮窗   {n} / {}", t.ws.floats.len()), a, 11.))
+                    .child(spacer())
+                    .child(label("Alt F", MUTED, 11.))
+                    .child(tool(&DOWN, "收起", MID).on_press(|s: &mut State| s.toggle())),
+            )
+            .child(pane(
+                s,
+                p,
+                Rect {
+                    x: 1.,
+                    y: 34.,
+                    w: pw - 2.,
+                    h: ph - 35.,
+                },
+                true,
+                false,
+            ));
+        body = body
+            .child(
+                el().absolute(0., 0.)
+                    .size(w, h)
+                    .fill(Color::srgba_u8(3, 6, 11, 160))
+                    .on_press(|s: &mut State| s.toggle()),
+            )
+            .child(card);
+    }
+    let mut content = col().child(body);
+    if foot > 0.
+        && let Some(p) = s.id().and_then(|id| panes.get(&id))
+    {
+        content = content.child(status(s, t, p, w));
+    }
+    content
+}
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    s.draws.set(s.draws.get() + 1);
+    let (w, h) = cx.window_size();
+    let header_version = (
+        w.to_bits(),
+        s.tabs.iter().map(|t| t.tile).collect::<Vec<_>>(),
+        s.current,
+        s.prefix,
+        s.reading,
+        s.tabs.get(s.current).is_some_and(|t| t.ws.focused_float()),
+        accent(s),
+    );
+    let mut main = col().key("screen").size(w, h).fill(c(BG)).child(rune::memo(
+        "chrome",
+        header_version,
+        || header(s, w),
+    ));
+    if s.reading {
+        let pad = ((w - 900.) / 2.).clamp(22., 320.);
+        let doc = rune::memo("document", s.math_version, || {
+            Markdown::new(s.conf.document.clone())
+                .selectable(true)
+                .build(&Kit::neutral(true))
+        });
+        main = main.child(
+            col()
+                .size(w, h - BAR)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .px(pad)
+                .py(24.)
+                .child(doc),
+        );
+    } else {
+        main = main.child(terminal(s, w, h - BAR));
+    }
+    if s.panel != Panel::Closed {
+        main = main
+            .child(
+                el().absolute(0., 0.)
+                    .size(w, h)
+                    .fill(Color::srgba_u8(4, 8, 13, 168))
+                    .on_wheel(|_: &mut State, _: WheelEvent, _: &mut Tx| true)
+                    .on_press(|s: &mut State| s.open(Panel::Closed)),
+            )
+            .child(settings(s, w, h));
+    }
+    main
+}
+
+fn button(name: &str) -> El {
+    interactive(
+        row()
+            .items_center()
+            .justify_center()
+            .h(30.)
+            .px(11.)
+            .radius(6.)
+            .fill(c(0x242c35))
+            .child(label(name, TXT, 13.)),
+    )
+}
+fn action(icon: &'static Icon, name: &str, key: &str, handle: fn(&mut State)) -> El {
+    interactive(
+        row()
+            .h(40.)
+            .w_full()
+            .px(12.)
+            .gap(12.)
+            .radius(6.)
+            .fill(c(0x212932))
+            .items_center()
+            .child(glyph(icon, MID))
+            .child(label(name, TXT, 13.))
+            .child(spacer())
+            .child(label(key, MUTED, 12.)),
+    )
+    .on_press(handle)
+}
+fn control(name: &str, item: El) -> El {
+    row()
+        .items_center()
+        .w_full()
+        .h(44.)
+        .child(label(name, TXT, 13.5))
+        .child(spacer())
+        .child(item)
+}
+fn stepper(value: String, reset: fn(&mut State, i8)) -> El {
+    row()
+        .gap(2.)
+        .items_center()
+        .child(button("−").on_press(move |s: &mut State| reset(s, -1)))
+        .child(
+            button(&value)
+                .w(69.)
+                .on_press(move |s: &mut State| reset(s, 0)),
+        )
+        .child(button("+").on_press(move |s: &mut State| reset(s, 1)))
+}
+fn switch(on: bool, a: u32) -> El {
+    el().size(36., 20.)
+        .radius(10.)
+        .fill(c(if on { a } else { 0x3b4550 }))
+        .cursor(Cursor::Pointer)
+        .child(
+            el().absolute(if on { 18. } else { 3. }, 3.)
+                .size(14., 14.)
+                .radius(7.)
+                .fill(c(if on { WELL } else { TXT })),
+        )
+}
+fn display(s: &State) -> El {
+    let a = accent(s);
+    let d = &s.prefs.display;
+    let family = s.prefs.family();
+    let mut swatches = row().items_center().gap(12.);
+    swatches = swatches.child(label(COLORS[d.accent].1, MID, 12.));
+    for (i, (color, _)) in COLORS.iter().enumerate() {
+        let mut pick = el()
+            .size(22., 22.)
+            .radius(11.)
+            .center()
+            .cursor(Cursor::Pointer)
+            .fill(c(*color));
+        if d.accent == i {
+            pick = pick.child(glyph(&CHECK, WELL));
+        }
+        swatches = swatches.child(pick.on_press(move |s: &mut State| {
+            s.prefs.display.accent = i;
+            s.prefs.save();
+        }));
+    }
+    let sample = row()
+        .w_full()
+        .h(62.)
+        .items_center()
+        .px(16.)
+        .gap(12.)
+        .radius(8.)
+        .fill(c(WELL))
+        .border(1., c(EDGE))
+        .child(glyph(&TERM, a))
+        .child(
+            text("中文排版")
+                .font(
+                    TextStyle::new((16. * d.scale).clamp(12., 22.), 500.)
+                        .family(rune::Family::Named(family)),
+                )
+                .color(c(TXT)),
+        )
+        .child(
+            text("Lumen  /  Aa 0123")
+                .font(TextStyle::new((15. * d.scale).clamp(11., 20.), 400.).mono())
+                .color(c(MID)),
+        )
+        .child(el().size(2., 18.).fill(c(a)));
+    let name = if d.chinese_font.is_empty() {
+        "自动选择"
+    } else {
+        d.chinese_font.as_str()
+    };
+    let picker = interactive(
+        row()
+            .items_center()
+            .px(11.)
+            .gap(15.)
+            .h(30.)
+            .radius(6.)
+            .fill(c(0x242c35))
+            .child(label(name.chars().take(26).collect::<String>(), TXT, 12.5))
+            .child(glyph(&DOWN, MID)),
+    )
+    .on_press(|s: &mut State| s.open(Panel::Fonts));
+    col()
+        .w_full()
+        .gap(2.)
+        .child(sample)
+        .child(el().h(6.))
+        .child(control(
+            "显示缩放",
+            stepper(format!("{:.0}%", d.scale * 100.), State::zoom),
+        ))
+        .child(control("中文字体", picker))
+        .child(control("强调色", swatches))
+        .child(line())
+        .child(control(
+            "每格滚动行数",
+            stepper(d.lines.to_string(), |s, step| {
+                let d = &mut s.prefs.display;
+                d.lines = if step == 0 {
+                    3
+                } else {
+                    d.lines.saturating_add_signed(step)
+                };
+                s.prefs.save();
+            }),
+        ))
+        .child(control(
+            "显示状态栏",
+            switch(d.status, a).on_press(|s: &mut State| {
+                s.prefs.display.status = !s.prefs.display.status;
+                s.prefs.save();
+            }),
+        ))
+        .child(control(
+            "低延迟  ·  关闭垂直同步，重启生效",
+            switch(d.low_latency, a).on_press(|s: &mut State| {
+                s.prefs.display.low_latency = !s.prefs.display.low_latency;
+                s.prefs.save();
+            }),
+        ))
+}
+fn settings(s: &State, w: f32, h: f32) -> El {
+    let a = accent(s);
+    let width = (w - 32.).min(548.);
+    let height = (h - 32.).min(if matches!(s.panel, Panel::Close(_)) {
+        198.
+    } else {
+        544.
+    });
+    let mut card = col()
+        .key("panel")
+        .absolute(((w - width) * 0.5).floor(), ((h - height) * 0.45).floor())
+        .size(width, height)
+        .radius(14.)
+        .fill(c(PANEL))
+        .border(1., c(0x384451))
+        .shadow(16., 32., Color::srgba_u8(0, 0, 0, 130));
+    let close = tool(&X, "", MID).on_press(|s: &mut State| s.open(Panel::Closed));
+    if let Panel::Close(id) = s.panel {
+        return card
+            .px(24.)
+            .py(22.)
+            .gap(18.)
+            .child(label("关闭当前窗格？", TXT, 18.))
+            .child(label(
+                "正在运行的进程会退出，未保存的内容可能丢失。",
+                MID,
+                13.,
+            ))
+            .child(spacer())
+            .child(
+                row()
+                    .w_full()
+                    .gap(12.)
+                    .child(spacer())
+                    .child(button("取消").on_press(|s: &mut State| s.open(Panel::Closed)))
+                    .child(button("关闭窗格").on_press(move |s: &mut State| {
+                        s.close(id);
+                        s.open(Panel::Closed);
+                    })),
+            );
+    }
+    let header = row()
+        .w_full()
+        .items_center()
+        .h(58.)
+        .px(21.)
+        .gap(12.)
+        .child(glyph(&SET, a))
+        .child(label("设置", TXT, 17.))
+        .child(spacer())
+        .child(label("LUMEN    /    RUNE", MUTED, 10.5))
+        .child(close);
+    card = card.child(header);
+    if s.panel == Panel::Fonts {
+        let mut choices = col().w_full().gap(3.).px(16.).py(10.);
+        let mut names = vec![""];
+        if let Some(installed) = s.prefs.fonts {
+            names.extend_from_slice(installed);
+        }
+        for name in names {
+            let active = s.prefs.display.chinese_font == name;
+            let font = if name.is_empty() {
+                crate::surface::DEFAULT_FONT
+            } else {
+                name
+            };
+            let mut item = row()
+                .w_full()
+                .h(38.)
+                .radius(6.)
+                .items_center()
+                .px(14.)
+                .gap(14.)
+                .child(label(
+                    if name.is_empty() {
+                        "自动选择"
+                    } else {
+                        name
+                    },
+                    if active { a } else { TXT },
+                    13.,
+                ))
+                .child(spacer())
+                .child(
+                    text("中文预览")
+                        .font(TextStyle::new(15., 400.).family(rune::Family::Named(font)))
+                        .color(c(MID)),
+                );
+            if active {
+                item = item.fill(c(0x27333b)).child(glyph(&CHECK, a));
+            }
+            choices = choices.child(interactive(item).on_press(move |s: &mut State| {
+                s.prefs.display.chinese_font = name.to_owned();
+                s.prefs.save();
+                s.open(Panel::Display);
+            }));
+        }
+        return card
+            .child(
+                row().px(16.).h(38.).child(
+                    tool(&BACK, "中文字体", a).on_press(|s: &mut State| s.open(Panel::Display)),
+                ),
+            )
+            .child(line())
+            .child(
+                col()
+                    .w_full()
+                    .h(height - 99.)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(choices),
+            );
+    }
+    let mut nav = row().w_full().px(20.).gap(8.).h(40.);
+    for (name, mode) in [
+        ("外观与交互", Panel::Display),
+        ("窗口与布局", Panel::Layout),
+    ] {
+        let active = s.panel == mode;
+        nav = nav.child(
+            interactive(
+                row()
+                    .items_center()
+                    .h(29.)
+                    .px(12.)
+                    .radius(6.)
+                    .fill(c(if active { 0x2a343f } else { PANEL }))
+                    .child(label(name, if active { a } else { MID }, 13.)),
+            )
+            .on_press(move |s: &mut State| s.open(mode)),
+        );
+    }
+    let content = if s.panel == Panel::Display {
+        display(s)
+    } else {
+        col()
+            .w_full()
+            .gap(6.)
+            .child(action(&SPLIT, "左右分屏", "Alt N", |s| {
+                s.split(Axis::Vertical)
+            }))
+            .child(action(&STACK, "上下分屏", "Alt D", |s| {
+                s.split(Axis::Horizontal)
+            }))
+            .child(action(&FLOAT, "显示或收起浮窗", "Alt F", State::toggle))
+            .child(action(
+                &TERM,
+                "浮动与平铺互转",
+                "保留进程",
+                State::move_layer,
+            ))
+            .child(action(
+                &EXPAND,
+                "放大或还原当前窗格",
+                "Alt Z",
+                |s| {
+                    if let Some(t) = s.tabs.get_mut(s.current) {
+                        t.zoom = !t.zoom;
+                    }
+                    s.select(s.current);
+                },
+            ))
+            .child(action(
+                &SAVE,
+                "保存当前布局",
+                "仅记录位置",
+                State::save_layout,
+            ))
+            .child(action(
+                &OPEN,
+                "在新标签恢复布局",
+                "打开新会话",
+                State::load_layout,
+            ))
+            .child(action(&X, "关闭当前窗格", "需确认", |s| {
+                if let Some(id) = s.id() {
+                    s.open(Panel::Close(id));
+                }
+            }))
+    };
+    let note = s.prefs.error.as_deref().or(s.note.as_deref()).unwrap_or(
+        if s.prefs.initial_latency != s.prefs.display.low_latency {
+            "重启后应用显示模式"
+        } else {
+            "自动保存   ·   Esc 返回"
+        },
+    );
+    let mut bottom = row()
+        .h(60.)
+        .w_full()
+        .px(22.)
+        .gap(12.)
+        .items_center()
+        .child(label(note, MUTED, 12.))
+        .child(spacer());
+    if s.panel == Panel::Display {
+        bottom = bottom.child(button("恢复默认").on_press(|s: &mut State| {
+            s.prefs.display = Default::default();
+            s.prefs.save();
+        }));
+    }
+    bottom = bottom.child(
+        row()
+            .h(30.)
+            .px(18.)
+            .radius(6.)
+            .fill(c(a))
+            .cursor(Cursor::Pointer)
+            .items_center()
+            .child(label("完成", WELL, 13.))
+            .on_press(|s: &mut State| s.open(Panel::Closed)),
+    );
+    card.child(nav)
+        .child(line())
+        .child(
+            col()
+                .key(if s.panel == Panel::Layout {
+                    "layout"
+                } else {
+                    "display"
+                })
+                .w_full()
+                .h(height - 160.)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .px(24.)
+                .py(14.)
+                .child(content),
+        )
+        .child(line())
+        .child(bottom)
+}

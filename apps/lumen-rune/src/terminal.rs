@@ -8,12 +8,21 @@ use lumen_platform::session::{Output, Session};
 use rune::{El, Key, KeyEvent, Tx, Waker, WheelEvent};
 use std::{
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
 pub struct Terminal {
     pub id: u64,
     session: Option<Session<Batch>>,
+    startup: Option<mpsc::Receiver<Result<Session<Batch>, String>>>,
+    pending: Vec<u8>,
+    ready: Arc<AtomicBool>,
+    preview: Arc<AtomicBool>,
     pub core: Core,
     surface: Surface,
     wheel: f32,
@@ -22,43 +31,106 @@ pub struct Terminal {
 
 impl Terminal {
     pub fn new(id: u64, root: &Path, cwd: &Path, wake: Waker, testing: bool) -> Self {
-        let mut decoder = Decoder::default();
+        let (tx, rx) = mpsc::channel();
+        let ready = Arc::new(AtomicBool::new(false));
+        let preview = Arc::new(AtomicBool::new(false));
         let mut core = Core::new(120, 35);
-        let session = match Session::spawn_mapped(
-            root,
-            lumen_platform::DEFAULT_SHELL,
-            cwd,
-            (core.cols, core.rows),
-            testing,
-            wake.clone(),
-            move |data| decoder.prepare(data),
-        ) {
-            Ok(s) => {
-                core.formulas.media_dir = Some(s.media_dir.clone());
-                core.formulas.on_ready = Some(wake);
-                Some(s)
-            }
-            Err(e) => {
-                core.feed(format!("\x1b[31mPowerShell failed: {e}\x1b[0m\r\n").as_bytes());
-                None
-            }
+        let (root, cwd) = (root.to_owned(), cwd.to_owned());
+        let notify = |flag: Arc<AtomicBool>| -> Waker {
+            let wake = wake.clone();
+            Arc::new(move || {
+                if !flag.swap(true, Ordering::AcqRel) {
+                    wake();
+                }
+            })
         };
+        core.formulas.on_ready = Some(notify(preview.clone()));
+        let output = notify(ready.clone());
+        // Only ConPTY initialization moves off the GUI thread. All grid changes
+        // and queued keystrokes are consumed by the owner of this particular ID.
+        std::thread::spawn(move || {
+            let mut decoder = Decoder::default();
+            let result = Session::spawn_mapped(
+                &root,
+                lumen_platform::DEFAULT_SHELL,
+                &cwd,
+                (120, 35),
+                testing,
+                output,
+                move |data| decoder.prepare(data),
+            );
+            if tx.send(result).is_ok() {
+                wake();
+            }
+        });
         Self {
             id,
             core,
-            session,
+            session: None,
+            startup: Some(rx),
+            pending: vec![],
+            ready,
+            preview,
             surface: Surface::default(),
             wheel: 0.,
             closed: false,
         }
     }
+    pub fn starting(&self) -> bool {
+        self.startup.is_some()
+    }
+    pub fn invalidate(&mut self) {
+        self.surface.invalidate();
+    }
+    pub fn frame_current(&self) -> bool {
+        self.surface.frame_current()
+    }
+    fn connect(&mut self) -> bool {
+        let Some(rx) = self.startup.as_ref() else {
+            return false;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err("Shell worker stopped".into()),
+        };
+        self.startup = None;
+        match result {
+            Ok(session) => {
+                self.core.formulas.media_dir = Some(session.media_dir.clone());
+                let _ = session.resize(self.core.cols, self.core.rows);
+                self.session = Some(session);
+                let pending = std::mem::take(&mut self.pending);
+                self.send(pending);
+            }
+            Err(message) => {
+                self.core
+                    .feed(format!("\x1b[31mPowerShell failed: {message}\x1b[0m\r\n").as_bytes());
+            }
+        }
+        self.invalidate();
+        true
+    }
     pub fn send(&mut self, data: Vec<u8>) {
         if data.is_empty() {
             return;
         }
-        self.core.term.scroll_display(Scroll::Bottom);
+        if self.core.term.grid().display_offset() > 0 {
+            self.scroll_history(Scroll::Bottom);
+        }
         if let Some(s) = &self.session {
-            let _ = s.write(data);
+            if let Err(err) = s.write(data) {
+                self.core.feed(format!("\r\n[Lumen] {err}\r\n").as_bytes());
+                self.invalidate();
+            }
+        } else if self.starting() {
+            if self.pending.len() + data.len() <= 65536 {
+                self.pending.extend(data);
+            } else {
+                self.core
+                    .feed(b"\r\n[Lumen] Pending input exceeds 64 KiB\r\n");
+                self.invalidate();
+            }
         }
     }
     pub fn paste(&mut self, text: &str) {
@@ -76,35 +148,41 @@ impl Terminal {
     pub fn alt_screen(&self) -> bool {
         self.core.term.mode().contains(TermMode::ALT_SCREEN)
     }
-    pub fn poll(&mut self, tx: &mut Tx) -> bool {
+    pub fn poll(&mut self, tx: &mut Tx, budget: Duration) -> bool {
+        let connected = self.connect();
         let Some(s) = &self.session else {
-            return false;
+            return connected;
         };
         if s.closed.try_recv().is_ok() {
             self.closed = true;
             return true;
         }
-        let start = Instant::now();
-        let mut dirty = false;
-        while let Ok(event) = s.output.try_recv() {
-            dirty = true;
-            match event {
-                Output::Bytes(bytes) => {
-                    for reply in self.core.apply_batch(bytes) {
-                        let _ = s.write(reply);
+        let mut dirty = connected;
+        // Clear the flag before draining. A producer racing this drain will
+        // schedule another poll, even if we leave bytes queued on budget expiry.
+        if self.ready.swap(false, Ordering::AcqRel) || connected {
+            let start = Instant::now();
+            while let Ok(event) = s.output.try_recv() {
+                dirty = true;
+                match event {
+                    Output::Bytes(bytes) => {
+                        for reply in self.core.apply_batch(bytes) {
+                            let _ = s.write(reply);
+                        }
+                    }
+                    Output::Exit(_) => {
+                        self.closed = true;
+                        break;
+                    }
+                    Output::Error(msg) => {
+                        self.core.feed(msg.as_bytes());
                     }
                 }
-                Output::Exit(_) => {
-                    self.closed = true;
+                if start.elapsed() >= budget {
+                    self.ready.store(true, Ordering::Release);
+                    tx.wake_after(Duration::from_millis(1));
                     break;
                 }
-                Output::Error(message) => {
-                    self.core.feed(message.as_bytes());
-                }
-            }
-            if start.elapsed() >= Duration::from_millis(5) {
-                tx.wake_after(Duration::from_millis(1));
-                break;
             }
         }
         if self.core.has_pending_frame() {
@@ -114,47 +192,45 @@ impl Terminal {
             tx.wake_after(Duration::from_millis(16));
             dirty = true;
         }
-        let before: Vec<_> = self
-            .core
-            .formulas
-            .overlays
-            .iter()
-            .map(|o| o.raster.handle.id())
-            .collect();
-        self.core.formulas.poll();
-        dirty |= self
-            .core
-            .formulas
-            .overlays
-            .iter()
-            .map(|o| o.raster.handle.id())
-            .ne(before);
+        // A new preview can move without changing the image's pixel identity.
+        if self.preview.swap(false, Ordering::AcqRel) || dirty || self.core.is_animating() {
+            self.core.formulas.poll();
+            dirty = true;
+        }
         if self.core.is_animating() {
             self.core.graphics.tick(Instant::now());
             tx.wake_after(Duration::from_millis(16));
-            dirty = true;
+        }
+        if dirty {
+            self.invalidate();
         }
         dirty
     }
-    pub fn render(&mut self, w: f32, h: f32, scale: f32, focused: bool) -> El {
+    pub fn render(
+        &mut self,
+        w: f32,
+        h: f32,
+        scale: f32,
+        focused: bool,
+        family: &'static str,
+    ) -> El {
         let cols = (w / (scale * CW)).floor().clamp(4., 512.) as u16;
         let rows = (h / (scale * CH)).floor().clamp(2., 240.) as u16;
         if (cols, rows) != (self.core.cols, self.core.rows) {
             self.core.resize(cols, rows);
+            self.invalidate();
             if let Some(s) = &self.session {
                 let _ = s.resize(cols, rows);
             }
         }
-        self.surface.paint(&self.core, scale, focused)
+        self.surface.font(family);
+        self.surface.paint(&mut self.core, scale, focused)
     }
-    pub fn scroll(&mut self, e: WheelEvent, zoom: f32) {
-        self.wheel += if e.notch {
-            3. * e.dy.signum()
-        } else {
-            e.dy / (zoom * CH)
-        };
-        let n = self.wheel.trunc().clamp(-20., 20.) as i32;
-        self.wheel -= n as f32;
+    pub fn scroll_history(&mut self, delta: Scroll) {
+        self.surface.scroll(&mut self.core, delta);
+    }
+    pub fn scroll(&mut self, e: WheelEvent, zoom: f32, lines: u8) {
+        let n = scroll_delta(&mut self.wheel, e, zoom, lines);
         if n == 0 {
             return;
         }
@@ -179,12 +255,12 @@ impl Terminal {
         } else if m.contains(TermMode::ALT_SCREEN) {
             self.send(if n > 0 { b"\x1b[A" } else { b"\x1b[B" }.repeat(n.unsigned_abs() as usize));
         } else {
-            self.core.term.scroll_display(Scroll::Delta(n));
+            self.scroll_history(Scroll::Delta(n));
         }
     }
     pub fn key(&mut self, e: &KeyEvent) -> bool {
         if e.mods.shift && matches!(e.key, Key::PageUp | Key::PageDown) {
-            self.core.term.scroll_display(if e.key == Key::PageUp {
+            self.scroll_history(if e.key == Key::PageUp {
                 Scroll::PageUp
             } else {
                 Scroll::PageDown
@@ -199,6 +275,26 @@ impl Terminal {
             false
         }
     }
+}
+fn scroll_delta(rem: &mut f32, e: WheelEvent, zoom: f32, lines: u8) -> i32 {
+    if e.cancelled {
+        *rem = 0.;
+        return 0;
+    }
+    let delta = if let Some(ticks) = e.ticks {
+        ticks * lines as f32
+    } else if e.notch && e.dy != 0. {
+        e.dy.signum() * lines as f32
+    } else {
+        e.dy / (zoom * CH)
+    };
+    if !delta.is_finite() || delta == 0. {
+        return 0;
+    }
+    *rem += delta;
+    let n = rem.trunc().clamp(-48., 48.) as i32;
+    *rem = rem.fract();
+    n
 }
 fn encode(e: &KeyEvent, mode: TermMode) -> Option<Vec<u8>> {
     use Key::*;
@@ -270,6 +366,56 @@ fn encode(e: &KeyEvent, mode: TermMode) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wheel_preserves_notches_and_fractional_motion() {
+        let mut e = WheelEvent::default();
+        for lines in 1..=12 {
+            for ticks in -4..=4 {
+                let mut rem = 0.;
+                e.ticks = Some(ticks as f32);
+                assert_eq!(
+                    scroll_delta(&mut rem, e, 1., lines),
+                    ticks * i32::from(lines)
+                );
+                assert_eq!(rem, 0.);
+            }
+        }
+        e.ticks = None;
+        for direction in [-1., 1.] {
+            let mut rem = 0.;
+            e.dy = CH * direction / 4.;
+            for i in 1..=300 {
+                let n = scroll_delta(&mut rem, e, 1., 3);
+                assert_eq!(n, if i % 4 == 0 { direction as i32 } else { 0 });
+                assert!(rem.abs() < 1.);
+            }
+        }
+        e.dy = 1e12;
+        let mut rem = 0.;
+        assert_eq!(scroll_delta(&mut rem, e, 1., 3), 48);
+        e.dy = -CH;
+        assert_eq!(scroll_delta(&mut rem, e, 1., 3), -1);
+    }
+    #[test]
+    fn control_bytes_and_alt_screen_shortcuts() {
+        for letter in 'a'..='z' {
+            let mut mods = rune::Mods::NONE;
+            mods.ctrl = true;
+            let ev = KeyEvent {
+                key: Key::Command(letter),
+                mods,
+            };
+            assert_eq!(encode(&ev, TermMode::empty()).unwrap(), [letter as u8 & 31]);
+        }
+        let mut mods = rune::Mods::NONE;
+        mods.shift = true;
+        let ev = KeyEvent {
+            key: Key::Enter,
+            mods,
+        };
+        assert_eq!(encode(&ev, TermMode::ALT_SCREEN).unwrap(), b"\x1b[13;2u");
+        assert_eq!(encode(&ev, TermMode::empty()).unwrap(), b"\r");
+    }
     #[test]
     fn preserves_editor_keys() {
         for (key, ctrl, expected) in [

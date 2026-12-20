@@ -1451,13 +1451,14 @@ dependencies = [
 
 [[package]]
 name = "lumen-rune"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "alacritty_terminal",
  "lumen-core",
  "lumen-platform",
  "rune",
  "rune-kit",
+ "serde",
  "serde_json",
 ]
 

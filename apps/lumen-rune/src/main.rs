@@ -1,19 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod preferences;
 mod probe;
+#[cfg(test)]
+mod properties;
 mod surface;
 mod terminal;
-
-use rune::{
-    AppSpec, Color, Cx, El, Key, KeyEvent, ScrollSpec, TextStyle, Tx, Waker, WheelEvent, col, el,
-    row, text,
-};
-use rune_kit::{Kit, Markdown, math};
-use std::{cell::RefCell, path::PathBuf};
-use surface::{ACCENT, BG};
+mod ui;
+use lumen_core::layout::{Axis, Id, MAX_PANES, MAX_WORKSPACES, Snapshot, Workspace};
+use preferences::Preferences;
+use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
+use rune_kit::math;
+use std::{cell::RefCell, collections::BTreeMap, path::PathBuf};
 use terminal::Terminal;
-
-const BAR: f32 = 34.;
-const DIM: u32 = 0x92a4b4;
 
 struct Config {
     root: PathBuf,
@@ -62,64 +60,112 @@ impl Config {
     }
 }
 
-#[derive(Default)]
+// Geometry and layout serialization are shared with Iced.
 struct Tab {
-    tiles: Vec<Terminal>,
-    floats: Vec<Terminal>,
-    tile: usize,
-    float: usize,
-    floating: bool,
+    ws: Workspace,
+    tile: Id,
+    float: Option<Id>,
+    zoom: bool,
 }
 impl Tab {
-    fn active(&mut self) -> Option<&mut Terminal> {
-        if self.floating {
-            self.floats.get_mut(self.float)
-        } else {
-            self.tiles.get_mut(self.tile)
+    fn from(mut ws: Workspace) -> Self {
+        let tile = ws.tree.as_ref().map(|t| t.leaves()[0]).unwrap_or(0);
+        let float = ws.floats.last().map(|f| f.id);
+        if !ws.focused_float() {
+            ws.show_floats = false;
         }
-    }
-    fn focus(&mut self, dir: isize) {
-        let (list, i) = if self.floating {
-            (&self.floats, &mut self.float)
-        } else {
-            (&self.tiles, &mut self.tile)
+        let mut tab = Self {
+            ws,
+            tile,
+            float,
+            zoom: false,
         };
-        if !list.is_empty() {
-            *i = (*i as isize + dir).rem_euclid(list.len() as isize) as usize;
+        tab.repair();
+        tab
+    }
+    fn repair(&mut self) {
+        if self.ws.tree.is_none() && !self.ws.floats.is_empty() {
+            let id = self.ws.floats.last().unwrap().id;
+            self.ws.toggle_float(id);
+        }
+        let Some(tree) = &self.ws.tree else { return };
+        if !tree.contains(self.tile) {
+            self.tile = tree.leaves()[0];
+        }
+        if !self.ws.floats.iter().any(|f| Some(f.id) == self.float) {
+            self.float = self.ws.floats.last().map(|f| f.id);
+        }
+        let id = self
+            .ws
+            .focus
+            .filter(|i| tree.contains(*i) || self.ws.focused_float())
+            .unwrap_or(self.tile);
+        self.focus(id);
+    }
+    fn focus(&mut self, id: Id) {
+        let float = self.ws.floats.iter().any(|p| p.id == id);
+        if float {
+            self.float = Some(id);
+        } else if self.ws.tree.as_ref().is_some_and(|t| t.contains(id)) {
+            self.tile = id;
+        } else {
+            return;
+        }
+        self.ws.show_floats = float;
+        self.ws.focus = Some(id);
+    }
+    fn cycle(&mut self, back: bool) {
+        if let Some(id) = self.ws.focus.and_then(|id| self.ws.cycle(id, back)) {
+            self.focus(id);
         }
     }
-    fn clean(&mut self) {
-        for (v, i) in [
-            (&mut self.tiles, &mut self.tile),
-            (&mut self.floats, &mut self.float),
-        ] {
-            let last = v.get(*i).map(|p| p.id);
-            v.retain(Terminal::alive);
-            *i = v
-                .iter()
-                .position(|p| Some(p.id) == last)
-                .unwrap_or_else(|| (*i).min(v.len().saturating_sub(1)));
+    fn switch_layer(&mut self) {
+        if self.ws.focused_float() {
+            self.focus(self.tile)
+        } else if let Some(id) = self.float {
+            self.focus(id)
         }
-        if self.tiles.is_empty() && !self.floats.is_empty() {
-            self.tiles.push(self.floats.remove(self.float));
-            self.float = self.float.min(self.floats.len().saturating_sub(1));
-            self.floating = false;
-        }
-        self.floating &= !self.floats.is_empty();
+        self.zoom = false;
     }
+    fn remove(&mut self, id: Id) {
+        let focus = self.ws.focus == Some(id);
+        let was_float = self.ws.focused_float();
+        self.ws.remove(id);
+        if focus {
+            self.zoom = false;
+            if was_float && self.ws.floats.is_empty() {
+                self.ws.focus = Some(self.tile);
+            }
+        }
+        self.repair();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Panel {
+    #[default]
+    Closed,
+    Display,
+    Layout,
+    Fonts,
+    Close(Id),
 }
 struct State {
     conf: Config,
     wake: Option<Waker>,
-    tabs: RefCell<Vec<Tab>>,
+    tabs: Vec<Tab>,
     current: usize,
-    serial: u64,
+    serial: Id,
+    panes: RefCell<BTreeMap<Id, Terminal>>,
+    prefs: Preferences,
+    panel: Panel,
+    note: Option<String>,
     probe: Option<probe::Probe>,
     draws: std::cell::Cell<u64>,
-    scale: f32,
     prefix: bool,
     reading: bool,
     math: math::Client,
+    math_version: u64,
 }
 impl State {
     fn new() -> Self {
@@ -133,125 +179,229 @@ impl State {
             );
         }
         Self {
+            prefs: Preferences::new(&conf),
+            panel: Panel::Closed,
+            note: None,
             probe,
             draws: Default::default(),
             reading: conf.show_doc,
             conf,
             wake: None,
-            tabs: RefCell::default(),
+            tabs: vec![],
+            panes: RefCell::default(),
             current: 0,
             serial: 0,
-            scale: 1.,
             prefix: false,
             math: math::Client::default(),
+            math_version: 0,
         }
     }
-    fn spawn(&mut self, tab: bool) {
-        let Some(wake) = self.wake.clone() else {
-            return;
-        };
-        let tabs = self.tabs.get_mut();
-        if tabs
-            .iter()
-            .map(|t| t.tiles.len() + t.floats.len())
-            .sum::<usize>()
-            >= 32
-        {
-            return;
-        }
-        if tab || tabs.is_empty() {
-            self.current = tabs.len();
-            tabs.push(Tab::default());
-        }
-        let t = &mut tabs[self.current];
+    fn id(&self) -> Option<Id> {
+        self.tabs.get(self.current)?.ws.focus
+    }
+    fn active(&mut self) -> Option<&mut Terminal> {
+        let id = self.id()?;
+        self.panes.get_mut().get_mut(&id)
+    }
+    fn new_session(&mut self) -> Id {
         self.serial += 1;
-        let term = Terminal::new(
-            self.serial,
+        let id = self.serial;
+        let t = Terminal::new(
+            id,
             &self.conf.root,
             &self.conf.cwd,
-            wake,
+            self.wake.clone().unwrap(),
             self.conf.testing,
         );
-        if t.floating {
-            t.float = t.floats.len();
-            t.floats.push(term);
-        } else {
-            t.tile = t.tiles.len();
-            t.tiles.push(term);
+        self.panes.get_mut().insert(id, t);
+        id
+    }
+    fn spawn(&mut self, tab: bool, axis: Axis) {
+        if self.panes.get_mut().len() >= MAX_PANES {
+            self.note = Some("已达到 32 个会话上限".into());
+            return;
         }
-        self.reading = false;
+        let id = self.new_session();
+        if tab || self.tabs.is_empty() {
+            self.current = self.tabs.len();
+            self.tabs
+                .push(Tab::from(Workspace::new("PowerShell".into(), id)));
+        } else {
+            let t = &mut self.tabs[self.current];
+            t.zoom = false;
+            t.ws.insert(id, axis);
+            t.focus(id);
+        }
+        self.select(self.current);
+    }
+    fn split(&mut self, axis: Axis) {
+        if self.panes.get_mut().len() < MAX_PANES
+            && let Some(t) = self.tabs.get_mut(self.current)
+        {
+            t.focus(t.tile);
+        }
+        self.spawn(false, axis);
     }
     fn select(&mut self, i: usize) {
-        self.current = i;
+        if i < self.tabs.len() {
+            self.current = i;
+        }
         self.reading = false;
         self.prefix = false;
+        self.panel = Panel::Closed;
+        self.note = None;
     }
     fn change(&mut self, d: isize) {
-        let n = self.tabs.get_mut().len();
+        let n = self.tabs.len();
         if n > 0 {
             self.select((self.current as isize + d).rem_euclid(n as isize) as usize);
         }
     }
     fn toggle(&mut self) {
-        self.reading = false;
-        let Some(t) = self.tabs.get_mut().get_mut(self.current) else {
+        let Some(t) = self.tabs.get_mut(self.current) else {
             return;
         };
-        t.floating = !t.floating;
-        if t.floating && t.floats.is_empty() {
-            self.spawn(false);
-            let t = &mut self.tabs.get_mut()[self.current];
-            t.floating = !t.floats.is_empty();
+        if t.ws.floats.is_empty() {
+            if self.panes.get_mut().len() >= MAX_PANES {
+                self.note = Some("已达到 32 个会话上限".into());
+                return;
+            }
+            let id = self.new_session();
+            let t = &mut self.tabs[self.current];
+            t.ws.add_float(id);
+            t.focus(id);
+            t.zoom = false;
+        } else {
+            t.switch_layer();
+        }
+        self.select(self.current);
+    }
+    fn move_layer(&mut self) {
+        let Some(id) = self.id() else { return };
+        let t = &mut self.tabs[self.current];
+        if !t.ws.focused_float() && t.ws.tree.as_ref().is_none_or(|w| w.leaves().len() == 1) {
+            self.note = Some("请先分屏，至少保留一个平铺窗格".into());
+            return;
+        }
+        t.ws.toggle_float(id);
+        t.zoom = false;
+        t.repair();
+        self.select(self.current);
+    }
+    fn focus(&mut self, id: Id) {
+        if self.panel == Panel::Closed
+            && let Some(t) = self.tabs.get_mut(self.current)
+        {
+            t.focus(id);
         }
     }
-    fn active(&mut self) -> Option<&mut Terminal> {
-        self.tabs.get_mut().get_mut(self.current)?.active()
-    }
-    fn focus(&mut self, id: u64) {
-        if let Some(t) = self.tabs.get_mut().get_mut(self.current) {
-            if let Some(i) = t.tiles.iter().position(|p| p.id == id) {
-                t.tile = i;
-                t.floating = false;
-            }
-            if let Some(i) = t.floats.iter().position(|p| p.id == id) {
-                t.float = i;
-                t.floating = true;
+    fn close(&mut self, id: Id) {
+        self.panes.get_mut().remove(&id);
+        if self.panel == Panel::Close(id) {
+            self.panel = Panel::Closed;
+        }
+        if let Some(i) = self.tabs.iter().position(|t| t.ws.ids().contains(&id)) {
+            self.tabs[i].remove(id);
+            if self.tabs[i].ws.tree.is_none() {
+                self.tabs.remove(i);
+                if i < self.current {
+                    self.current -= 1
+                }
+                self.current = self.current.min(self.tabs.len().saturating_sub(1));
+                self.prefix = false;
             }
         }
+    }
+    fn open(&mut self, panel: Panel) {
+        self.panel = panel;
+        self.prefix = false;
+        self.note = None;
+        if panel != Panel::Closed
+            && let Some(w) = &self.wake
+        {
+            self.prefs.load_fonts(w.clone());
+        }
+    }
+    fn zoom(&mut self, step: i8) {
+        self.prefs.display.zoom(step);
+        self.prefs.save();
+    }
+    fn save_layout(&mut self) {
+        let snap = Snapshot {
+            version: 1,
+            active: self.current,
+            workspaces: self.tabs.iter().map(|t| t.ws.clone()).collect(),
+        };
+        self.note = Some(
+            if snap.workspaces.len() > MAX_WORKSPACES {
+                "布局最多可保存 16 个标签"
+            } else if preferences::save(&self.prefs.root.join("layout.json"), &snap).is_ok() {
+                "已保存布局，仅记录窗格位置"
+            } else {
+                "保存布局失败"
+            }
+            .into(),
+        );
+    }
+    fn load_layout(&mut self) {
+        let snap = std::fs::read(self.prefs.root.join("layout.json"))
+            .ok()
+            .and_then(|b| Snapshot::decode(&b).ok());
+        let Some(snapshot) = snap.filter(|p| p.workspaces.iter().all(|w| w.tree.is_some())) else {
+            self.note = Some("未找到可用的布局".into());
+            return;
+        };
+        let ids: Vec<_> = snapshot.workspaces.iter().flat_map(|w| w.ids()).collect();
+        if ids.len() + self.panes.get_mut().len() > MAX_PANES {
+            self.note = Some("恢复后会超过 32 个会话上限".into());
+            return;
+        }
+        let map = ids.into_iter().map(|id| (id, self.new_session())).collect();
+        let active = self.tabs.len() + snapshot.active;
+        for mut w in snapshot.workspaces {
+            w.remap(&map);
+            self.tabs.push(Tab::from(w));
+        }
+        self.select(active);
     }
 }
 fn setup(s: &mut State, wake: Waker) {
     s.math.set_waker(wake.clone());
+    if !s.prefs.display.chinese_font.is_empty() {
+        s.prefs.load_fonts(wake.clone());
+    }
     s.wake = Some(wake);
-    s.spawn(true);
+    s.spawn(true, Axis::Vertical);
     s.reading = s.conf.show_doc;
 }
 fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
-    let mut changed = s.math.changed() && s.reading;
-    let tabs = s.tabs.get_mut();
-    for (i, t) in tabs.iter_mut().enumerate() {
-        let count = t.tiles.len();
-        for (index, p) in t.tiles.iter_mut().chain(t.floats.iter_mut()).enumerate() {
-            let dirty = p.poll(tx);
-            let visible = index < count || (t.floating && index == count + t.float);
-            changed |= !p.alive() || (dirty && visible && i == s.current && !s.reading);
-        }
-        t.clean();
+    let math = s.math.changed();
+    if math {
+        s.math_version += 1;
     }
-    for i in (0..tabs.len()).rev() {
-        if tabs[i].tiles.is_empty() {
-            tabs.remove(i);
-            if i < s.current {
-                s.current -= 1;
-            }
-            changed = true;
+    let mut changed = s.prefs.poll() | (math && s.reading);
+    let mut exited = Vec::new();
+    let active = s.id();
+    let tab = s.tabs.get(s.current);
+    let panes = s.panes.get_mut();
+    let budget = std::time::Duration::from_micros(3000 / panes.len().max(1) as u64);
+    for (&id, p) in panes.iter_mut() {
+        let visible = active == Some(id)
+            || tab.is_some_and(|t| !t.zoom && t.ws.tree.as_ref().is_some_and(|w| w.contains(id)));
+        let dirty = p.poll(tx, budget);
+        changed |= visible && dirty && !s.reading;
+        if !p.alive() {
+            exited.push(id);
         }
     }
-    s.current = s.current.min(tabs.len().saturating_sub(1));
-    if tabs.is_empty() && s.wake.is_some() {
+    for id in exited {
+        s.close(id);
+        changed = true;
+    }
+    if s.tabs.is_empty() && s.wake.is_some() {
         tx.quit();
     }
-    if !tabs.is_empty()
+    if !s.tabs.is_empty()
         && let Some(mut p) = s.probe.take()
     {
         changed |= p.step(s, tx);
@@ -268,10 +418,44 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command(c) => c.to_ascii_lowercase(),
         _ => '\0',
     };
+    let ctrl = e.mods.ctrl || e.mods.cmd;
+    if ctrl && !e.mods.alt && ch == ',' {
+        s.open(if s.panel == Panel::Closed {
+            Panel::Display
+        } else {
+            Panel::Closed
+        });
+        return true;
+    }
+    if s.panel != Panel::Closed {
+        match (&e.key, ch) {
+            (Key::Escape, _) => s.open(if s.panel == Panel::Fonts {
+                Panel::Display
+            } else {
+                Panel::Closed
+            }),
+            (Key::Tab, _) => s.open(if s.panel == Panel::Layout {
+                Panel::Display
+            } else {
+                Panel::Layout
+            }),
+            (Key::Enter, _) => {
+                if let Panel::Close(id) = s.panel {
+                    s.close(id);
+                }
+                s.open(Panel::Closed);
+            }
+            (_, '+' | '=') => s.zoom(1),
+            (_, '-') => s.zoom(-1),
+            (_, '0') if ctrl => s.zoom(0),
+            _ => {}
+        }
+        return true;
+    }
     if s.prefix {
         s.prefix = false;
         match (&e.key, ch) {
-            (_, 'n') => s.spawn(true),
+            (_, 'n') => s.spawn(true, Axis::Vertical),
             (Key::Left, _) | (_, 'h') => s.change(-1),
             (Key::Right, _) | (_, 'l') => s.change(1),
             (Key::Escape, _) => {}
@@ -284,15 +468,14 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    let ctrl = e.mods.ctrl || e.mods.cmd;
     if ctrl && !e.mods.alt {
         match ch {
             't' if !e.mods.shift => s.prefix = true,
-            't' => s.spawn(true),
+            't' => s.spawn(true, Axis::Vertical),
             'm' if e.mods.shift => s.reading = !s.reading,
-            '+' | '=' => s.scale = (s.scale + 0.1).min(2.),
-            '-' => s.scale = (s.scale - 0.1).max(0.7),
-            '0' => s.scale = 1.,
+            '+' | '=' => s.zoom(1),
+            '-' => s.zoom(-1),
+            '0' => s.zoom(0),
             'v' if !s.reading && (e.mods.shift || s.active().is_some_and(|p| !p.alt_screen())) => {
                 let id = s.active().map(|p| p.id);
                 tx.read_clipboard(move |s: &mut State, c, _| {
@@ -315,11 +498,17 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if e.mods.alt && !ctrl {
         match ch {
-            'n' => s.spawn(false),
+            'n' => s.spawn(false, Axis::Vertical),
             'f' => s.toggle(),
+            'd' => s.split(Axis::Horizontal),
+            'z' => {
+                if let Some(t) = s.tabs.get_mut(s.current) {
+                    t.zoom = !t.zoom;
+                }
+            }
             'h' | 'l' | 'j' | 'k' => {
-                if let Some(t) = s.tabs.get_mut().get_mut(s.current) {
-                    t.focus(if ch == 'h' || ch == 'k' { -1 } else { 1 });
+                if let Some(t) = s.tabs.get_mut(s.current) {
+                    t.cycle(ch == 'h' || ch == 'k');
                 }
             }
             _ => return !s.reading && s.active().is_some_and(|p| p.key(e)),
@@ -333,199 +522,31 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    s.active().is_some_and(|p| p.key(e))
+    if let Some(p) = s.active() {
+        let handled = p.key(e);
+        // Normal typing changes the display when the PTY echoes, not when we
+        // enqueue the byte. Do not rebuild a pre-echo copy of the same view.
+        if handled && p.frame_current() {
+            tx.live_only();
+        }
+        return handled;
+    }
+    false
 }
 
-fn label(s: impl Into<String>, color: u32, size: f32) -> El {
-    text(s.into())
-        .font(TextStyle::new(size, 520.))
-        .color(Color::srgb(color))
-}
-fn button(title: impl Into<String>, lit: bool) -> El {
-    row()
-        .items_center()
-        .px(11.)
-        .h(26.)
-        .radius(5.)
-        .fill(Color::srgb(if lit { 0x233c39 } else { 0x1a2228 }))
-        .child(label(title, if lit { ACCENT } else { DIM }, 12.))
-}
-fn pane(
-    p: &mut Terminal,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    scale: f32,
-    focus: bool,
-    frame: bool,
-) -> El {
-    let id = p.id;
-    let mut shell = el()
-        .key(format!("term-{id}"))
-        .absolute(x, y)
-        .size(w, h)
-        .fill(Color::srgb(BG))
-        .clip_rounded(if frame { 5. } else { 0. })
-        .on_press(move |s: &mut State| s.focus(id))
-        .on_wheel(move |s: &mut State, e: WheelEvent, _: &mut Tx| {
-            s.focus(id);
-            if e.mods.ctrl {
-                s.scale = (s.scale + e.dy.signum() * 0.1).clamp(0.7, 2.);
-            } else {
-                let scale = s.scale;
-                if let Some(p) = s.active() {
-                    p.scroll(e, scale);
-                }
-            }
-            true
-        });
-    if frame {
-        shell = shell.border(1., Color::srgb(if focus { 0x63bca5 } else { 0x314048 }));
-    }
-    shell.child(
-        p.render((w - 12.).max(1.), (h - 12.).max(1.), scale, focus)
-            .absolute(6., 6.),
-    )
-}
-fn view(s: &State, cx: &mut Cx<State>) -> El {
-    s.draws.set(s.draws.get() + 1);
-    let (w, h) = cx.window_size();
-    let mut tabs = s.tabs.borrow_mut();
-    let mut bar = row()
-        .size(w, BAR)
-        .items_center()
-        .px(6.)
-        .gap(4.)
-        .fill(Color::srgb(0x10161b));
-    for i in 0..tabs.len() {
-        bar = bar.child(
-            button(
-                format!("  {:02}   PowerShell", i + 1),
-                i == s.current && !s.reading,
-            )
-            .key(format!("tab-{i}"))
-            .on_press(move |s: &mut State| s.select(i)),
-        );
-    }
-    bar = bar.child(button("＋", false).on_press(|s: &mut State| s.spawn(true)));
-    if w > tabs.len() as f32 * 129. + 412. {
-        let hint = if s.prefix {
-            "TAB    H / L / N"
-        } else {
-            "LUMEN   /   RUNE"
-        };
-        bar = bar
-            .child(el().grow(1.))
-            .child(label(hint, if s.prefix { ACCENT } else { DIM }, 11.))
-            .child(button("浮窗   Alt F", false).on_press(|s: &mut State| s.toggle()))
-            .child(
-                button(
-                    if s.reading {
-                        "终端   Esc"
-                    } else {
-                        "阅读   Ctrl ⇧ M"
-                    },
-                    s.reading,
-                )
-                .on_press(|s: &mut State| s.reading = !s.reading),
-            );
-    }
-    let main = col()
-        .key("screen")
-        .size(w, h)
-        .fill(Color::srgb(BG))
-        .child(bar);
-    if s.reading {
-        let doc = Markdown::new(s.conf.document.clone())
-            .selectable(true)
-            .build(&Kit::neutral(true));
-        let pad = ((w - 900.) / 2.).clamp(22., 320.);
-        return main.child(
-            col()
-                .size(w, h - BAR)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .px(pad)
-                .py(24.)
-                .child(doc),
-        );
-    }
-    let Some(t) = tabs.get_mut(s.current) else {
-        return main;
-    };
-    let foot = 20.;
-    let h = h - foot;
-    let n = t.tiles.len();
-    let mut body = el().size(w, h - BAR).clip_rounded(0.);
-    let width = (w / n.max(1) as f32).floor();
-    for (i, p) in t.tiles.iter_mut().enumerate() {
-        body = body.child(pane(
-            p,
-            width * i as f32,
-            0.,
-            width,
-            h - BAR,
-            s.scale,
-            !t.floating && i == t.tile,
-            n > 1,
-        ));
-    }
-    if t.floating
-        && let Some(p) = t.floats.get_mut(t.float)
-    {
-        let (pw, ph) = ((w * 0.77).round(), ((h - BAR) * 0.75).round());
-        let (x, y) = (((w - pw) * 0.5).round(), ((h - BAR - ph) * 0.5).round());
-        body = body
-            .child(
-                el().absolute(0., 0.)
-                    .size(w, h - BAR)
-                    .fill(Color::srgba_u8(3, 8, 12, 125))
-                    .on_press(|s: &mut State| s.toggle()),
-            )
-            .child(pane(p, x, y, pw, ph, s.scale, true, true));
-    }
-    let layer = if t.floating {
-        format!("浮窗  {}/{}", t.float + 1, t.floats.len())
-    } else {
-        format!("分屏  {}/{}", t.tile + 1, n)
-    };
-    let size = t
-        .active()
-        .map(|p| {
-            format!(
-                "{} × {}     {:.0}%",
-                p.core.cols,
-                p.core.rows,
-                s.scale * 100.
-            )
-        })
-        .unwrap_or_default();
-    let mut status = row()
-        .size(w, foot)
-        .px(10.)
-        .items_center()
-        .gap(18.)
-        .fill(Color::srgb(0x10161b))
-        .child(label(layer, ACCENT, 11.));
-    if w >= 720. {
-        status = status.child(label(
-            "Alt N   新建     ·     Alt H / L   切换     ·     Ctrl T   标签页",
-            DIM,
-            11.,
-        ));
-    }
-    main.child(body)
-        .child(status.child(el().grow(1.)).child(label(size, DIM, 11.)))
-}
 fn main() {
-    rune::run(AppSpec::<State> {
+    let state = State::new();
+    let low_latency = state.prefs.initial_latency;
+    let app = AppSpec::<State> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        min_size: Some((460., 260.)),
+        min_size: Some((480., 320.)),
         families: ("Segoe UI, Microsoft YaHei UI", "Consolas"),
-        ..AppSpec::new("Lumen  /  Rune", (1440., 920.), State::new, view)
-    });
+        ..AppSpec::new("Lumen  /  Rune", (1440., 920.), State::new, ui::view)
+    }
+    .with_state(state)
+    .keyboard_dispatch(rune::KeyboardDispatch::Immediate)
+    .pointer_dispatch(rune::PointerDispatch::Immediate);
+    app.vsync(!low_latency).run();
 }

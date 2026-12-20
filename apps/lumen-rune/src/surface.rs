@@ -15,26 +15,39 @@ use std::{collections::HashMap, rc::Rc};
 pub const CW: f32 = 9.;
 pub const CH: f32 = 20.;
 pub const BG: u32 = 0x14181b;
-pub const ACCENT: u32 = 0x80dfc0;
+pub const DEFAULT_FONT: &str = "Microsoft YaHei UI";
 fn ink(c: Ink) -> Color {
     Color::srgb_u8(c.r, c.g, c.b)
 }
 
 struct Row {
     raw: Vec<Cell>,
+    revision: u64,
     layout: Rc<GridRow>,
     private: bool,
+    had_overlay: bool,
     block: Option<usize>,
 }
 #[derive(Default)]
 pub struct Surface {
     rows: HashMap<usize, Row>,
+    revision: u64,
+    visible: Vec<usize>,
     pixels: HashMap<u64, Pixels>,
     scale: f32,
+    font: Option<&'static str>,
+    // A pane whose content is unchanged can reuse the entire immutable element.
+    cached: Option<(bool, El)>,
     palette: Vec<Option<alacritty_terminal::vte::ansi::Rgb>>,
 }
 
-fn shape(core: &Core, cells: &[Cell], scale: f32, block: Option<usize>) -> Row {
+fn shape(
+    core: &Core,
+    cells: &[Cell],
+    scale: f32,
+    block: Option<usize>,
+    family: &'static str,
+) -> Row {
     // Consolas has a 1126/2048 em advance. Keep its ASCII advance on the PTY grid.
     let style = TextStyle::new(CW * scale * 2048. / 1126., 400.)
         .mono()
@@ -114,7 +127,7 @@ fn shape(core: &Core, cells: &[Cell], scale: f32, block: Option<usize>) -> Row {
                         400.
                     },
                 )
-                .family(rune::Family::Named("Microsoft YaHei UI"))
+                .family(rune::Family::Named(family))
                 .lh(CH * scale);
             }
             pinned.push((x, if wide { 2 } else { 1 }, text, font, ink(fg)));
@@ -133,8 +146,10 @@ fn shape(core: &Core, cells: &[Cell], scale: f32, block: Option<usize>) -> Row {
     }
     Row {
         raw: cells.to_vec(),
+        revision: 0,
         layout: Rc::new(layout),
         private,
+        had_overlay: !core.formulas.overlays.is_empty(),
         block,
     }
 }
@@ -143,13 +158,95 @@ fn shape(core: &Core, cells: &[Cell], scale: f32, block: Option<usize>) -> Row {
 mod tests {
     use super::*;
     #[test]
+    fn scroll_reuse_never_masks_intervening_output_or_eviction() {
+        use alacritty_terminal::grid::Scroll;
+        let mut core = Core::new(68, 21);
+        let mut surface = Surface::default();
+        for i in 0..350 {
+            core.feed(format!("{i} 中文 e\u{301}\r\n").as_bytes());
+        }
+        for i in 0..2400 {
+            if i % 31 == 0 {
+                core.feed(format!("insert {i}\r\n").as_bytes());
+                surface.invalidate();
+            }
+            let dir = if i % 160 < 80 { 1 } else { -1 };
+            for _ in 0..(1 + i % 2) {
+                surface.scroll(&mut core, Scroll::Delta(2 * dir));
+            }
+            let _ = surface.paint(&mut core, 1., true);
+            let grid = core.term.grid();
+            assert_eq!(surface.visible.len(), core.rows as usize);
+            for (y, key) in surface.visible.iter().enumerate() {
+                let line = Line(y as i32 - grid.display_offset() as i32);
+                let actual = &grid[line][Column(0)..Column(core.cols as usize)];
+                assert!(surface.rows[key].raw == actual, "step {i}, row {y}");
+            }
+            assert!(surface.rows.len() <= core.rows as usize * 5);
+        }
+    }
+
+    #[test]
+    fn dirty_rows_match_the_actual_viewport_under_scroll_reflow_and_alternate_screen() {
+        use alacritty_terminal::grid::Scroll;
+        let mut core = Core::new(86, 28);
+        let mut surface = Surface::default();
+        let mut state = 437u32;
+        for step in 0..2800 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            match state % 19 {
+                0 => core.resize(38 + (state % 60) as u16, 6 + (state % 25) as u16),
+                1 => surface.scroll(&mut core, Scroll::Delta((state % 13) as i32 - 6)),
+                2 => {
+                    core.feed(b"\x1b[?1049h");
+                }
+                3 => {
+                    core.feed(b"\x1b[?1049l");
+                }
+                4 => {
+                    core.feed(b"\x1b[1;1H\x1b[2K");
+                }
+                5 => {
+                    core.feed(b"\x1b[3;6H\x1b[4P");
+                }
+                6 => {
+                    core.feed(b"\x1b[38;2;241;241;241m\x1b[2L");
+                }
+                7 => {
+                    core.feed(b"\x1b[0m\x1b[2M");
+                }
+                8 => {
+                    core.feed(b"\x1b[1;1H\x1b[3S");
+                }
+                _ => {
+                    core.feed(format!("行内公式 {step} e\u{301} 光标\r\n").as_bytes());
+                }
+            }
+            if state % 19 != 1 {
+                surface.invalidate();
+            }
+            let _ = surface.paint(&mut core, 1., true);
+            let grid = core.term.grid();
+            for (y, key) in surface.visible.iter().enumerate() {
+                let row = &grid[Line(y as i32 - grid.display_offset() as i32)]
+                    [Column(0)..Column(core.cols as usize)];
+                assert!(
+                    surface.rows[key].raw == row,
+                    "stale row {y} step {step}, operation {}",
+                    state % 19
+                );
+            }
+            assert!(surface.rows.len() <= core.rows as usize * 5);
+        }
+    }
+    #[test]
     fn preview_anchors_are_rechecked_even_if_characters_do_not_change() {
         let core = Core::new(80, 24);
         for c in ['\u{e000}', '\u{f8ff}', '\u{f0000}', '\u{fef80}', 'A', '中'] {
             let mut cell = Cell::default();
             cell.c = c;
             assert_eq!(
-                shape(&core, &[cell], 1., None).private,
+                shape(&core, &[cell], 1., None, DEFAULT_FONT).private,
                 !matches!(c, 'A' | '中')
             );
         }
@@ -159,10 +256,11 @@ mod tests {
         let mut core = Core::new(80, 24);
         core.feed(b"abc\x1b[H");
         let mut surface = Surface::default();
-        let _ = surface.paint(&core, 1., true);
+        let _ = surface.paint(&mut core, 1., true);
         let old: Vec<_> = surface.rows.values().map(|r| r.layout.clone()).collect();
         core.feed(b"\x1b[C");
-        let _ = surface.paint(&core, 1., true);
+        surface.invalidate();
+        let _ = surface.paint(&mut core, 1., true);
         assert_eq!(
             surface
                 .rows
@@ -172,7 +270,7 @@ mod tests {
             23
         );
         assert!(surface.rows.values().any(|r| r.block == Some(1)));
-        let _ = surface.paint(&core, 1., false);
+        let _ = surface.paint(&mut core, 1., false);
         assert!(surface.rows.values().all(|r| r.block.is_none()));
     }
 }
@@ -184,7 +282,34 @@ struct Layer {
     image: Image,
 }
 impl Surface {
-    pub fn paint(&mut self, core: &Core, scale: f32, active: bool) -> El {
+    pub fn invalidate(&mut self) {
+        self.revision += 1;
+        self.cached = None;
+    }
+    // Moving the viewport changes no backing cells. A write, resize or change
+    // of font invalidates this shortcut even if it precedes a scroll in one frame.
+    pub fn scroll(&mut self, core: &mut Core, delta: alacritty_terminal::grid::Scroll) {
+        core.term.scroll_display(delta);
+        self.cached = None;
+    }
+    pub fn frame_current(&self) -> bool {
+        self.cached.is_some()
+    }
+    pub fn font(&mut self, family: &'static str) {
+        if self.font != Some(family) {
+            self.font = Some(family);
+            self.rows.clear();
+            self.invalidate();
+        }
+    }
+    pub fn paint(&mut self, core: &mut Core, scale: f32, active: bool) -> El {
+        if let Some((focus, ref frame)) = self.cached
+            && self.scale == scale
+            && focus == active
+        {
+            return frame.clone();
+        }
+        let family = self.font.unwrap_or(DEFAULT_FONT);
         let colors = core.term.colors();
         let n = alacritty_terminal::term::color::COUNT;
         if self.scale != scale
@@ -195,13 +320,37 @@ impl Surface {
             self.palette = (0..n).map(|i| colors[i]).collect();
             self.scale = scale;
         }
+        // Damage is relative to the viewport. Pointer identity alone is insufficient
+        // after scrollback or a resize, as Alacritty recycles backing rows.
+        let mut changed = [false; 240];
+        match core.term.damage() {
+            alacritty_terminal::term::TermDamage::Full => changed.fill(true),
+            alacritty_terminal::term::TermDamage::Partial(lines) => {
+                for line in lines {
+                    if let Some(flag) = changed.get_mut(line.line) {
+                        *flag = true;
+                    }
+                }
+            }
+        }
+        core.term.reset_damage();
         let content = core.term.renderable_content();
         let offset = content.display_offset;
         let data = core.term.grid();
         let cursor = &content.cursor;
         let pos = cursor.point;
         let show = active && offset == 0 && cursor.shape != CursorShape::Hidden && pos.line.0 >= 0;
-        let mut old = std::mem::take(&mut self.rows);
+        // Keep only a short history. Do not discard the visible rows at eviction.
+        if self.rows.len() > core.rows as usize * 4 {
+            let mut old = std::mem::take(&mut self.rows);
+            for key in self.visible.iter().take(core.rows as usize) {
+                if let Some(row) = old.remove(key) {
+                    self.rows.insert(*key, row);
+                }
+            }
+        }
+        let previous = std::mem::take(&mut self.visible);
+        let mut visible = Vec::with_capacity(core.rows as usize);
         let mut rows = Vec::with_capacity(core.rows as usize);
         for y in 0..core.rows {
             let cells =
@@ -209,13 +358,26 @@ impl Surface {
             let key = cells.as_ptr() as usize;
             let block = (show && cursor.shape == CursorShape::Block && pos.line.0 == i32::from(y))
                 .then_some(pos.column.0);
-            let row = old
-                .remove(&key)
-                .filter(|r| !r.private && r.block == block && r.raw == cells)
-                .unwrap_or_else(|| shape(core, cells, scale, block));
-            rows.push(row.layout.clone());
-            self.rows.insert(key, row);
+            let y = y as usize;
+            let clean = previous.get(y) == Some(&key) && !changed.get(y).copied().unwrap_or(true);
+            let cached = self.rows.get_mut(&key).filter(|row| {
+                row.block == block
+                    && (!row.private || core.formulas.overlays.is_empty() && !row.had_overlay)
+                    && row.raw.len() == cells.len()
+                    && (row.revision == self.revision || clean || row.raw == cells)
+            });
+            if let Some(row) = cached {
+                row.revision = self.revision;
+                rows.push(row.layout.clone());
+            } else {
+                let mut row = shape(core, cells, scale, block, family);
+                row.revision = self.revision;
+                rows.push(row.layout.clone());
+                self.rows.insert(key, row);
+            }
+            visible.push(key);
         }
+        self.visible = visible;
         let clip = Rect {
             x: 0.,
             y: 0.,
@@ -352,6 +514,67 @@ impl Surface {
                 _ => panel,
             };
         }
+        self.cached = Some((active, panel.clone()));
         panel
+    }
+}
+
+#[cfg(test)]
+mod costs {
+    use super::*;
+    use std::{hint::black_box, time::Instant};
+    #[test]
+    #[ignore = "release CPU benchmark; run with --ignored --nocapture"]
+    fn grid_cpu() {
+        for (cols, rows, cjk) in [(158, 42, false), (158, 42, true), (300, 80, true)] {
+            let mut core = Core::new(cols, rows);
+            let mut surface = Surface::default();
+            let body = if cjk {
+                "A中文实验 ".repeat((cols as usize - 10) / 10)
+            } else {
+                "Lumen abc ".repeat((cols as usize - 10) / 10)
+            };
+            for i in 0..300 {
+                core.feed(format!("{i:04} {body}\r\n").as_bytes());
+            }
+            for mode in ["stable", "one-cell", "scroll"] {
+                let mut times = Vec::new();
+                for pass in 0..7 {
+                    let start = Instant::now();
+                    for i in 0..240 {
+                        match mode {
+                            "one-cell" => {
+                                core.feed(if i % 2 == 0 {
+                                    b"\x1b[1;1Hx"
+                                } else {
+                                    b"\x1b[1;1Hy"
+                                });
+                                surface.invalidate();
+                            }
+                            "scroll" => {
+                                surface.scroll(
+                                    &mut core,
+                                    alacritty_terminal::grid::Scroll::Delta(if i % 120 < 60 {
+                                        3
+                                    } else {
+                                        -3
+                                    }),
+                                );
+                            }
+                            _ => {}
+                        }
+                        let _ = black_box(surface.paint(&mut core, 1., true));
+                    }
+                    if pass > 0 {
+                        times.push(start.elapsed().as_nanos() / 240);
+                    }
+                }
+                times.sort();
+                println!(
+                    "CPU {cols} {rows} {cjk} {mode} {} ns",
+                    (times[2] + times[3]) / 2
+                );
+            }
+        }
     }
 }

@@ -66,8 +66,12 @@ impl Probe {
             return false;
         }
         let draws = s.draws.get();
-        let scale = s.scale;
+        let scale = s.prefs.display.scale;
+        let fonts_ready = s.prefs.fonts.is_some();
         let t = s.active().unwrap();
+        if matches!(self.stage, 2 | 7 | 20 | 22) {
+            t.invalidate();
+        }
         let ms = age.as_millis();
         match self.stage {
             0 if ms >= 1100 && t.core.plain_text().contains('>') => {
@@ -147,9 +151,7 @@ impl Probe {
                     if n == 60 {
                         assert_eq!(t.core.term.grid().display_offset(), 180);
                     }
-                    t.core
-                        .term
-                        .scroll_display(Scroll::Delta(if n < 60 { 3 } else { -3 }));
+                    t.scroll_history(Scroll::Delta(if n < 60 { 3 } else { -3 }));
                 } else {
                     t.core.feed(format!("\x1b[1;1H{}", n % 10).as_bytes());
                 }
@@ -170,7 +172,12 @@ impl Probe {
             }
             10 if d.join("reader.png").exists() => {
                 hotkey(s, tx, Key::Escape, false, false, false);
+                let start = Instant::now();
                 alt(s, tx, "n");
+                let elapsed = start.elapsed().as_micros();
+                // This is the handler duration. The shell is not ready yet.
+                assert!(s.active().unwrap().starting());
+                fs::write(d.join("split-handler-us.txt"), elapsed.to_string()).unwrap();
                 self.next();
             }
             11 if ms > 1000 && t.core.plain_text().contains("PS ") => {
@@ -178,7 +185,7 @@ impl Probe {
                 self.next();
             }
             12 if t.core.plain_text().contains("SPLIT_OK") => {
-                assert_eq!(s.tabs.get_mut()[0].tiles.len(), 2);
+                assert_eq!(s.tabs[0].ws.tree.as_ref().unwrap().leaves().len(), 2);
                 capture(tx, "split.png");
                 self.next();
             }
@@ -186,7 +193,7 @@ impl Probe {
                 alt(s, tx, "f");
                 alt(s, tx, "n");
                 alt(s, tx, "h");
-                assert_eq!(s.tabs.get_mut()[0].floats.len(), 2);
+                assert_eq!(s.tabs[0].ws.floats.len(), 2);
                 assert_eq!(s.active().unwrap().id, 3);
                 self.next();
             }
@@ -275,7 +282,68 @@ impl Probe {
                 && !t.alt_screen()
                 && t.core.plain_text().contains("PS ") =>
             {
-                fs::write(d.join("smoke-ok.txt"),"PowerShell, split, 2 floats, focus, tab exit, Neovim overlays and exit cleanup, Kitty/SIXEL, zoom reset, fractions and integrals").unwrap();
+                hotkey(s, tx, Key::Command(','), true, false, false);
+                assert!(s.panel == Panel::Display);
+                self.next();
+            }
+            29 if ms > 300 => {
+                capture(tx, "settings.png");
+                self.next();
+            }
+            30 if d.join("settings.png").exists() => {
+                hotkey(s, tx, Key::Tab, false, false, false);
+                assert!(s.panel == Panel::Layout);
+                s.save_layout();
+                self.next();
+            }
+            31 if ms > 250 => {
+                capture(tx, "layout.png");
+                self.next();
+            }
+            32 if d.join("layout.png").exists() && fonts_ready => {
+                s.open(Panel::Fonts);
+                self.next();
+            }
+            33 if ms > 200 => {
+                capture(tx, "fonts.png");
+                self.next();
+            }
+            34 if d.join("fonts.png").exists() => {
+                s.prefs.display.accent = 1;
+                s.prefs.display.scale = 1.1;
+                s.prefs.display.chinese_font = s
+                    .prefs
+                    .fonts
+                    .unwrap()
+                    .first()
+                    .copied()
+                    .unwrap_or_default()
+                    .into();
+                s.prefs.save();
+                assert_eq!(Preferences::new(&s.conf).display, s.prefs.display);
+                s.prefs.display = Default::default();
+                s.prefs.save();
+                s.open(Panel::Closed);
+                let id = s.id();
+                s.move_layer();
+                assert!(s.tabs[s.current].ws.focused_float());
+                s.move_layer();
+                assert!(s.id() == id && !s.tabs[s.current].ws.focused_float());
+                alt(s, tx, "d");
+                self.next();
+            }
+            35 if ms > 800 && t.core.plain_text().contains("PS ") => {
+                capture(tx, "nested.png");
+                self.next();
+            }
+            36 if d.join("nested.png").exists() => {
+                s.load_layout();
+                assert_eq!(s.tabs.len(), 2);
+                assert_eq!(s.panes.get_mut().len(), 9);
+                self.next();
+            }
+            37 if ms > 500 && t.core.plain_text().contains("PS ") => {
+                fs::write(d.join("smoke-ok.txt"),"PowerShell, split, 2 floats, focus, tab exit, Neovim overlays and exit cleanup, Kitty/SIXEL, zoom reset, fractions and integrals, settings, font list, persistence, dock, nested split and layout restore").unwrap();
                 tx.quit();
                 return false;
             }
