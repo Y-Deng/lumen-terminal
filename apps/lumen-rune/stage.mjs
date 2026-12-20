@@ -14,6 +14,9 @@ const [iced, exe, out] = process.argv.slice(2).map(p => resolve(p));
 if (!out || existsSync(join(out, 'manifest.json')) || existsSync(join(out,'Lumen-Iced.exe')))
   throw Error('Provide the dev.22 directory, built executable and a separate staging directory.');
 const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, encoding:'utf8', windowsHide:true, maxBuffer:32*1024*1024});
+const pointer=join(rune+'-wheel','crates/rune-window/src/win32/pointer.rs');
+const wheelBlob=run('git',['hash-object','--',pointer],app).trim();
+if(wheelBlob!=='8b99560ac4783ce9d81909b6cb0fa4b903fcdf98') throw Error('Missing or unexpected patched Rune source');
 const revision = run('git', ['rev-parse','HEAD'], rune).trim();
 if (revision !== '521264d37095fc50112d955e08dfcfebd3f56433') throw Error('Unexpected Rune revision');
 const dev = JSON.parse(await readFile(join(iced, 'manifest.json'), 'utf8'));
@@ -33,12 +36,19 @@ async function stage(rel, data, hash=sha(data)) {
   await mkdir(dirname(dest),{recursive:true});
   await writeFile(dest,data,{flag:'wx'});
 }
+const overrides=['lumen.lua','math.lua','media.lua'].map(f=>'integrations/nvim/'+f);
 for (const [rel, hash] of Object.entries(dev.files)) {
   if (!allowed.test(rel)) continue;
+  if (overrides.includes(rel)) {
+    await stage(rel,await readFile(resolve(app,'../..',rel)));
+    continue;
+  }
   await stage(rel,await readFile(join(iced,rel)),hash);
   count++;
 }
 await stage('Lumen-Rune.exe',await readFile(exe));
+await stage('bin/lumen-preview.exe',await readFile(join(dirname(exe),'lumen-preview.exe')));
+await stage('integrations/nvim/worker.lua',await readFile(resolve(app,'../../integrations/nvim/worker.lua')));
 await stage('sample.md',await readFile(join(app,'sample.md')));
 await stage('third-party/rune-fonts/LICENSE-NerdFonts.txt',await readFile(join(app,'fonts/LICENSE-NerdFonts.txt')));
 const notices=run('git',['ls-files','-z'],rune).split('\0').filter(f=>/license|notice|^ofl\.txt$|^copying/i.test(basename(f)));
@@ -58,5 +68,5 @@ for(const p of meta.packages) {
   }
   inventory.push(entry);
 }
-await stage('third-party/rune-cargo.json',JSON.stringify({revision,inventory},null,2)+'\n');
-console.log({verifiedRuntimeFiles:count,packages:inventory.length,runeNotices:notices.length});
+await stage('third-party/rune-cargo.json',JSON.stringify({revision,wheelBlob,inventory},null,2)+'\n');
+console.log({verifiedRuntimeFiles:count,sourceOverrides:overrides,packages:inventory.length,runeNotices:notices.length});

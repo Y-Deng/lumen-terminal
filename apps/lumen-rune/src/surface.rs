@@ -4,13 +4,14 @@ use alacritty_terminal::{
     term::cell::{Cell, Flags},
     vte::ansi::CursorShape,
 };
+use linked_hash_map::LinkedHashMap;
 use lumen_core::{
     core::Core,
     preview_layout::{Point, Rect},
     raster::{Color as Ink, Image},
 };
 use rune::{Color, El, GridRow, Pixels, Span, el, grid, tok::TextStyle};
-use std::{collections::HashMap, rc::Rc};
+use std::rc::Rc;
 
 pub const CW: f32 = 9.;
 pub const CH: f32 = 20.;
@@ -35,14 +36,15 @@ struct Row {
 }
 #[derive(Default)]
 pub struct Surface {
-    rows: linked_hash_map::LinkedHashMap<usize, Row>,
+    rows: LinkedHashMap<usize, Row>,
     revision: u64,
     visible: Vec<usize>,
-    pixels: HashMap<u64, Pixels>,
+    pixels: RasterCache,
     scale: f32,
     font: Option<&'static str>,
     // A pane whose content is unchanged can reuse the entire immutable element.
-    cached: Option<(bool, El)>,
+    // Keep focused and covered versions until the underlying grid changes.
+    cached: [Option<El>; 2],
     palette: Vec<Option<alacritty_terminal::vte::ansi::Rgb>>,
 }
 
@@ -264,6 +266,28 @@ mod tests {
         }
     }
     #[test]
+    fn moving_rasters_share_pixels_and_respect_both_cache_limits() {
+        let mut cache = RasterCache::default();
+        let image = Image::from_rgba(1, 1, vec![20, 50, 80, 255]);
+        for n in 0..300 {
+            let pixels = cache.get(&image);
+            assert!(
+                pixels
+                    .with_rgba(|_, _, bytes| bytes.as_ptr() == image.pixels().as_ptr())
+                    .unwrap()
+            );
+            cache.get(&Image::from_rgba(1, 1, vec![n as u8, 0, 0, 255]));
+            assert!(cache.entries.len() <= 192);
+            assert!(cache.entries.contains_key(&image.id()));
+        }
+        for _ in 0..8 {
+            cache.get(&Image::from_rgba(1024, 1024, vec![1; 4 * 1024 * 1024]));
+            assert!(cache.bytes <= RasterCache::LIMIT);
+        }
+        assert_eq!(cache.entries.len(), 6);
+    }
+
+    #[test]
     fn reversing_at_the_history_limit_reuses_recent_rows() {
         use alacritty_terminal::grid::Scroll;
         let mut core = Core::new(80, 16);
@@ -314,6 +338,33 @@ mod tests {
     }
 }
 
+// Preserve a bounded working set across brief gaps between Neovim frames.
+// Clipping and position belong exclusively to the current placement list.
+#[derive(Default)]
+struct RasterCache {
+    entries: LinkedHashMap<u64, (Pixels, usize)>,
+    bytes: usize,
+}
+impl RasterCache {
+    const LIMIT: usize = 24 * 1024 * 1024;
+    fn get(&mut self, image: &Image) -> Pixels {
+        if let Some((pixels, _)) = self.entries.get_refresh(&image.id()) {
+            return pixels.clone();
+        }
+        let pixels = Pixels::from_shared(image.width(), image.height(), image.shared_pixels());
+        let size = image.pixels().len();
+        if size <= Self::LIMIT {
+            self.bytes += size;
+            self.entries.insert(image.id(), (pixels.clone(), size));
+            while self.entries.len() > 192 || self.bytes > Self::LIMIT {
+                let (_, (_, old)) = self.entries.pop_front().unwrap();
+                self.bytes -= old;
+            }
+        }
+        pixels
+    }
+}
+
 struct Layer {
     clip: Rect,
     bounds: Rect,
@@ -323,16 +374,16 @@ struct Layer {
 impl Surface {
     pub fn invalidate(&mut self) {
         self.revision += 1;
-        self.cached = None;
+        self.cached = [None, None];
     }
     // Moving the viewport changes no backing cells. A write, resize or change
     // of font invalidates this shortcut even if it precedes a scroll in one frame.
     pub fn scroll(&mut self, core: &mut Core, delta: alacritty_terminal::grid::Scroll) {
         core.term.scroll_display(delta);
-        self.cached = None;
+        self.cached = [None, None];
     }
     pub fn frame_current(&self) -> bool {
-        self.cached.is_some()
+        self.cached.iter().any(Option::is_some)
     }
     pub fn font(&mut self, family: &'static str) {
         if self.font != Some(family) {
@@ -342,9 +393,8 @@ impl Surface {
         }
     }
     pub fn paint(&mut self, core: &mut Core, scale: f32, active: bool) -> El {
-        if let Some((focus, ref frame)) = self.cached
+        if let Some(frame) = &self.cached[active as usize]
             && self.scale == scale
-            && focus == active
         {
             return frame.clone();
         }
@@ -358,6 +408,7 @@ impl Surface {
             self.rows.clear();
             self.palette = (0..n).map(|i| colors[i]).collect();
             self.scale = scale;
+            self.cached = [None, None];
         }
         // Damage is relative to the viewport. Pointer identity alone is insufficient
         // after scrollback or a resize, as Alacritty recycles backing rows.
@@ -489,7 +540,15 @@ impl Surface {
                 }
             }
         }
-        let mut visible = HashMap::<u64, Pixels>::new();
+        // Never keep previews around after exiting a full-screen application.
+        if layers.is_empty()
+            && !core
+                .term
+                .mode()
+                .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+        {
+            self.pixels = RasterCache::default();
+        }
         let mut glyphs = Some(text);
         for (z, layer) in layers {
             if z >= 0
@@ -497,16 +556,7 @@ impl Surface {
             {
                 panel = panel.child(text);
             }
-            let id = layer.image.id();
-            let img = visible.entry(id).or_insert_with(|| {
-                self.pixels.remove(&id).unwrap_or_else(|| {
-                    Pixels::from_rgba(
-                        layer.image.width(),
-                        layer.image.height(),
-                        layer.image.pixels().to_vec(),
-                    )
-                })
-            });
+            let img = self.pixels.get(&layer.image);
             let (a, b) = (layer.clip, layer.bounds);
             let mut crop = el()
                 .absolute(a.x * scale, a.y * scale)
@@ -517,13 +567,12 @@ impl Surface {
             }
             panel = panel.child(
                 crop.child(
-                    el().pixels(img)
+                    el().pixels(&img)
                         .absolute((b.x - a.x) * scale, (b.y - a.y) * scale)
                         .size(b.width * scale, b.height * scale),
                 ),
             );
         }
-        self.pixels = visible;
         if let Some(text) = glyphs {
             panel = panel.child(text);
         }
@@ -551,7 +600,7 @@ impl Surface {
                 _ => panel,
             };
         }
-        self.cached = Some((active, panel.clone()));
+        self.cached[active as usize] = Some(panel.clone());
         panel
     }
 }

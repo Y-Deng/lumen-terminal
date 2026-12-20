@@ -1451,11 +1451,12 @@ dependencies = [
 
 [[package]]
 name = "lumen-rune"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "alacritty_terminal",
  "linked-hash-map",
  "lumen-core",
+ "lumen-media",
  "lumen-platform",
  "rune",
  "rune-kit",

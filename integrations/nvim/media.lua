@@ -1,5 +1,6 @@
 -- Local preview broker: explicit argv, one cancellable worker, private session cache.
 local M = {}
+local run, warm = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,"S").source:sub(2)),"worker.lua"))
 local viewers, cache, order, worker, refresh, closing = {}, {}, {}, nil, nil, false
 local visible, next_visible = {}, nil
 local MAX_INACTIVE = 8
@@ -145,7 +146,7 @@ local function status(real, page, entry)
     end
   end
 end
-function M.load(path, directory, page, retried)
+function M.load(path, directory, page, retried, cached_only)
   local real, err = M.resolve(path, directory)
   if not real then return nil, err end
   check_revision(real)
@@ -157,7 +158,9 @@ function M.load(path, directory, page, retried)
     end
     status(real,page or 1,cache[key]); return cache[key].result, cache[key].error
   end
-  if worker then status(real,page or 1,{});return nil, "Loading preview..." end
+  if worker or (cached_only and (not warm() or real:lower():match("%.pdf$"))) then
+    status(real,page or 1,{});return nil, "Loading preview..."
+  end
   local cache_root = vim.env.LUMEN_MEDIA_DIR
   if not cache_root then status(real,page or 1,{error="Run Neovim inside Lumen Iced"}); return nil, "Run Neovim inside Lumen Iced" end
   local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media" .. (vim.fn.has("win32") == 1 and ".exe" or ""))
@@ -166,7 +169,7 @@ function M.load(path, directory, page, retried)
   status(real,page or 1,entry)
   worker_key=key;worker_path=real
   local request_epoch = epoch
-  worker = vim.system({helper, real, tostring(page or 1)}, {text=true, timeout=21000}, function(result)
+  worker = run({helper, real, tostring(page or 1)}, {text=true, timeout=21000}, function(result)
     vim.schedule(function()
       if request_epoch == epoch then worker = nil;worker_key=nil;worker_path=nil end
       local ok, decoded = pcall(vim.json.decode, result.stdout or "")

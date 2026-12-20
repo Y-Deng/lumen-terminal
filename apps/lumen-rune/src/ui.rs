@@ -137,8 +137,12 @@ fn header(s: &State, w: f32) -> El {
     }
     bar.child(tool(&SPLIT, names("分屏"), MID).on_press(|s: &mut State| s.split(Axis::Vertical)))
         .child(
-            tool(&FLOAT, names("浮窗"), if floating { a } else { MID })
-                .on_press(|s: &mut State| s.toggle()),
+            tool(&FLOAT, names("浮窗"), if floating { a } else { MID }).on_press(
+                |s: &mut State, tx: &mut Tx| {
+                    tx.instant();
+                    s.toggle()
+                },
+            ),
         )
         .child(
             tool(
@@ -165,15 +169,20 @@ fn pane(s: &State, p: &mut Terminal, r: Rect, focus: bool, border: bool) -> El {
     let id = p.id;
     let mut shell = el()
         .key(format!("term-{id}"))
+        .transition(rune::Transition::none())
         .absolute(r.x, r.y)
         .size(r.w, r.h)
         .fill(c(BG))
         .clip_rounded(if border { 6. } else { 0. })
-        .on_press(move |s: &mut State| s.focus(id))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.instant();
+            s.focus(id)
+        })
         .on_wheel(move |s: &mut State, e: WheelEvent, tx: &mut Tx| {
             if s.panel != Panel::Closed {
                 return true;
             }
+            tx.instant();
             if e.cancelled {
                 if let Some(p) = s.panes.get_mut().get_mut(&id) {
                     p.scroll(e, s.prefs.display.scale, s.prefs.display.lines);
@@ -266,6 +275,171 @@ fn status(s: &State, t: &Tab, p: &Terminal, w: f32) -> El {
             .on_press(|s: &mut State| s.open(Panel::Display)),
         )
 }
+// Only the exposed rails of covered windows are interactive. Repainting
+// or resizing their PTYs when another card is added would cause reflow.
+fn cascade(w: f32, h: f32, count: usize) -> Vec<Rect> {
+    let (pw, ph) = ((w * 0.78).round(), (h * 0.76).round());
+    let depth = count
+        .saturating_sub(1)
+        .min(4)
+        .min(((h - ph - 12.) / 27.) as usize);
+    let dx = ((w - pw - 12.) / depth.max(1) as f32)
+        .floor()
+        .clamp(0., 28.);
+    let dy = ((h - ph - 12.) / depth.max(1) as f32)
+        .floor()
+        .clamp(0., 32.);
+    let x = ((w - pw - dx * depth as f32) * 0.5).round();
+    let y = ((h - ph - dy * depth as f32) * 0.5).round();
+    (0..count.min(depth + 1))
+        .map(|n| Rect {
+            x: x + n as f32 * dx,
+            y: y + n as f32 * dy,
+            w: pw,
+            h: ph,
+        })
+        .collect()
+}
+fn float_name(p: &Terminal) -> String {
+    let title = p.core.title.trim();
+    if title.is_empty() {
+        return "PowerShell".into();
+    }
+    let mut chars = title.chars().filter(|ch| !ch.is_control());
+    let mut name: String = chars.by_ref().take(26).collect();
+    if chars.next().is_some() {
+        name.push('…');
+    }
+    name
+}
+fn float_stack(
+    s: &State,
+    t: &Tab,
+    panes: &mut std::collections::BTreeMap<Id, Terminal>,
+    mut body: El,
+    w: f32,
+    h: f32,
+) -> El {
+    let count = t.ws.floats.len();
+    let cards = cascade(w, h, count);
+    let hidden = count - cards.len();
+    body = body.child(
+        el().key("float-scrim")
+            .transition(rune::Transition::none())
+            .absolute(0., 0.)
+            .size(w, h)
+            .fill(Color::srgba_u8(4, 8, 14, 117))
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                tx.instant();
+                s.toggle()
+            }),
+    );
+    for (index, (f, r)) in t.ws.floats[hidden..].iter().zip(&cards).enumerate() {
+        let id = f.id;
+        let Some(p) = panes.get_mut(&id) else {
+            continue;
+        };
+        let front = t.ws.focus == Some(id);
+        let accent = if front { accent(s) } else { MID };
+        let title = if r.w < 520. {
+            "终端".into()
+        } else {
+            float_name(p)
+        };
+        let mut header = row()
+            .h(32.)
+            .w_full()
+            .px(12.)
+            .items_center()
+            .gap(9.)
+            .child(glyph(&TERM, accent))
+            .child(label(format!("{id:02}"), accent, 11.))
+            .child(divider())
+            .child(label(title, if front { TXT } else { MID }, 12.))
+            .child(spacer());
+        if front {
+            if count > 1 && r.w >= 550. {
+                header = header
+                    .child(label(format!("{count} 个浮窗"), MID, 11.))
+                    .child(label("Alt H / L", MUTED, 11.))
+                    .child(divider());
+            }
+            header =
+                header
+                    .child(label("Alt F", MUTED, 11.))
+                    .child(
+                        tool(&DOWN, "收起", TXT).on_press(|s: &mut State, tx: &mut Tx| {
+                            tx.instant();
+                            s.toggle()
+                        }),
+                    );
+        } else if index == 0 && hidden > 0 {
+            header = header.child(label(format!("另有 {hidden} 个浮窗"), MID, 11.));
+        }
+        let mut card = col()
+            .key(format!("float-{id}"))
+            .transition(rune::Transition::none())
+            .absolute(r.x, r.y)
+            .size(r.w, r.h)
+            .radius(8.)
+            .border(1., c(if front { accent } else { 0x43525e }))
+            .fill(c(if front {
+                0x1e2c31
+            } else if index % 2 == 0 {
+                0x202932
+            } else {
+                0x1a222c
+            }))
+            .child(header);
+        if front {
+            card = card.child(pane(
+                s,
+                p,
+                Rect {
+                    x: 1.,
+                    y: 32.,
+                    w: r.w - 2.,
+                    h: r.h - 33.,
+                },
+                true,
+                false,
+            ));
+        } else {
+            card = card
+                .cursor(Cursor::Pointer)
+                .hover_fill(c(0x2b3a45))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    tx.instant();
+                    s.focus(id)
+                });
+        }
+        body = body.child(card);
+    }
+    body
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stack_keeps_term_size_and_exposes_each_clickable_title() {
+        for (w, h) in [(480., 256.), (720., 338.), (1440., 856.), (2560., 1376.)] {
+            let first = cascade(w, h, 1)[0];
+            for n in 1..=32 {
+                let stack = cascade(w, h, n);
+                assert!(!stack.is_empty() && stack.len() <= 5);
+                for r in &stack {
+                    assert_eq!((r.w, r.h), (first.w, first.h));
+                    assert!(r.x >= 0. && r.y >= 0. && r.x + r.w <= w && r.y + r.h <= h);
+                }
+                assert!(
+                    stack
+                        .windows(2)
+                        .all(|p| p[0].x < p[1].x && p[0].y + 27. <= p[1].y)
+                );
+            }
+        }
+    }
+}
 fn terminal(s: &State, w: f32, h: f32) -> El {
     let mut panes = s.panes.borrow_mut();
     let Some(t) = s.tabs.get(s.current) else {
@@ -289,57 +463,8 @@ fn terminal(s: &State, w: f32, h: f32) -> El {
             body = body.child(pane(s, p, r, t.ws.focus == Some(id), split));
         }
     }
-    if !t.zoom
-        && t.ws.focused_float()
-        && let Some(id) = t.ws.focus
-        && let Some(p) = panes.get_mut(&id)
-    {
-        let (pw, ph) = ((w * 0.78).round(), (h * 0.76).round());
-        let (x, y) = (((w - pw) / 2.).round(), ((h - ph) / 2.).round());
-        let n = t.ws.floats.iter().position(|f| f.id == id).unwrap_or(0) + 1;
-        let a = accent(s);
-        let card = col()
-            .absolute(x, y)
-            .size(pw, ph)
-            .radius(10.)
-            .fill(c(PANEL))
-            .border(1., c(0x526770))
-            .shadow(14., 36., Color::srgba_u8(0, 0, 0, 150))
-            .child(
-                row()
-                    .h(34.)
-                    .w_full()
-                    .items_center()
-                    .px(12.)
-                    .gap(9.)
-                    .child(glyph(&TERM, a))
-                    .child(label("PowerShell", TXT, 12.))
-                    .child(divider())
-                    .child(label(format!("浮窗   {n} / {}", t.ws.floats.len()), a, 11.))
-                    .child(spacer())
-                    .child(label("Alt F", MUTED, 11.))
-                    .child(tool(&DOWN, "收起", MID).on_press(|s: &mut State| s.toggle())),
-            )
-            .child(pane(
-                s,
-                p,
-                Rect {
-                    x: 1.,
-                    y: 34.,
-                    w: pw - 2.,
-                    h: ph - 35.,
-                },
-                true,
-                false,
-            ));
-        body = body
-            .child(
-                el().absolute(0., 0.)
-                    .size(w, h)
-                    .fill(Color::srgba_u8(3, 6, 11, 160))
-                    .on_press(|s: &mut State| s.toggle()),
-            )
-            .child(card);
+    if !t.zoom && t.ws.focused_float() {
+        body = float_stack(s, t, &mut panes, body, w, h);
     }
     let mut content = col().child(body);
     if foot > 0.

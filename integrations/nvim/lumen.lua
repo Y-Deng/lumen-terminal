@@ -241,6 +241,7 @@ local function clear_marks(keep_rows)
       if not keep_rows then vim.diagnostic.reset(error_ns,buf); cached.error_signature=nil end
     end
     cached.signature = nil
+    if not keep_rows then cached.reserved=nil end
   end
 end
 
@@ -254,6 +255,81 @@ local function mark_positions(buf)
     out[#out+1]=positions
   end
   return out
+end
+
+-- Scan only the pages that could intersect a viewport or its near-cache.
+-- Keep the parser's order (also for split windows and multi-page blocks).
+local function index_blocks(raw)
+  local index={}
+  for id,b in ipairs(raw) do
+    local last=b.last+(b.kind=="image" and 1 or 0)
+    for page=math.floor(b.first/64),math.floor(last/64) do
+      local bucket=index[page] or {}
+      bucket[#bucket+1]=id
+      index[page]=bucket
+    end
+  end
+  return index
+end
+
+local function in_range(cached,ranges)
+  if #cached.raw<=128 then return cached.raw end
+  local ids,seen,pages={},{},{}
+  for _,range in ipairs(ranges) do
+    local span=range[2]-range[1]+1
+    for page=math.floor((range[1]-span)/64),math.floor((range[2]+span)/64) do
+      if not pages[page] then
+        pages[page]=true
+        for _,id in ipairs(cached.index[page] or {}) do
+          if not seen[id] then ids[#ids+1]=id;seen[id]=true end
+        end
+      end
+    end
+  end
+  table.sort(ids)
+  for i,id in ipairs(ids) do ids[i]=cached.raw[id] end
+  return ids
+end
+
+-- A chart leaving the viewport must not remove seven rows immediately
+-- behind the wheel. Retain only its height, never a raster or a stale anchor.
+-- A visible, edited or failed block always uses the latest measurement.
+local function sync_rows(buf,cached,ranges,below,above)
+  local layout=cached.reserved
+  if not layout or layout.cols~=vim.o.columns or layout.geometry~=cached.geometry then
+    vim.api.nvim_buf_clear_namespace(buf,row_ns,0,-1)
+    layout={cols=vim.o.columns,geometry=cached.geometry,below={},above={}}
+    cached.reserved=layout
+  end
+  layout.retained=false
+  local function retain(row)
+    local near=false
+    for _,r in ipairs(ranges) do
+      if row>=r[1]-1 and row<=r[2] then return false end
+      if row>=r[1]-vim.o.lines*2 and row<=r[2]+vim.o.lines*2 then near=true end
+    end
+    if near then layout.retained=true end
+    return near
+  end
+  local blank=string.rep(vim.fn.nr2char(0xf8ff),vim.o.columns)
+  local function sync(marks,wanted,before)
+    for row,entry in pairs(marks) do
+      if wanted[row]~=entry.count and (wanted[row]~=nil or not retain(row)) then
+        vim.api.nvim_buf_del_extmark(buf,row_ns,entry.id)
+        marks[row]=nil
+      end
+    end
+    for row,count in pairs(wanted) do
+      if count>0 and not marks[row] then
+        local v={}
+        for _=1,count do v[#v+1]={{blank,"LumenSlot"}} end
+        local id=vim.api.nvim_buf_set_extmark(buf,row_ns,row-1,0,{virt_lines=v,virt_lines_above=before,strict=false})
+        marks[row]={count=count,id=id}
+      end
+    end
+  end
+  sync(layout.below,below,false)
+  sync(layout.above,above,true)
 end
 
 local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
@@ -278,7 +354,12 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
     cached = cached or {}
     -- Whole-buffer replacement or typing at a conceal boundary can move marks
     -- even when the parsed math is identical. Never reuse a stale mark range.
-    if cached.positions and not vim.deep_equal(cached.positions,mark_positions(buf)) then cached.signature=nil end
+    if (cached.positions and not vim.deep_equal(cached.positions,mark_positions(buf)))
+      or (cached.reserved and cached.reserved.retained) then
+      cached.reserved=nil
+      cached.signature=nil
+    end
+    cached.index=#raw>128 and index_blocks(raw) or nil
     cached.tick=tick; cached.name=name; cached.filetype=filetype; cached.raw=raw
     state.buffers[buf] = cached
   end
@@ -314,7 +395,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
     diagnostics[#diagnostics+1]={lnum=block.first-1,col=math.max(0,(block.start_col or 1)-1),
       severity=vim.diagnostic.severity.WARN,source="Lumen",message=tostring(message):gsub("%c"," "):sub(1,1000)}
   end
-  for _, raw in ipairs(viewer and {media.block(buf)} or cached.raw) do
+  for _, raw in ipairs(viewer and {media.block(buf)} or in_range(cached,ranges)) do
     if visible(raw) then
       local block = vim.deepcopy(raw)
       block.key = tostring(block.first)..":"..tostring(block.start_col or 0)
@@ -337,7 +418,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
           else path,err=resolve_local(path,directory) end
         end
         local result,load_error
-        if path then result,load_error = media.load(path,nil,block.page) end
+        if path then result,load_error = media.load(path,nil,block.page,nil,state.scrolling and not block.direct) end
         if err or (not block.direct and load_error and load_error~='Loading preview...') then problem(block,err or load_error) end
         if block.direct and not result then result=media.display(buf) end
         block.asset = (block.direct or not is_editing) and result and result.id or nil
@@ -388,7 +469,6 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
   local current = table.concat(signature,"|") .. ":" .. vim.o.columns
   if cached.signature ~= current then
     vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-    vim.api.nvim_buf_clear_namespace(buf, row_ns, 0, -1)
     for _, block in ipairs(usable) do
       if block.anchor then
         vim.api.nvim_buf_set_extmark(buf, ns, block.first-1, block.start_col-1, {
@@ -397,16 +477,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
         })
       end
     end
-    for row, count in pairs(extra_rows) do
-      local virtual = {}
-      for _ = 1,count do virtual[#virtual+1] = {{string.rep(vim.fn.nr2char(0xf8ff),vim.o.columns),"LumenSlot"}} end
-      if #virtual > 0 then vim.api.nvim_buf_set_extmark(buf,row_ns,row-1,0,{virt_lines=virtual,strict=false}) end
-    end
-    for row, count in pairs(above_rows) do
-      local virtual={}
-      for _=1,count do virtual[#virtual+1]={{string.rep(vim.fn.nr2char(0xf8ff),vim.o.columns),"LumenSlot"}} end
-      if count>0 then vim.api.nvim_buf_set_extmark(buf,row_ns,row-1,0,{virt_lines=virtual,virt_lines_above=true,strict=false}) end
-    end
+    sync_rows(buf,cached,ranges,extra_rows,above_rows)
     cached.signature = current
     cached.positions = mark_positions(buf)
     -- Extmark edits invalidate their affected lines in Neovim. update() flushes
@@ -503,7 +574,7 @@ local function update()
     end
   end
   -- One combined request set pins every visible buffer's assets during eviction.
-  math_renderer.prepare(math_requests, M.refresh, nearby)
+  math_renderer.prepare(math_requests, M.refresh, nearby, state.scrolling)
   for buf in pairs(state.buffers) do if not visible_buffers[buf] then
     if vim.api.nvim_buf_is_valid(buf) then
       vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1); vim.api.nvim_buf_clear_namespace(buf,row_ns,0,-1)
@@ -626,7 +697,24 @@ local function update()
   state.observed=geometry_signature()
 end
 
-function M.refresh()
+-- Launching a helper can block the Neovim event loop on Windows even though
+-- decoding itself is asynchronous. During a wheel burst reuse resident assets.
+local function resume_previews()
+  if not state.enabled or not state.scrolling then return end
+  local remaining=65-(vim.uv.now()-state.scrolling)
+  if remaining>0 then vim.defer_fn(resume_previews,remaining); return end
+  state.scrolling=nil
+  M.refresh()
+end
+function M.refresh(event)
+  if state.enabled and type(event)=="table" and event.event=="WinScrolled" then
+    local now=vim.uv.now()
+    if state.scrolling or (state.previous_scroll and now-state.previous_scroll<50) then
+      if not state.scrolling then vim.defer_fn(resume_previews,65) end
+      state.scrolling=now
+    end
+    state.previous_scroll=now
+  end
   if not state.enabled or state.pending then return end
   state.pending = true
   vim.defer_fn(function()
@@ -651,6 +739,7 @@ end
 
 function M.disable()
   state.enabled = false
+  state.scrolling=nil;state.previous_scroll=nil
   math_renderer.prepare({}, nil)
   media.begin_view()
   media.finish_view(true)

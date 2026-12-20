@@ -1,6 +1,7 @@
 -- Neovim owns rendering requests, measured layout and source concealment.
 -- Lumen receives bounded private raster IDs, never LaTeX to interpret (protocol v3).
 local M = { generation = 0 }
+local run, warm = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,"S").source:sub(2)),"worker.lua"))
 local display = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)), 'metrics.lua'))
 local cache, worker, epoch, callback = {}, nil, 0, nil
 local visible, nearby, tick, count, bytes = {}, {}, 0, 0, 0
@@ -71,7 +72,7 @@ function M.reclaim(required, slots)
   return freed
 end
 
-function M.prepare(requests, changed, near)
+function M.prepare(requests, changed, near, cached_only)
   callback, nearby = changed, near or {}
   -- A worker may span several scrolls. Its completion must honor the newest
   -- combined viewport, including other splits, even if it started elsewhere.
@@ -96,7 +97,7 @@ function M.prepare(requests, changed, near)
       end
     end
   end
-  if worker then return end
+  if worker or (cached_only and not warm()) then return end
   local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media" .. (vim.fn.has("win32") == 1 and ".exe" or ""))
   local unavailable = not vim.env.LUMEN_MEDIA_DIR and "Missing private media directory"
     or (vim.fn.executable(helper) == 0 and "Bundled math renderer is missing")
@@ -123,7 +124,7 @@ function M.prepare(requests, changed, near)
   if changed_error then M.generation=M.generation+1; if callback then callback() end end
   if #batch == 0 then return end
   local request_epoch = epoch
-  worker = vim.system({helper, "--math"}, {text=true, stdin=vim.json.encode(batch), env={LUMEN_MATH_OWNER=owner}, timeout=21000}, function(result)
+  worker = run({helper, "--math"}, {text=true, stdin=vim.json.encode(batch), env={LUMEN_MATH_OWNER=owner}, timeout=21000}, function(result)
     vim.schedule(function()
       local ok, decoded = pcall(vim.json.decode, result.stdout or "")
       local results = ok and decoded and decoded.results or {}

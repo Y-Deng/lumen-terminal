@@ -103,15 +103,18 @@ impl Tab {
         self.focus(id);
     }
     fn focus(&mut self, id: Id) {
-        let float = self.ws.floats.iter().any(|p| p.id == id);
-        if float {
+        let index = self.ws.floats.iter().position(|p| p.id == id);
+        if let Some(index) = index {
+            // Paint in most-recent-focus order. Workspace::cycle uses sorted
+            // IDs, so bringing a card forward cannot trap keyboard rotation.
+            self.ws.floats[index..].rotate_left(1);
             self.float = Some(id);
         } else if self.ws.tree.as_ref().is_some_and(|t| t.contains(id)) {
             self.tile = id;
         } else {
             return;
         }
-        self.ws.show_floats = float;
+        self.ws.show_floats = index.is_some();
         self.ws.focus = Some(id);
     }
     fn cycle(&mut self, back: bool) {
@@ -497,6 +500,8 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if e.mods.alt && !ctrl {
+        // Layer changes must not keep an outgoing terminal over the live grid.
+        tx.instant();
         match ch {
             'n' => s.spawn(false, Axis::Vertical),
             'f' => s.toggle(),

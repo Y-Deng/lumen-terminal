@@ -3,7 +3,8 @@
 param([Parameter(Mandatory)][string]$Exe,[Parameter(Mandatory)][string]$Results,
       [string]$Runtime,[ValidateRange(8,96)][int]$Count=60,[switch]$Dense,
       [ValidateSet(1,3)][int]$NvimLines=3,[switch]$Burst,
-      [ValidateRange(1,31)][int]$Passes=1,[switch]$LegacyTripleWheel,[switch]$UnderPointer)
+      [ValidateRange(1,31)][int]$Passes=1,[switch]$LegacyTripleWheel,[switch]$UnderPointer,
+      [switch]$Cross,[switch]$Rich,[switch]$Floating)
 $ErrorActionPreference='Stop'
 if ($Count%2 -or !($Passes%2) -or ($Burst -and $Passes -ne 1)){
     throw 'Use an even Count, odd Passes, and just one pass for Burst'
@@ -50,6 +51,11 @@ vim.api.nvim_create_autocmd("VimEnter",{once=true, callback=function()
   vim.cmd("startinsert!")
 end})
 '@|Set-Content -Encoding utf8NoBOM "$d/fixture.lua"
+if ($Floating){$Rich=$true}
+if ($Cross -or $Rich) {
+    . "$PSScriptRoot/workload.ps1"
+    if($Rich){New-ScrollFixture $d}
+}
 if(!('LumenFlow' -as [type])){
 Add-Type @"
 using System;
@@ -205,6 +211,12 @@ try {
     Start-Sleep -Milliseconds 1200
     [LumenFlow]::Start($h,$proc.Id)
     Start-Sleep -Milliseconds 2000
+    if($Cross -or $Rich){
+        if($Floating){Measure-Layers $h $proc.Id $d $Exe}
+        elseif($Rich){Measure-RichScrolling $h $proc.Id $d $t.FullName $Exe}
+        else{Measure-Monitors $h $proc.Id $d $t.FullName $Exe}
+        return
+    }
     if($Burst) {
         $typing=$null
         $wheel=$null

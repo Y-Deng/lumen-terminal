@@ -14,6 +14,9 @@ fn all_small_workspace_traces_preserve_identity_and_visible_focus() {
         let tree = t.ws.tree.as_ref().unwrap();
         assert!(tree.contains(t.tile));
         assert!(tree.contains(active) ^ t.ws.focused_float());
+        if t.ws.focused_float() {
+            assert_eq!(t.ws.floats.last().map(|p| p.id), Some(active));
+        }
         assert_eq!(t.ws.focused_float(), t.ws.show_floats);
         assert_eq!(t.float.is_some(), !t.ws.floats.is_empty());
         let mut cycling = Tab::from(t.ws.clone());

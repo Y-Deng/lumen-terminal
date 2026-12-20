@@ -84,6 +84,21 @@ foreach ($i in 1..$Rounds) {
                 if (!(Test-Path "$d/$file")) { throw "Missing $d/$file" }
             }
             Add-Type -AssemblyName System.Drawing
+            # Verify the three separate headers and the uncovered grid after Alt+F.
+            $stack=[Drawing.Bitmap]::new("$d/floating.png")
+            $clear=[Drawing.Bitmap]::new("$d/uncovered.png")
+            $base=[Drawing.Bitmap]::new("$d/split.png")
+            try {
+                $rails=@(foreach($y in 128,160,192){$stack.GetPixel(421,$y).ToArgb()})
+                $clean=0
+                for($x=20;$x -lt 610;$x+=3){
+                    for($y=60;$y -lt 780;$y+=4){
+                        if($clear.GetPixel($x,$y).ToArgb() -eq $base.GetPixel($x,$y).ToArgb()){$clean++}
+                    }
+                }
+                @{railColors=$rails;restoredPixels=$clean}|ConvertTo-Json|Set-Content "$d/layer-check.json"
+                if(($rails|Sort-Object -Unique).Count -ne 3 -or $clean -lt 34000){throw 'Float stack or Alt+F cleanup mismatch'}
+            } finally { $stack.Dispose();$clear.Dispose();$base.Dispose() }
             $checks=@{}
             foreach ($shot in 'graphics','cleared') {
                 $bitmap=[Drawing.Bitmap]::new("$d/$shot.png")

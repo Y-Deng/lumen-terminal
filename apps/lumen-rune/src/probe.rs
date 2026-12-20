@@ -192,8 +192,10 @@ impl Probe {
             13 if d.join("split.png").exists() => {
                 alt(s, tx, "f");
                 alt(s, tx, "n");
+                alt(s, tx, "n");
                 alt(s, tx, "h");
-                assert_eq!(s.tabs[0].ws.floats.len(), 2);
+                alt(s, tx, "h");
+                assert_eq!(s.tabs[0].ws.floats.len(), 3);
                 assert_eq!(s.active().unwrap().id, 3);
                 self.next();
             }
@@ -202,8 +204,26 @@ impl Probe {
                 self.next();
             }
             15 if d.join("floating.png").exists() => {
+                for id in [4, 5, 3] {
+                    alt(s, tx, "l");
+                    assert_eq!(s.tabs[0].ws.floats.last().unwrap().id, id);
+                    assert_eq!(s.active().unwrap().id, id);
+                }
                 alt(s, tx, "f");
                 assert_eq!(s.active().unwrap().id, 2);
+                self.stage = 40;
+                self.since = Some(Instant::now());
+            }
+            40 if ms >= 40 => {
+                capture(tx, "uncovered.png");
+                self.next();
+            }
+            41 if d.join("uncovered.png").exists() => {
+                alt(s, tx, "f");
+                assert_eq!(s.active().unwrap().id, 3);
+                alt(s, tx, "f");
+                assert_eq!(s.active().unwrap().id, 2);
+                self.stage = 15;
                 hotkey(s, tx, Key::Command('t'), true, false, false);
                 hotkey(s, tx, Key::Text("n".into()), false, false, false);
                 self.next();
@@ -376,11 +396,11 @@ impl Probe {
             36 if d.join("nested.png").exists() => {
                 s.load_layout();
                 assert_eq!(s.tabs.len(), 2);
-                assert_eq!(s.panes.get_mut().len(), 9);
+                assert_eq!(s.panes.get_mut().len(), 11);
                 self.next();
             }
             37 if ms > 500 && t.core.plain_text().contains("PS ") => {
-                fs::write(d.join("smoke-ok.txt"),"PowerShell, split, 2 floats, focus, tab exit, Neovim overlays and exit cleanup, Kitty/SIXEL, zoom reset, fractions and integrals, settings, font list, persistence, dock, nested split and layout restore").unwrap();
+                fs::write(d.join("smoke-ok.txt"),"PowerShell, split, 3 floats, focus, tab exit, Neovim overlays and exit cleanup, Kitty/SIXEL, zoom reset, fractions and integrals, settings, font list, persistence, dock, nested split and layout restore").unwrap();
                 tx.quit();
                 return false;
             }

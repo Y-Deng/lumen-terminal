@@ -1,0 +1,29 @@
+--- a/crates/rune-window/src/win32/pointer.rs
++++ b/crates/rune-window/src/win32/pointer.rs
+@@ -61,0 +62,24 @@ pub(crate) unsafe fn handle_pointer_message(
++    // WM_MOUSEWHEEL carries signed desktop coordinates, not the client
++    // position of the last WM_MOUSEMOVE. The latter can be stale after
++    // leaving a monitor, moving the window, or changing DPI.
++    if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
++        let mut pt = POINT {
++            x: i32::from(get_x_lparam(lparam as u32)),
++            y: i32::from(get_y_lparam(lparam as u32)),
++        };
++        // SAFETY: the window procedure owns this live HWND for this call.
++        if unsafe { ScreenToClient(window, &mut pt) } == 0
++            || matches!(pointer_move_kind(window, true, pt.x, pt.y), PointerMoveKind::Leave)
++        {
++            return Some(ProcResult::Value(0));
++        }
++        let position = PhysicalPosition::new(f64::from(pt.x), f64::from(pt.y));
++        let changed = {
++            let mut w = userdata.window_state_lock();
++            w.mouse.last_position.replace(position) != Some(position)
++                || !w.mouse.cursor_flags().contains(CursorFlags::IN_WINDOW)
++        };
++        if changed {
++            userdata.send_window_event(window_id, WindowEvent::CursorMoved { device_id: DEVICE_ID, position });
++        }
++    }
+@@ -168,0 +193 @@ pub(crate) unsafe fn handle_pointer_message(
++            userdata.window_state_lock().mouse.last_position = None;

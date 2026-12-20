@@ -4,5 +4,6 @@ pub mod document;
 pub mod fixtures;
 pub mod math;
 pub mod media;
+pub mod preview;
 pub mod rich;
 pub mod show;
