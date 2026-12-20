@@ -3,7 +3,7 @@ resolver = "3"
 
 [package]
 name = "lumen-rune"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 edition = "2024"
 publish = false
 
@@ -13,6 +13,7 @@ rune-kit = { path = "../../../lumen-rune-src-521264d/crates/rune-kit", default-f
 lumen-core = { path = "../../crates/lumen-core" }
 lumen-platform = { path = "../../crates/lumen-platform" }
 alacritty_terminal = "=0.25.1"
+linked-hash-map = "0.5.6"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 

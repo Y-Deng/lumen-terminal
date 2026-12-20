@@ -1,13 +1,19 @@
-# Lumen Rune 0.1.0-alpha.2 · Windows x64
+# Lumen Rune 0.1.0-alpha.3 · Windows x64
 
 解压整个目录，双击 **Lumen-Rune.exe** 即可进入 PowerShell。可与 Iced 和旧版 Rune 并存。请保留同目录中的运行文件。
+
+## 这版的变化
+
+- 终端收到回显后立即处理，合并同时到达的更新。滚动时优先保留最近看过的几屏，反向滚回时能复用排版。
+- Neovim、Yazi 等开启鼠标上报的程序按原始滚轮刻度接收输入，自己决定滚动几行。设置里的每格行数用于终端历史和方向键回退。按住 Shift 滚动可跳过鼠标上报，在备用屏幕中会发送方向键。
+- Neovim 文件树的图标使用内置的 Symbols Nerd Font Mono，无需向 Windows 安装字体。中文仍使用你选的字体。图标与公式同时出现时，会按预览位置和颜色区分两者。
 
 ## 设置
 
 点击右上角的 **设置**，或按 **Ctrl + ,**。右下角的缩放百分比也能打开设置。Tab 切换两页，Esc 返回。窗口较矮时可以滚动。
 
 - **外观与交互** 可调整终端缩放（70% 至 250%）、中文字体、强调色、每格滚动行数和状态栏。显示选项自动保存，字体列表使用本机已安装的字体。宽字符使用所选字体，等宽英文仍使用 Consolas。
-- **低延迟** 默认开启，允许在 Windows 下不等待垂直同步。若快速滚动时看到画面撕裂，可以关闭它，再重启 Rune。其他显示选项即时生效。
+- **低延迟** 默认开启，在支持的 Windows 显示设备上请求 Immediate 呈现。若快速滚动时看到画面撕裂，可以关闭它，再重启 Rune。其他显示选项即时生效。
 - **窗口与布局** 可以分屏、切换浮窗、放大单个窗格、保存布局和恢复布局。浮动与平铺互转会保留 Shell 进程，至少要留一个平铺窗格。恢复布局会在新标签中启动新会话，保留当前标签，不恢复命令、工作目录或编辑器状态。最多同时打开 32 个会话，一次可保存 16 个标签的布局。
 
 Windows 下设置和布局分别保存在 %LOCALAPPDATA%\LumenRune\display.json 和 layout.json。没有 Rune 显示设置时，会读取本机 LumenIced 的缩放与中文字体。恢复默认只改 Rune 的显示设置。
@@ -63,7 +69,10 @@ node "$app/stage.mjs" $iced $exe $dest
 & "$app/benchmark.ps1" -RuneDir $dest -IcedDir $iced -Results '../rune-new-run' -KeepVisible
 & "$app/measure-input.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-input-run'
 & "$app/measure-input.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-echo-run' -Echo
-cargo test --release --locked --manifest-path "$app/Cargo.toml" grid_cpu -- --ignored --nocapture
+& "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-flow-run' -Dense
+& "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-long-run' -Dense -Passes 15 -UnderPointer
+& "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-burst-run' -Dense -Burst -Count 96
+cargo test --release --locked --manifest-path "$app/Cargo.toml" -- --include-ignored --nocapture
 ~~~
 
-测试会打开独立的 GUI 并执行隔离的 Shell 脚本，需要保持窗口可见。请使用全新的测试输出目录，benchmark.ps1 默认各跑三轮。-Echo 测试要求 PowerShell 能在一行内完整重绘输入的 40 个字符，请使用较短的测试路径。省略 -IcedDir 可仅测 Rune。stage.mjs 只准备运行目录，发布说明、性能证据和压缩包另行生成。
+测试会打开独立的 GUI 并执行隔离的 Shell 脚本，需要保持窗口可见。请使用全新的测试输出目录，benchmark.ps1 默认各跑三轮。-Echo 测试要求 PowerShell 能在一行内完整重绘输入的 40 个字符，请使用较短的测试路径。省略 -IcedDir 可仅测 Rune。measure-flow.ps1 使用隔离的 Neovim 配置，保持测试窗口可见且不要遮挡。多屏时可加 -UnderPointer 将测试窗口放在鼠标所在位置，测试过程不要移动鼠标，按 Esc 可中止测试。复测 alpha.2 时添加 -LegacyTripleWheel 检查旧版的三倍滚轮报告，再加 -NvimLines 1 可以和新版按同样距离比较。stage.mjs 只准备运行目录，发布说明、性能证据和压缩包另行生成。

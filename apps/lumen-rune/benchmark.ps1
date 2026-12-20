@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$RuneDir,
     [Parameter(Mandatory)][string]$Results,
     [string]$IcedDir,
+    [string]$RuntimeDir,
     [switch]$KeepVisible,
     [switch]$PerfOnly,
     [ValidateRange(1,10)][int]$Rounds=3
@@ -52,6 +53,10 @@ foreach ($i in 1..$Rounds) {
     if ($PerfOnly -or $i -gt 1) { $si.Environment["LUMEN_RUNE_PERF_ONLY"]="1" }
     else { [void]$si.Environment.Remove("LUMEN_RUNE_PERF_ONLY") }
     foreach ($arg in @("--test-session","--cwd",$d,"--probe")) { $si.ArgumentList.Add($arg) }
+    if ($RuntimeDir) {
+        $si.ArgumentList.Add("--runtime-dir")
+        $si.ArgumentList.Add((Resolve-Path -LiteralPath $RuntimeDir).Path)
+    }
     $proc=[Diagnostics.Process]::Start($si)
     try {
         $stderr=$proc.StandardError.ReadToEndAsync()
@@ -75,7 +80,7 @@ foreach ($i in 1..$Rounds) {
         }
         Assert-Measurements $d
         if (!$PerfOnly -and $i -eq 1) {
-            foreach ($file in 'smoke-ok.txt','overlay-count.txt','split.png','reader.png','neovim.png','floating.png','graphics.png','cleared.png','readable.png','settings.png','layout.png','fonts.png','nested.png') {
+            foreach ($file in 'smoke-ok.txt','overlay-count.txt','split.png','reader.png','neovim.png','floating.png','graphics.png','cleared.png','readable.png','settings.png','layout.png','fonts.png','nested.png','explorer.png','explorer-glyphs.txt') {
                 if (!(Test-Path "$d/$file")) { throw "Missing $d/$file" }
             }
             Add-Type -AssemblyName System.Drawing
@@ -98,6 +103,30 @@ foreach ($i in 1..$Rounds) {
             $checks | ConvertTo-Json | Set-Content "$d/pixels.json"
             if ($checks.graphics.red -lt 9500 -or $checks.graphics.green -lt 4300 -or
                 $checks.cleared.red -or $checks.cleared.green) { throw "Graphics pixel mismatch, see $d/pixels.json" }
+            # At the fixed 1440x920 acceptance size the icon column starts at
+            # x=755. Compare silhouettes, so recolouring one missing-glyph box
+            # for every extension cannot satisfy this check.
+            $bitmap=[Drawing.Bitmap]::new("$d/explorer.png")
+            try {
+                $shapes=@{}
+                $names='appendices','data','figures','README.md','figure.png','main.pdf','main.tex'
+                for ($row=0; $row -lt $names.Count; $row++) {
+                    $mask=[Text.StringBuilder]::new()
+                    for($y=127+20*$row;$y -lt 147+20*$row;$y++){
+                        for($x=755;$x -lt 771;$x++){
+                            $p=$bitmap.GetPixel($x,$y)
+                            [void]$mask.Append([int]($p.R -gt 125 -or $p.G -gt 125 -or $p.B -gt 125))
+                        }
+                    }
+                    $shapes[$names[$row]]=$mask.ToString()
+                }
+                if(($shapes.Values|Sort-Object -Unique).Count -lt 5 -or
+                    ($shapes.Values | Where-Object { $_ -notmatch '111' }) -or
+                    $shapes['data'] -ne $shapes['figures']){
+                    throw "Missing or repeated file icons in $d/explorer.png"
+                }
+                $shapes |ConvertTo-Json|Set-Content "$d/icon-masks.json"
+            } finally { $bitmap.Dispose() }
         }
     } finally { $proc.Dispose() }
 }

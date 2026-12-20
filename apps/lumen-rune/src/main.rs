@@ -370,7 +370,7 @@ fn setup(s: &mut State, wake: Waker) {
     if !s.prefs.display.chinese_font.is_empty() {
         s.prefs.load_fonts(wake.clone());
     }
-    s.wake = Some(wake);
+    s.wake.get_or_insert(wake);
     s.spawn(true, Axis::Vertical);
     s.reading = s.conf.show_doc;
 }
@@ -535,18 +535,39 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn main() {
-    let state = State::new();
+    let mut state = State::new();
     let low_latency = state.prefs.initial_latency;
-    let app = AppSpec::<State> {
+    let app = rune::App::new(AppSpec::<State> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
         min_size: Some((480., 320.)),
+        fonts: &[include_bytes!("../fonts/SymbolsNerdFontMono-Regular.ttf")],
         families: ("Segoe UI, Microsoft YaHei UI", "Consolas"),
         ..AppSpec::new("Lumen  /  Rune", (1440., 920.), State::new, ui::view)
+    });
+    // Drain PTY notifications on the event loop even when the next DXGI
+    // drawable isn't available. The renderer can present the latest state once.
+    let handle = app.handle();
+    let queued = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    state.wake = Some(std::sync::Arc::new(move || {
+        use std::sync::atomic::Ordering;
+        if !queued.swap(true, Ordering::AcqRel) {
+            let queued = queued.clone();
+            handle.update_if(move |s, tx| {
+                queued.store(false, Ordering::Release);
+                poll(s, 0., tx)
+            });
+        }
+    }));
+    let app = app
+        .with_state(state)
+        .keyboard_dispatch(rune::KeyboardDispatch::Immediate)
+        .pointer_dispatch(rune::PointerDispatch::Immediate);
+    if low_latency {
+        app.present_mode(rune::gpu::PresentMode::Immediate)
+    } else {
+        app
     }
-    .with_state(state)
-    .keyboard_dispatch(rune::KeyboardDispatch::Immediate)
-    .pointer_dispatch(rune::PointerDispatch::Immediate);
-    app.vsync(!low_latency).run();
+    .run();
 }

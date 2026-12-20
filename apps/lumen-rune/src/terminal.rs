@@ -25,7 +25,7 @@ pub struct Terminal {
     preview: Arc<AtomicBool>,
     pub core: Core,
     surface: Surface,
-    wheel: f32,
+    wheel: Wheel,
     closed: bool,
 }
 
@@ -72,7 +72,7 @@ impl Terminal {
             ready,
             preview,
             surface: Surface::default(),
-            wheel: 0.,
+            wheel: Wheel::default(),
             closed: false,
         }
     }
@@ -214,7 +214,7 @@ impl Terminal {
         focused: bool,
         family: &'static str,
     ) -> El {
-        let cols = (w / (scale * CW)).floor().clamp(4., 512.) as u16;
+        let cols = (w / (scale * CW)).floor().clamp(4., 500.) as u16;
         let rows = (h / (scale * CH)).floor().clamp(2., 240.) as u16;
         if (cols, rows) != (self.core.cols, self.core.rows) {
             self.core.resize(cols, rows);
@@ -230,14 +230,15 @@ impl Terminal {
         self.surface.scroll(&mut self.core, delta);
     }
     pub fn scroll(&mut self, e: WheelEvent, zoom: f32, lines: u8) {
-        let n = scroll_delta(&mut self.wheel, e, zoom, lines);
+        let m = *self.core.term.mode();
+        let mouse = !e.mods.shift && m.intersects(TermMode::MOUSE_MODE);
+        let n = self.wheel.steps(e, zoom, lines, mouse);
         if n == 0 {
             return;
         }
-        let m = *self.core.term.mode();
-        if !e.mods.shift && m.intersects(TermMode::MOUSE_MODE) {
-            let x = ((e.x - 6.) / (zoom * CW)).floor().max(0.) as u16 + 1;
-            let y = ((e.y - 6.) / (zoom * CH)).floor().max(0.) as u16 + 1;
+        if mouse {
+            let x = (((e.x - 6.) / (zoom * CW)).floor() as u16).min(self.core.cols - 1) + 1;
+            let y = (((e.y - 6.) / (zoom * CH)).floor() as u16).min(self.core.rows - 1) + 1;
             let code = if n > 0 { 64 } else { 65 };
             let bytes = if m.contains(TermMode::SGR_MOUSE) {
                 format!("\x1b[<{code};{x};{y}M").into_bytes()
@@ -274,6 +275,22 @@ impl Terminal {
         } else {
             false
         }
+    }
+}
+#[derive(Default)]
+struct Wheel {
+    remainder: f32,
+    mouse: bool,
+}
+impl Wheel {
+    fn steps(&mut self, e: WheelEvent, zoom: f32, lines: u8, mouse: bool) -> i32 {
+        // Reporting programs (Neovim, Yazi) apply their own lines per notch.
+        // A fractional host line cannot be carried over as a fractional notch.
+        if mouse != self.mouse {
+            self.remainder = 0.;
+            self.mouse = mouse;
+        }
+        scroll_delta(&mut self.remainder, e, zoom, if mouse { 1 } else { lines })
     }
 }
 fn scroll_delta(rem: &mut f32, e: WheelEvent, zoom: f32, lines: u8) -> i32 {
@@ -366,6 +383,23 @@ fn encode(e: &KeyEvent, mode: TermMode) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mouse_reports_count_detents_once_independent_of_shell_scroll_settings() {
+        for lines in 1..=12 {
+            let mut wheel = Wheel::default();
+            let mut e = WheelEvent::default();
+            for notch in -4..=4 {
+                e.ticks = Some(notch as f32);
+                assert_eq!(wheel.steps(e, 1., lines, true), notch);
+                assert_eq!(wheel.steps(e, 1., lines, false), notch * lines as i32);
+            }
+            e.ticks = Some(0.5);
+            assert_eq!(wheel.steps(e, 1., lines, true), 0);
+            assert_eq!(wheel.steps(e, 1., lines, false), lines as i32 / 2);
+            assert_eq!(wheel.steps(e, 1., lines, true), 0);
+            assert_eq!(wheel.steps(e, 1., lines, true), 1);
+        }
+    }
     #[test]
     fn wheel_preserves_notches_and_fractional_motion() {
         let mut e = WheelEvent::default();

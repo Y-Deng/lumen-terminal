@@ -16,6 +16,10 @@ pub const CW: f32 = 9.;
 pub const CH: f32 = 20.;
 pub const BG: u32 = 0x14181b;
 pub const DEFAULT_FONT: &str = "Microsoft YaHei UI";
+const SYMBOLS: &str = "Symbols Nerd Font Mono";
+pub(crate) fn is_private(ch: char) -> bool {
+    matches!(ch, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}')
+}
 fn ink(c: Ink) -> Color {
     Color::srgb_u8(c.r, c.g, c.b)
 }
@@ -24,13 +28,14 @@ struct Row {
     raw: Vec<Cell>,
     revision: u64,
     layout: Rc<GridRow>,
-    private: bool,
-    had_overlay: bool,
+    // Only a matching preview can hide a private-use cell. Neovim uses the
+    // same Unicode ranges for file icons, so the code point alone is ambiguous.
+    slots: Vec<(usize, bool)>,
     block: Option<usize>,
 }
 #[derive(Default)]
 pub struct Surface {
-    rows: HashMap<usize, Row>,
+    rows: linked_hash_map::LinkedHashMap<usize, Row>,
     revision: u64,
     visible: Vec<usize>,
     pixels: HashMap<u64, Pixels>,
@@ -58,7 +63,7 @@ fn shape(
     let mut pinned = Vec::new();
     let mut fills = Vec::<(u16, u16, Ink)>::new();
     let mut current = None;
-    let mut private = false;
+    let mut slots = Vec::new();
     for (i, c) in cells.iter().enumerate() {
         let (fg, bg) = if c.flags.contains(Flags::INVERSE) {
             (c.bg, c.fg)
@@ -100,12 +105,14 @@ fn shape(
             }
             spans.push(span);
         }
-        if matches!(c.c,'\u{e000}'..='\u{f8ff}'|'\u{f0000}'..='\u{ffffd}') {
-            private = true;
+        let symbol = is_private(c.c);
+        let hidden = symbol && core.formulas.hides_cell(c.c, c.fg);
+        if symbol {
+            slots.push((i, hidden));
         }
         if c.flags
             .intersects(Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            || core.formulas.hides_cell(c.c, c.fg)
+            || hidden
         {
             line.push(' ');
         } else if c.c.is_ascii() && c.zerowidth().is_none() {
@@ -118,7 +125,11 @@ fn shape(
             }
             let wide = c.flags.contains(Flags::WIDE_CHAR);
             let mut font = style;
-            if wide {
+            if symbol {
+                font = TextStyle::new(16. * scale, 400.)
+                    .family(rune::Family::Named(SYMBOLS))
+                    .lh(CH * scale);
+            } else if wide {
                 font = TextStyle::new(
                     15. * scale,
                     if flags.contains(Flags::BOLD) {
@@ -148,8 +159,7 @@ fn shape(
         raw: cells.to_vec(),
         revision: 0,
         layout: Rc::new(layout),
-        private,
-        had_overlay: !core.formulas.overlays.is_empty(),
+        slots,
         block,
     }
 }
@@ -246,11 +256,40 @@ mod tests {
             let mut cell = Cell::default();
             cell.c = c;
             assert_eq!(
-                shape(&core, &[cell], 1., None, DEFAULT_FONT).private,
+                !shape(&core, &[cell], 1., None, DEFAULT_FONT)
+                    .slots
+                    .is_empty(),
                 !matches!(c, 'A' | '中')
             );
         }
     }
+    #[test]
+    fn reversing_at_the_history_limit_reuses_recent_rows() {
+        use alacritty_terminal::grid::Scroll;
+        let mut core = Core::new(80, 16);
+        let mut surface = Surface::default();
+        for i in 0..300 {
+            core.feed(format!("row {i} 中文\r\n").as_bytes());
+        }
+        for _ in 0..80 {
+            surface.scroll(&mut core, Scroll::Delta(1));
+            let _ = surface.paint(&mut core, 1., false);
+            assert!(surface.rows.len() <= 64);
+        }
+        let recent: Vec<_> = surface.rows.values().map(|r| r.layout.clone()).collect();
+        for _ in 0..48 {
+            surface.scroll(&mut core, Scroll::Delta(-1));
+            let _ = surface.paint(&mut core, 1., false);
+            for key in &surface.visible {
+                assert!(
+                    recent
+                        .iter()
+                        .any(|r| Rc::ptr_eq(r, &surface.rows[key].layout))
+                );
+            }
+        }
+    }
+
     #[test]
     fn moving_block_invalidates_only_cursor_row() {
         let mut core = Core::new(80, 24);
@@ -340,15 +379,6 @@ impl Surface {
         let cursor = &content.cursor;
         let pos = cursor.point;
         let show = active && offset == 0 && cursor.shape != CursorShape::Hidden && pos.line.0 >= 0;
-        // Keep only a short history. Do not discard the visible rows at eviction.
-        if self.rows.len() > core.rows as usize * 4 {
-            let mut old = std::mem::take(&mut self.rows);
-            for key in self.visible.iter().take(core.rows as usize) {
-                if let Some(row) = old.remove(key) {
-                    self.rows.insert(*key, row);
-                }
-            }
-        }
         let previous = std::mem::take(&mut self.visible);
         let mut visible = Vec::with_capacity(core.rows as usize);
         let mut rows = Vec::with_capacity(core.rows as usize);
@@ -360,11 +390,13 @@ impl Surface {
                 .then_some(pos.column.0);
             let y = y as usize;
             let clean = previous.get(y) == Some(&key) && !changed.get(y).copied().unwrap_or(true);
-            let cached = self.rows.get_mut(&key).filter(|row| {
+            let cached = self.rows.get_refresh(&key).filter(|row| {
                 row.block == block
-                    && (!row.private || core.formulas.overlays.is_empty() && !row.had_overlay)
                     && row.raw.len() == cells.len()
                     && (row.revision == self.revision || clean || row.raw == cells)
+                    && row.slots.iter().all(|&(x, was_hidden)| {
+                        core.formulas.hides_cell(cells[x].c, cells[x].fg) == was_hidden
+                    })
             });
             if let Some(row) = cached {
                 row.revision = self.revision;
@@ -376,6 +408,11 @@ impl Surface {
                 self.rows.insert(key, row);
             }
             visible.push(key);
+        }
+        // All visible rows have just been touched. Discard only the oldest
+        // surplus instead of releasing several screens on a single wheel tick.
+        while self.rows.len() > core.rows as usize * 4 {
+            self.rows.pop_front();
         }
         self.visible = visible;
         let clip = Rect {

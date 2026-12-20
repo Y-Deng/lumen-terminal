@@ -40,6 +40,7 @@ for (const [rel, hash] of Object.entries(dev.files)) {
 }
 await stage('Lumen-Rune.exe',await readFile(exe));
 await stage('sample.md',await readFile(join(app,'sample.md')));
+await stage('third-party/rune-fonts/LICENSE-NerdFonts.txt',await readFile(join(app,'fonts/LICENSE-NerdFonts.txt')));
 const notices=run('git',['ls-files','-z'],rune).split('\0').filter(f=>/license|notice|^ofl\.txt$|^copying/i.test(basename(f)));
 for(const rel of notices) await stage('third-party/rune/'+rel,await readFile(join(rune,rel)));
 const inventory=[];

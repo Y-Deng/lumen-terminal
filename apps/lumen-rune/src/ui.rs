@@ -170,11 +170,20 @@ fn pane(s: &State, p: &mut Terminal, r: Rect, focus: bool, border: bool) -> El {
         .fill(c(BG))
         .clip_rounded(if border { 6. } else { 0. })
         .on_press(move |s: &mut State| s.focus(id))
-        .on_wheel(move |s: &mut State, e: WheelEvent, _: &mut Tx| {
-            if s.panel != Panel::Closed || e.cancelled {
+        .on_wheel(move |s: &mut State, e: WheelEvent, tx: &mut Tx| {
+            if s.panel != Panel::Closed {
                 return true;
             }
-            s.focus(id);
+            if e.cancelled {
+                if let Some(p) = s.panes.get_mut().get_mut(&id) {
+                    p.scroll(e, s.prefs.display.scale, s.prefs.display.lines);
+                }
+                return true;
+            }
+            let focused = s.id() == Some(id);
+            if !focused {
+                s.focus(id);
+            }
             if e.mods.ctrl {
                 if e.dy != 0. {
                     s.zoom(e.dy.signum() as i8);
@@ -184,6 +193,11 @@ fn pane(s: &State, p: &mut Terminal, r: Rect, focus: bool, border: bool) -> El {
                 let (scale, lines) = (d.scale, d.lines);
                 if let Some(p) = s.active() {
                     p.scroll(e, scale, lines);
+                    // A TUI will send its new content back through the PTY.
+                    // Do not present an extra frame containing the old text.
+                    if focused && p.frame_current() {
+                        tx.live_only();
+                    }
                 }
             }
             true
@@ -331,7 +345,18 @@ fn terminal(s: &State, w: f32, h: f32) -> El {
     if foot > 0.
         && let Some(p) = s.id().and_then(|id| panes.get(&id))
     {
-        content = content.child(status(s, t, p, w));
+        let key = (
+            (
+                p.core.cols,
+                p.core.rows,
+                p.starting(),
+                t.zoom,
+                t.ws.focused_float(),
+            ),
+            (w.to_bits(), s.prefs.display.scale.to_bits(), accent(s)),
+            (s.note.clone(), s.prefs.error.clone()),
+        );
+        content = content.child(rune::memo("status", key, || status(s, t, p, w)));
     }
     content
 }
@@ -523,7 +548,7 @@ fn display(s: &State) -> El {
         .child(control("强调色", swatches))
         .child(line())
         .child(control(
-            "每格滚动行数",
+            "终端每格行数  ·  TUI 自行控制",
             stepper(d.lines.to_string(), |s, step| {
                 let d = &mut s.prefs.display;
                 d.lines = if step == 0 {

@@ -274,8 +274,45 @@ impl Probe {
                 self.next();
             }
             27 if d.join("readable.png").exists() => {
+                let dir = d.join("figure-test");
+                fs::create_dir(&dir).unwrap();
+                for name in ["data", "figures", "appendices"] {
+                    fs::create_dir(dir.join(name)).unwrap();
+                }
+                for name in ["README.md", "main.pdf", "main.tex", "figure.png"] {
+                    fs::File::create_new(dir.join(name)).unwrap();
+                }
+                t.send(
+                    b"\x1b:lua Snacks.explorer({cwd=vim.fn.getcwd()..'/figure-test'})\r".to_vec(),
+                );
+                self.next();
+                self.stage = 38;
+            }
+            38 if ms >= 900 && t.core.plain_text().contains("main.pdf") => {
+                let icons: std::collections::BTreeSet<_> = t
+                    .core
+                    .term
+                    .grid()
+                    .display_iter()
+                    .map(|cell| cell.c)
+                    .filter(|&c| crate::surface::is_private(c))
+                    .collect();
+                assert!(icons.len() >= 4);
+                fs::write(
+                    d.join("explorer-glyphs.txt"),
+                    icons
+                        .iter()
+                        .map(|c| format!("U+{:04X} {c}\n", *c as u32))
+                        .collect::<String>(),
+                )
+                .unwrap();
+                capture(tx, "explorer.png");
+                self.next();
+            }
+            39 if d.join("explorer.png").exists() => {
                 t.send(b"\x1b:qa!\r".to_vec());
                 self.next();
+                self.stage = 28;
             }
             28 if ms > 800
                 && t.core.formulas.overlays.is_empty()
