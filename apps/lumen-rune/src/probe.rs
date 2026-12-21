@@ -56,6 +56,60 @@ pub(super) struct Probe {
     intervals: Vec<u64>,
     scroll: Value,
     idle: u64,
+    native_ime: Vec<&'static str>,
+}
+
+const CHINESE: &str = "中文输入，测试！";
+fn compose(s: &mut State, tx: &mut Tx) {
+    ime::handle(s, &rune::Ime::Enabled, tx);
+    for text in ["z", "zhong", "zhong'wen"] {
+        ime::handle(
+            s,
+            &rune::Ime::Preedit(text.into(), Some((text.len(), text.len())), vec![]),
+            tx,
+        );
+    }
+}
+fn commit(s: &mut State, tx: &mut Tx) {
+    ime::handle(s, &rune::Ime::Preedit(String::new(), None, vec![]), tx);
+    ime::handle(s, &rune::Ime::Commit(CHINESE.into()), tx);
+    ime::handle(s, &rune::Ime::Disabled, tx);
+}
+// Only the opt-in acceptance session. Query the current UI thread's own
+// context, then exercise Rune's real window dispatch without global keys.
+#[cfg(windows)]
+fn native_ime_probe() -> Value {
+    use windows_sys::Win32::UI::{
+        Input::{Ime::*, KeyboardAndMouse::GetFocus},
+        WindowsAndMessaging::{
+            GetSystemMetrics, PostMessageW, SM_IMMENABLED, WM_IME_ENDCOMPOSITION,
+            WM_IME_STARTCOMPOSITION,
+        },
+    };
+    // SAFETY: GetFocus is scoped to this thread. No borrowed pointers in
+    // posted messages. Release each context before dispatching anything.
+    unsafe {
+        let hwnd = GetFocus();
+        if hwnd.is_null() {
+            return json!({"focused":false});
+        }
+        let ctx = ImmGetContext(hwnd);
+        let mut point = None;
+        let mut open = false;
+        if !ctx.is_null() {
+            let mut form = COMPOSITIONFORM::default();
+            if ImmGetCompositionWindow(ctx, &mut form) != 0 {
+                point = Some([form.ptCurrentPos.x, form.ptCurrentPos.y]);
+            }
+            open = ImmGetOpenStatus(ctx) != 0;
+            ImmReleaseContext(hwnd, ctx);
+        }
+        let posted = PostMessageW(hwnd, WM_IME_STARTCOMPOSITION, 0, 0) != 0
+            && PostMessageW(hwnd, WM_IME_ENDCOMPOSITION, 0, 0) != 0;
+        json!({"focused":true,"imm":GetSystemMetrics(SM_IMMENABLED)!=0,
+            "defaultWindow":!ImmGetDefaultIMEWnd(hwnd).is_null(),"context":!ctx.is_null(),
+            "composition":point,"open":open,"posted":posted})
+    }
 }
 
 fn summary(series: &[u64]) -> Value {
@@ -86,6 +140,17 @@ fn alt(s: &mut State, tx: &mut Tx, k: &str) {
     hotkey(s, tx, Key::Text(k.into()), false, false, true)
 }
 impl Probe {
+    pub fn observe_ime(&mut self, e: &rune::Ime) {
+        if self.stage == 60 {
+            self.native_ime.push(match e {
+                rune::Ime::Enabled => "enabled",
+                rune::Ime::Disabled => "disabled",
+                rune::Ime::Commit(_) => "commit",
+                rune::Ime::Preedit(..) => "preedit",
+                rune::Ime::Select(_) => "select",
+            });
+        }
+    }
     fn next(&mut self) {
         self.since = Some(Instant::now());
         self.stage += 1;
@@ -222,7 +287,48 @@ impl Probe {
                 self.next();
             }
             11 if ms > 1000 && t.core.plain_text().contains("PS ") => {
+                #[cfg(windows)]
+                fs::write(d.join("ime-window.json"), native_ime_probe().to_string()).unwrap();
+                self.stage = 59;
+                self.next();
+            }
+            60 if ms >= 400 => {
+                fs::write(d.join("ime-route.json"), json!(self.native_ime).to_string()).unwrap();
+                t.send(b"Set-Content ime-ps.txt -NoNewline -Encoding UTF8 -Value '".to_vec());
+                self.next();
+            }
+            61 if ms >= 400 => {
+                compose(s, tx);
+                self.next();
+            }
+            62 if ms >= 250 => {
+                assert!(!t.core.plain_text().contains("zhong"));
+                capture(tx, "ime-preedit.png");
+                self.next();
+            }
+            63 if d.join("ime-preedit.png").exists() => {
+                ime::handle(s, &rune::Ime::Disabled, tx);
+                compose(s, tx);
+                commit(s, tx);
+                self.next();
+            }
+            64 if ms >= 350 && t.core.plain_text().contains('测') => {
+                capture(tx, "ime-shell.png");
+                self.next();
+            }
+            65 if d.join("ime-shell.png").exists() => {
+                t.send(b"'\r".to_vec());
+                self.next();
+            }
+            66 if ms > 250 && d.join("ime-ps.txt").exists() => {
+                assert_eq!(
+                    fs::read_to_string(d.join("ime-ps.txt"))
+                        .unwrap()
+                        .trim_start_matches('\u{feff}'),
+                    CHINESE
+                );
                 t.send(b"Write-Output ('SPLIT_'+'OK')\r".to_vec());
+                self.stage = 11;
                 self.next();
             }
             12 if t.core.plain_text().contains("SPLIT_OK") => {
@@ -255,7 +361,11 @@ impl Probe {
                     assert_eq!(s.id(), Some(id));
                     assert_eq!(s.tabs[0].ws.floats.last().unwrap().id, id);
                 }
+                compose(s, tx);
                 s.focus(5);
+                // Discard every late result, including per-character commits.
+                ime::handle(s, &rune::Ime::Commit("迟".into()), tx);
+                commit(s, tx);
                 for (key, id) in [("h", 3), ("k", 4), ("l", 3)] {
                     alt(s, tx, key);
                     assert_eq!(s.id(), Some(id));
@@ -302,7 +412,34 @@ impl Probe {
                 self.next();
             }
             19 if d.join("neovim.png").exists() => {
-                t.send(b"\x1b:edit reader-note.md\r".to_vec());
+                t.send(b"\x1b:enew\ri".to_vec());
+                self.stage = 69;
+                self.next();
+            }
+            70 if ms > 600 => {
+                compose(s, tx);
+                self.next();
+            }
+            71 if ms > 250 => {
+                commit(s, tx);
+                self.next();
+            }
+            72 if ms > 350 && t.core.plain_text().contains('测') => {
+                capture(tx, "ime-nvim.png");
+                self.next();
+            }
+            73 if d.join("ime-nvim.png").exists() => {
+                t.send(b"\x1b:call writefile(getline(1,'$'),'ime-nvim.txt')\r".to_vec());
+                self.next();
+            }
+            74 if ms >= 300 && d.join("ime-nvim.txt").exists() => {
+                assert_eq!(
+                    fs::read_to_string(d.join("ime-nvim.txt"))
+                        .unwrap()
+                        .trim_end_matches(['\r', '\n']),
+                    CHINESE
+                );
+                t.send(b"\x1b:edit! reader-note.md\r".to_vec());
                 self.stage = 49;
                 self.next();
             }
@@ -515,7 +652,7 @@ impl Probe {
                 self.next();
             }
             37 if ms > 500 && t.core.plain_text().contains("PS ") => {
-                fs::write(d.join("smoke-ok.txt"),"PowerShell, split, 3 floats, focus, tab exit, Neovim overlays and exit cleanup, Kitty/SIXEL, zoom reset, fractions and integrals, settings, font list, persistence, dock, nested split and layout restore").unwrap();
+                fs::write(d.join("smoke-ok.txt"),"PowerShell, split, 3 floats, focus, tab exit, Neovim overlays and exit cleanup, Kitty/SIXEL, zoom reset, fractions and integrals, settings, font list, persistence, dock, nested split, layout restore, Chinese composition and commit via Rune callbacks in PowerShell and Neovim").unwrap();
                 tx.quit();
                 return false;
             }

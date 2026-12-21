@@ -537,9 +537,15 @@ impl Surface {
             .size(clip.width * scale, clip.height * scale)
             .clip_rounded(0.);
         let mut text = grid(core.cols, CW * scale, CH * scale, rows).absolute(0., 0.);
-        if show {
+        // A TUI can temporarily hide its cursor while repainting. Keep the
+        // input context attached independently of the painted caret, even
+        // while looking at history (committing text returns to the bottom).
+        if active {
             text = text
-                .grid_caret(pos.column.0 as u16, pos.line.0 as u16)
+                .grid_caret(
+                    (pos.column.0 as u16).min(core.cols - 1),
+                    (pos.line.0.max(0) as usize + offset).min(core.rows as usize - 1) as u16,
+                )
                 .ime_cursor();
         }
         let mut layers = Vec::new();

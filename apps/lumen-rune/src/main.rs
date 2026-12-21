@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod ime;
 mod preferences;
 mod probe;
 #[cfg(test)]
@@ -7,6 +8,8 @@ mod reader;
 mod surface;
 mod terminal;
 mod ui;
+#[cfg(test)]
+mod win32_ime;
 use lumen_core::layout::{Axis, Id, MAX_PANES, MAX_WORKSPACES, Snapshot, Workspace};
 use preferences::Preferences;
 use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
@@ -174,6 +177,7 @@ struct State {
     probe: Option<probe::Probe>,
     draws: std::cell::Cell<u64>,
     prefix: bool,
+    ime: ime::Composition,
     reading: bool,
     reader: reader::Reader,
     math: math::Client,
@@ -205,6 +209,7 @@ impl State {
             current: 0,
             serial: 0,
             prefix: false,
+            ime: ime::Composition::default(),
             math: math::Client::default(),
             math_version: 0,
         }
@@ -256,6 +261,7 @@ impl State {
         self.spawn(false, axis);
     }
     fn select(&mut self, i: usize) {
+        self.ime.cancel();
         if i < self.tabs.len() {
             self.current = i;
         }
@@ -305,11 +311,15 @@ impl State {
         if self.panel == Panel::Closed
             && let Some(t) = self.tabs.get_mut(self.current)
         {
+            if t.ws.focus != Some(id) {
+                self.ime.cancel();
+            }
             t.focus(id);
         }
     }
     fn close(&mut self, id: Id) {
         if self.id() == Some(id) {
+            self.ime.cancel();
             self.stop_reading();
         }
         self.panes.get_mut().remove(&id);
@@ -329,6 +339,7 @@ impl State {
         }
     }
     fn open(&mut self, panel: Panel) {
+        self.ime.cancel();
         self.panel = panel;
         self.prefix = false;
         self.note = None;
@@ -355,6 +366,7 @@ impl State {
             && let Some(t) = self.panes.get_mut().get(&id)
         {
             self.prefix = false;
+            self.ime.cancel();
             self.reader.open(t, self.wake.clone().unwrap());
             self.reading = true;
         }
@@ -561,7 +573,11 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             'h' | 'l' | 'j' | 'k' => {
                 s.stop_reading();
                 if let Some(t) = s.tabs.get_mut(s.current) {
+                    let old = t.ws.focus;
                     t.cycle(ch == 'h' || ch == 'k');
+                    if old != t.ws.focus {
+                        s.ime.cancel();
+                    }
                 }
             }
             _ => return !s.reading && s.active().is_some_and(|p| p.key(e)),
@@ -617,6 +633,12 @@ fn main() {
     }));
     let app = app
         .with_state(state)
+        .on_ime(ime::handle)
+        .on_focus(|s, focused, _| {
+            if !focused {
+                s.ime.cancel();
+            }
+        })
         .keyboard_dispatch(rune::KeyboardDispatch::Immediate)
         .pointer_dispatch(rune::PointerDispatch::Immediate);
     if low_latency {

@@ -19,21 +19,31 @@ if (!(Test-Path -LiteralPath $src)) {
 if (!(Test-Path -LiteralPath "$src/.git") -or (Invoke-CheckedGit rev-parse HEAD) -ne $rev -or (Invoke-CheckedGit status --porcelain)) {
     throw "Expected clean sibling checkout at $rev in $src. Existing files were not replaced."
 }
-# Build from a private export so the upstream checkout stays clean for alpha.3.
-$patched="$src-wheel"
+# Build from a private export so earlier Rune exports and the upstream tree stay untouched.
+$patched="$src-input"
 $file='crates/rune-window/src/win32/pointer.rs'
 $patch=Join-Path $PSScriptRoot 'win32-wheel.patch'
+$imePatch=Join-Path $PSScriptRoot 'win32-ime.patch'
+$imeFile=Join-Path $PSScriptRoot 'src/win32_ime.rs'
+$imeExport=Join-Path $patched 'crates/rune-window/src/win32/lumen_ime.rs'
 if (!(Test-Path -LiteralPath $patched)) {
     $prefix=$patched.Replace('\','/')+'/'
     Invoke-CheckedGit -c core.autocrlf=false checkout-index --all "--prefix=$prefix"
     git -C $patched apply --unidiff-zero --whitespace=error $patch
     if ($LASTEXITCODE) { throw 'Cannot apply Rune wheel patch' }
+    git -C $patched apply --unidiff-zero --whitespace=error $imePatch
+    if ($LASTEXITCODE) { throw 'Cannot apply Rune IME patch' }
+    Copy-Item -LiteralPath $imeFile -Destination $imeExport
 }
 if ((git hash-object -- "$patched/$file") -ne '8b99560ac4783ce9d81909b6cb0fa4b903fcdf98') {
     throw "Unexpected wheel source in $patched. Use a clean build directory."
 }
 git -C $patched apply --reverse --check --unidiff-zero $patch
 if ($LASTEXITCODE) { throw "Wheel patch does not match $patched" }
+git -C $patched apply --reverse --check --unidiff-zero $imePatch
+if ($LASTEXITCODE -or (Get-FileHash $imeFile).Hash -ne (Get-FileHash $imeExport).Hash) {
+    throw "IME sources do not match $patched. Use a clean build directory."
+}
 $flags=@('--release','--locked','--manifest-path',"$PSScriptRoot/Cargo.toml")
 if ($Offline) { $flags+='--offline' }
 foreach ($step in 'test','build') {

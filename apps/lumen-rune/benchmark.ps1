@@ -117,6 +117,26 @@ The fit uses $M_h^2$ and $z$.
         }
         Assert-Measurements $d
         if (!$PerfOnly -and $i -eq 1) {
+            foreach($f in 'ime-shell.png','ime-preedit.png','ime-nvim.png','ime-window.json','ime-route.json'){
+                if(!(Test-Path -LiteralPath "$d/$f")){throw "Missing $f"}
+            }
+            $expected="中文输入，测试！"
+            $bytes=[Text.Encoding]::UTF8.GetBytes($expected) -join ','
+            $inputTraces=Get-Content "$d/pty-input-*.jsonl"
+            $commits=@($inputTraces | Where-Object {$_.Contains($bytes)})
+            $late=[Text.Encoding]::UTF8.GetBytes("迟") -join ','
+            if ($commits.Count -ne 2 -or ($inputTraces -match '122,104,111,110,103') -or ($inputTraces -match $late) -or
+                [IO.File]::ReadAllText("$d/ime-ps.txt") -cne $expected -or
+                [IO.File]::ReadAllText("$d/ime-nvim.txt").TrimEnd([char[]](13,10)) -cne $expected) {
+                throw 'IME text missing, leaked or duplicated in terminal'
+            }
+            $context=Get-Content "$d/ime-window.json" -Raw|ConvertFrom-Json
+            $route=@(Get-Content "$d/ime-route.json" -Raw|ConvertFrom-Json)
+            if($context.focused -and (!$context.posted -or ($route -join ',') -notmatch 'enabled,disabled')) {
+                throw 'The focused window did not deliver the Windows IME lifecycle to Rune'
+            }
+            @{commitWrites=$commits.Count;preeditLeaked=$false;powerShell=$true;neovim=$true;windowsEvents=$route;
+              windowsContext=$context;physicalCandidateSelectionTested=$false}|ConvertTo-Json -Depth 4|Set-Content "$d/ime-result.json"
             foreach ($file in 'smoke-ok.txt','overlay-count.txt','split.png','reader.png','reader-note.png','reader-image.png','reader-tex.png','neovim.png','floating.png','graphics.png','cleared.png','readable.png','settings.png','layout.png','fonts.png','nested.png','explorer.png','explorer-glyphs.txt') {
                 if (!(Test-Path "$d/$file")) { throw "Missing $d/$file" }
             }

@@ -1,1 +1,3 @@
 win32-wheel.patch text eol=lf
+win32-ime.patch text eol=lf
+src/win32_ime.rs text eol=lf

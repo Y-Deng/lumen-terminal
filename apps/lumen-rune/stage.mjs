@@ -14,7 +14,18 @@ const [iced, exe, out] = process.argv.slice(2).map(p => resolve(p));
 if (!out || existsSync(join(out, 'manifest.json')) || existsSync(join(out,'Lumen-Iced.exe')))
   throw Error('Provide the dev.22 directory, built executable and a separate staging directory.');
 const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, encoding:'utf8', windowsHide:true, maxBuffer:32*1024*1024});
-const pointer=join(rune+'-wheel','crates/rune-window/src/win32/pointer.rs');
+const win=join(rune+'-input','crates/rune-window/src/win32');
+const pointer=join(win,'pointer.rs');
+const imeBlobs={
+  'ime/mod.rs':'d3abc2aea4014440bcbeee79fe379a12201c3237',
+  'wndproc.rs':'fd78d87a30b10493f0adc3c3518b0adfa87969c5',
+  'state.rs':'c22a653c6eb290fe4cc6e4417561fe52c0fdc114',
+  'lumen_ime.rs':run('git',['hash-object','--',join(app,'src/win32_ime.rs')],app).trim(),
+};
+for(const [file,id] of Object.entries(imeBlobs)){
+  if(run('git',['hash-object','--',join(win,file)],app).trim()!==id)
+    throw Error('Unexpected input source '+file);
+}
 const wheelBlob=run('git',['hash-object','--',pointer],app).trim();
 if(wheelBlob!=='8b99560ac4783ce9d81909b6cb0fa4b903fcdf98') throw Error('Missing or unexpected patched Rune source');
 const revision = run('git', ['rev-parse','HEAD'], rune).trim();
@@ -81,5 +92,5 @@ for(const p of meta.packages) {
   }
   inventory.push(entry);
 }
-await stage('third-party/rune-cargo.json',JSON.stringify({revision,wheelBlob,inventory},null,2)+'\n');
+await stage('third-party/rune-cargo.json',JSON.stringify({revision,wheelBlob,imeBlobs,inventory},null,2)+'\n');
 console.log({verifiedRuntimeFiles:count,sourceOverrides:overrides,packages:inventory.length,runeNotices:notices.length});

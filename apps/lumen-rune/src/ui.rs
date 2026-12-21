@@ -217,13 +217,17 @@ fn pane(s: &State, p: &mut Terminal, r: Rect, focus: bool, border: bool) -> El {
     }
     let scale = s.prefs.display.scale;
     let family = s.prefs.family();
-    let screen = p.render(
+    let input = focus && s.panel == Panel::Closed && !s.reading;
+    let mut screen = p.render(
         (r.w - 12.).max(1.),
         (r.h - 12.).max(1.),
         scale,
-        focus,
+        input,
         family,
     );
+    if input && let Some(mark) = s.ime.overlay(id, &p.core, scale, family) {
+        screen = screen.child(mark);
+    }
     shell.child(screen.absolute(6., 6.))
 }
 fn status(s: &State, t: &Tab, p: &Terminal, w: f32) -> El {

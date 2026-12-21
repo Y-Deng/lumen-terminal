@@ -1,0 +1,45 @@
+--- a/crates/rune-window/src/win32/state.rs
++++ b/crates/rune-window/src/win32/state.rs
+@@ -56,7 +56,1 @@
+-/// IME lifecycle phase for a Win32 window.
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-pub(crate) enum ImeState {
+-    Disabled,
+-    Enabled,
+-    Preedit,
+-}
++include!("lumen_ime.rs");
+--- a/crates/rune-window/src/win32/ime/mod.rs
++++ b/crates/rune-window/src/win32/ime/mod.rs
+@@ -329,3 +329,4 @@
+-            userdata.window_state_lock().ime_state = ImeState::Enabled;
+-            userdata.send_window_event(window_id, WindowEvent::Ime(Ime::Preedit(String::new(), None)));
+-            userdata.send_window_event(window_id, WindowEvent::Ime(Ime::Commit(text)));
++            if !text.is_empty() && userdata.window_state_lock().ime_state.result() {
++                userdata.send_window_event(window_id, WindowEvent::Ime(Ime::Preedit(String::new(), None)));
++                userdata.send_window_event(window_id, WindowEvent::Ime(Ime::Commit(text)));
++            }
+--- a/crates/rune-window/src/win32/wndproc.rs
++++ b/crates/rune-window/src/win32/wndproc.rs
+@@ -495,0 +496,21 @@
++            // Legacy Chinese IMEs can send WM_IME_CHAR instead of GCS_RESULTSTR.
++            // DefWindowProc turns this into WM_CHAR, which is intentionally
++            // suppressed while composing. Route it through the same IME hook.
++            0x0286 => {
++                let (handled, value) = {
++                    let mut state = userdata.window_state_lock();
++                    let enabled = state.ime_allowed && state.ime_state != ImeState::Disabled;
++                    let value = if enabled {
++                        state.ime_state.direct(wparam as u16)
++                    } else {
++                        None
++                    };
++                    (enabled, value)
++                };
++                if handled {
++                    result = ProcResult::Value(0);
++                    if let Some(ch) = value {
++                        userdata.send_window_event(window_id, WindowEvent::Ime(Ime::Commit(ch.into())));
++                    }
++                }
++            }
