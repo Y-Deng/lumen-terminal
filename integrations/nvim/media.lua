@@ -1,6 +1,7 @@
 -- Local preview broker: explicit argv, one cancellable worker, private session cache.
 local M = {}
-local run, warm = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,"S").source:sub(2)),"worker.lua"))
+local run, warm, prime = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,"S").source:sub(2)),"worker.lua"))
+function M.prime() prime("--image") end
 local viewers, cache, order, worker, refresh, closing = {}, {}, {}, nil, nil, false
 local visible, next_visible = {}, nil
 local MAX_INACTIVE = 8
@@ -202,6 +203,15 @@ function M.load(path, directory, page, retried, cached_only)
   return nil, "Loading preview..."
 end
 function M.viewer(buf) return viewers[buf] end
+-- A reverse gesture can reuse a decoded asset without resolving its file
+-- again. Only serve a live cache hit; the settled update revalidates it.
+function M.revisit(real,page)
+  local key=cache_key(real,page)
+  local entry=cache[key]
+  if not entry or not entry.result then return end
+  keep(key)
+  return entry.result
+end
 function M.display(buf)
   local v = viewers[buf]
   if v and v.display then

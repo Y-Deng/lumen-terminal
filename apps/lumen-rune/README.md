@@ -1,14 +1,24 @@
-# Lumen Rune 0.1.0-alpha.4 · Windows x64
+# Lumen Rune 0.1.0-alpha.5 · Windows x64
 
 解压整个目录，双击 **Lumen-Rune.exe** 即可进入 PowerShell。可与 Iced 和旧版 Rune 并存。请保留同目录中的运行文件。
 
 ## 这版的变化
 
-- **快速滚动和折返**　Neovim 保留附近图表的行高，按可视区域查找预览。用过的公式和图片可以复用，未启动的渲染助手会等快速滚动停下后再启动。首次打开图文文档仍需等待加载。
-- **双屏滚轮**　使用滚轮消息自身的屏幕坐标，修正移到另一块显示器、鼠标尚未移动时的滚轮定位。
-- **浮窗叠放**　按 Alt + F 显示浮动层，再按 Alt + N 就会叠加新窗口。点击后层露出的标题栏，或用 Alt + H / L 切换。最多同时露出五层，窗口较矮时自动减少。再次按 Alt + F 立即收起整组浮窗，进程继续运行。
+- **首屏预览**　打开带公式和插图的文档时，Neovim 提前检查开头的内容，后台启动公式和图片助手。预览就绪后再显示，首屏等待时间仍受插件和文件内容影响。
+- **快速折返**　反向滚动时复用近期显示过的终端行和已经解码的预览。高精度滚轮改变方向时，不再拿上一方向未满一格的余量抵消新方向的输入。
+- **浮窗叠放**　Alt + F 显示浮动层，Alt + N 叠加新窗口。Alt + H 或 K 选择紧靠当前窗口的下一层，Alt + J 或 L 沿相反方向切换。点击露出的标题栏也能置顶。键盘按实际叠放顺序循环，超过五层也能选到。再按 Alt + F 收起整组，进程保留。
+- **当前内容阅读**　右上角的“阅读”和 Ctrl + Shift + M 均读取当前窗格。只有显式打开示例时才会显示 sample.md。
 - Neovim、Yazi 等开启鼠标上报的程序按原始滚轮刻度接收输入，自己决定滚动几行。设置里的每格行数用于终端历史和方向键回退。按住 Shift 滚动可跳过鼠标上报，在备用屏幕中会发送方向键。
 - Neovim 文件树的图标使用内置的 Symbols Nerd Font Mono，无需向 Windows 安装字体。中文仍使用你选的字体。图标与公式同时出现时，会按预览位置和颜色区分两者。
+
+## 阅读当前文件
+
+在内置 Neovim 中打开文件，点击“阅读”或按 Ctrl + Shift + M。顶部显示当前文件名，未保存的文本也会包含在这一次快照里。按 Esc 返回编辑器。重新打开即可刷新快照。操作不会写回源文件。
+
+- Markdown 可显示标题、表格、数学公式及当前视口已缓存的本地插图。每次最多读取 16 份图片，像素预算 64 MiB，不下载远程图片。TeX 支持部分章节命令、行内公式及独立成行的 equation 和方括号公式环境，不进行整篇 TeX 编译。其他文本文件按原文显示。
+- 文字快照上限 1 MiB。长文档从光标所在页打开，用 ← / → 或顶部按钮翻页。每页约 160 行，普通代码块、表格及独立成行的双美元符号公式尽量保持完整。特别长的块仍可跨页。
+- 单独打开图片或 PDF 时显示当前预览页的静态快照，动图取首帧。若页面仍在加载，请在预览完成后再次打开。Shell 或无缓冲区信息时展示当前终端屏幕的纯文本。
+- 命令行传入 --document 的文件只供本次启动时阅读。返回终端后再次打开阅读模式，内容取自当前窗格。
 
 ## 设置
 
@@ -50,7 +60,7 @@ Windows 下设置和布局分别保存在 %LOCALAPPDATA%\LumenRune\display.json 
 
 实验前端沿用 Lumen 的 ConPTY、终端解析、布局模型、Neovim 插件与富媒体数据。Rune 绘制终端和界面，Rune Kit 负责只读阅读器。Neovim 内的公式沿用原有渲染引擎。
 
-Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 Lcode 双向跳转尚未移植。未完整验证中文输入法、OpenCode 登录、不同 DPI 的跨屏操作和复杂动画。日常工作请先保留 Iced。实测数据与验证范围见随包的《性能与显示对比》。
+Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 Lcode 双向跳转尚未移植。已在两块 100% 缩放的屏幕间验证滚动，另做了混合 DPI 模拟。物理混合 DPI、中文输入法、OpenCode 登录和复杂动画尚未完整验证。日常工作请先保留 Iced。实测数据与验证范围见随包的《性能与显示对比》。
 
 ## 源码复现
 
@@ -58,7 +68,7 @@ Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 
 
 - 使用 Windows x64、MSVC C++ 工具链、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Cargo 使用独立工作区及锁文件，Iced 的工作区与锁文件保持原样。
 - 在仓库根目录执行下列命令。build.ps1 在仓库同级目录准备 Rune 的干净检出，固定到 521264d37095fc50112d955e08dfcfebd3f56433。随后将其导出到单独的 lumen-rune-src-521264d-wheel 目录并应用 win32-wheel.patch。离线已有依赖可加 -Offline。已有目录与预期版本不符时不会覆盖。
-- stage.mjs 需要已解压的 Iced 0.9.0-dev.22 运行包，用其 manifest.json 校验要复用的运行文件。在命令中把 $iced 和 $dest 设置为本机路径。若设置了 CARGO_TARGET_DIR，须把 $exe 指向该位置的 release 目录。请将同次编译的 lumen-preview.exe 留在 lumen-rune.exe 旁边。不要覆盖 Iced 的目录。
+- stage.mjs 需要已解压的 Iced 0.9.0-dev.22 运行包，用其 manifest.json 校验要复用的运行文件。在命令中把 $iced 和 $dest 设置为本机路径。若设置了 CARGO_TARGET_DIR，须把 $exe 指向该位置的 release 目录。请将同次编译的 lumen-preview.exe 留在 lumen-rune.exe 旁边。不要覆盖 Iced 的目录。stage.mjs 会把随包插件的 Lua 模块另外集中写入 nvim-sources.pack，用于减少启动时的文件打开次数。个人配置及另行添加的插件不进入此文件。文件大小或修改时间不匹配时会读取原插件文件。
 
 ~~~powershell
 $env:RUSTUP_TOOLCHAIN='1.99.1'
@@ -78,9 +88,11 @@ node "$app/stage.mjs" $iced $exe $dest
 node "$app/summarize-flow.mjs" ../rune-rich/rich.json
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-floats' -Floating -UnderPointer
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-cross' -Dense -Cross -UnderPointer
+& "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-mixed' -Dense -MixedDpi -UnderPointer
 $env:LUMEN_HOME=(Resolve-Path $dest).Path
 & "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l tests/neovim/nvim_rune_worker.lua
+& "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l tests/neovim/nvim_rune_sources.lua
 cargo test --release --locked --manifest-path "$app/Cargo.toml" -- --include-ignored --nocapture
 ~~~
 
-测试会打开独立的 GUI 并执行隔离的 Shell 脚本，需要保持窗口可见。请使用全新的测试输出目录，benchmark.ps1 默认各跑三轮。-Echo 测试要求 PowerShell 能在一行内完整重绘输入的 40 个字符，请使用较短的测试路径。省略 -IcedDir 可仅测 Rune。measure-flow.ps1 的 -Rich 和 -Floating 会启动内置 Neovim 并生成带公式和图片的长文档，-Cross 需要两块显示器。其余滚动用例使用最小化的测试配置。保持测试窗口可见且不要遮挡。多屏时可加 -UnderPointer 将测试窗口放在鼠标所在位置，测试过程不要移动鼠标，按 Esc 可中止测试。复测 alpha.2 时添加 -LegacyTripleWheel 检查旧版的三倍滚轮报告，再加 -NvimLines 1 可以和新版按同样距离比较。stage.mjs 只准备运行目录，发布说明、性能证据和压缩包另行生成。
+测试会打开独立的 GUI 并执行隔离的 Shell 脚本，需要保持窗口可见。请使用全新的测试输出目录，benchmark.ps1 默认各跑三轮。-Echo 测试要求 PowerShell 能在一行内完整重绘输入的 40 个字符，请使用较短的测试路径。省略 -IcedDir 可仅测 Rune。measure-flow.ps1 的 -Rich 和 -Floating 会启动内置 Neovim 并生成带公式和图片的长文档，-Cross 和 -MixedDpi 需要两块显示器。后者向隔离测试窗口注入 DPI 变化消息，不改 Windows 显示设置。其余滚动用例使用最小化的测试配置。保持测试窗口可见且不要遮挡。多屏时可加 -UnderPointer 将测试窗口放在鼠标所在位置，测试过程不要移动鼠标，按 Esc 可中止测试。复测 alpha.2 时添加 -LegacyTripleWheel 检查旧版的三倍滚轮报告，再加 -NvimLines 1 可以和新版按同样距离比较。stage.mjs 只准备运行目录，发布说明、性能证据和压缩包另行生成。

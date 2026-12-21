@@ -308,6 +308,11 @@ fn scroll_delta(rem: &mut f32, e: WheelEvent, zoom: f32, lines: u8) -> i32 {
     if !delta.is_finite() || delta == 0. {
         return 0;
     }
+    // Unconsumed high-resolution wheel fractions belong to the old gesture.
+    // Do not let them swallow the first full notch after a reversal.
+    if delta.signum() != rem.signum() {
+        *rem = 0.;
+    }
     *rem += delta;
     let n = rem.trunc().clamp(-48., 48.) as i32;
     *rem = rem.fract();
@@ -398,6 +403,17 @@ mod tests {
             assert_eq!(wheel.steps(e, 1., lines, false), lines as i32 / 2);
             assert_eq!(wheel.steps(e, 1., lines, true), 0);
             assert_eq!(wheel.steps(e, 1., lines, true), 1);
+        }
+    }
+    #[test]
+    fn fractional_reversal_does_not_swallow_the_first_notch() {
+        let mut wheel = Wheel::default();
+        let mut e = WheelEvent::default();
+        for dir in [1., -1.] {
+            e.ticks = Some(dir * 0.875);
+            assert_eq!(wheel.steps(e, 1., 3, true), 0);
+            e.ticks = Some(-dir);
+            assert_eq!(wheel.steps(e, 1., 3, true), -dir as i32);
         }
     }
     #[test]

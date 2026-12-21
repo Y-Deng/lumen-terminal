@@ -1,6 +1,44 @@
 //! Opt-in Windows acceptance run. Match the dev.22 Iced workload in
 //! apps/lumen-desktop/src/acceptance/performance.rs. Never run on the user's shell.
 use super::*;
+// Isolated test window only. Send the real WM_DPICHANGED on its owning
+// thread. Windows keeps both physical monitors at their original scaling.
+#[cfg(windows)]
+pub(super) fn dpi_change(dpi: u32) {
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM, RECT},
+        System::Threading::GetCurrentThreadId,
+        UI::WindowsAndMessaging::{
+            EnumThreadWindows, GetWindowRect, IsWindowVisible, SendMessageW, WM_DPICHANGED,
+        },
+    };
+    unsafe extern "system" fn apply(hwnd: HWND, dpi: LPARAM) -> i32 {
+        let mut rect = RECT::default();
+        // SAFETY: EnumThreadWindows supplied a window on this thread.
+        if unsafe { IsWindowVisible(hwnd) == 0 || GetWindowRect(hwnd, &mut rect) == 0 }
+            || rect.right - rect.left < 480
+            || rect.bottom - rect.top < 320
+        {
+            return 1;
+        }
+        let packed = (dpi as usize) * 0x10001;
+        // SAFETY: synchronous delivery keeps the suggested RECT alive until
+        // the same process and thread have finished reading it.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_DPICHANGED,
+                packed,
+                (&rect as *const RECT) as LPARAM,
+            );
+        }
+        0
+    }
+    // SAFETY: no cross-process pointers or global display settings involved.
+    unsafe {
+        EnumThreadWindows(GetCurrentThreadId(), Some(apply), dpi as LPARAM);
+    }
+}
 use alacritty_terminal::grid::Scroll;
 use serde_json::{Value, json};
 use std::{
@@ -68,6 +106,7 @@ impl Probe {
         let draws = s.draws.get();
         let scale = s.prefs.display.scale;
         let fonts_ready = s.prefs.fonts.is_some();
+        let pending = s.reader.pending;
         let t = s.active().unwrap();
         if matches!(self.stage, 2 | 7 | 20 | 22) {
             t.invalidate();
@@ -167,6 +206,8 @@ impl Probe {
                 self.next();
             }
             9 if ms >= 1800 => {
+                assert_eq!(s.reader.title, "当前终端画面");
+                assert!(!s.reader.pages[0].contains("从一个积分开始"));
                 capture(tx, "reader.png");
                 self.next();
             }
@@ -208,6 +249,16 @@ impl Probe {
                     alt(s, tx, "l");
                     assert_eq!(s.tabs[0].ws.floats.last().unwrap().id, id);
                     assert_eq!(s.active().unwrap().id, id);
+                }
+                for (key, id) in [("k", 5), ("k", 4), ("j", 5), ("h", 4), ("l", 5), ("j", 3)] {
+                    alt(s, tx, key);
+                    assert_eq!(s.id(), Some(id));
+                    assert_eq!(s.tabs[0].ws.floats.last().unwrap().id, id);
+                }
+                s.focus(5);
+                for (key, id) in [("h", 3), ("k", 4), ("l", 3)] {
+                    alt(s, tx, key);
+                    assert_eq!(s.id(), Some(id));
                 }
                 alt(s, tx, "f");
                 assert_eq!(s.active().unwrap().id, 2);
@@ -251,7 +302,71 @@ impl Probe {
                 self.next();
             }
             19 if d.join("neovim.png").exists() => {
+                t.send(b"\x1b:edit reader-note.md\r".to_vec());
+                self.stage = 49;
+                self.next();
+            }
+            50 if ms >= 1200 && t.core.formulas.overlays.len() >= 2 => {
+                t.send(b":call append(0, '# Unsaved changes')\r".to_vec());
+                self.next();
+            }
+            51 if ms > 750 => {
+                hotkey(s, tx, Key::Command('m'), true, true, false);
+                self.next();
+            }
+            52 if ms > 1150 && !pending => {
+                assert!(
+                    s.reader.title.contains("reader-note.md") && s.reader.title.contains("未保存"),
+                    "reader title {:?}",
+                    s.reader.title
+                );
+                assert!(s.reader.pages[0].contains("# Unsaved changes"));
+                assert!(s.reader.pictures.contains_key("diagram.png"));
+                assert!(
+                    !fs::read_to_string(d.join("reader-note.md"))
+                        .unwrap()
+                        .contains("Unsaved changes")
+                );
+                capture(tx, "reader-note.png");
+                self.next();
+            }
+            53 if d.join("reader-note.png").exists() => {
+                hotkey(s, tx, Key::Escape, false, false, false);
+                s.active().unwrap().send(b":edit! diagram.png\r".to_vec());
+                self.next();
+            }
+            54 if ms > 1000 && t.core.formulas.overlays.iter().any(|o| o.item.viewer) => {
+                s.toggle_reading();
+                self.next();
+            }
+            55 if ms > 700 && !pending => {
+                assert!(s.reader.title.contains("diagram.png"));
+                assert!(s.reader.pictures.contains_key("current"));
+                capture(tx, "reader-image.png");
+                self.next();
+            }
+            56 if d.join("reader-image.png").exists() => {
+                s.toggle_reading();
+                s.active().unwrap().send(b":edit! notes.tex\r".to_vec());
+                self.next();
+            }
+            57 if ms > 1100 => {
+                s.toggle_reading();
+                self.next();
+            }
+            58 if ms > 1100 && !pending => {
+                assert_eq!(s.reader.title, "notes.tex");
+                assert!(
+                    s.reader.pages[0].contains("# Measurement") && s.reader.pictures.is_empty()
+                );
+                capture(tx, "reader-tex.png");
+                self.next();
+            }
+            59 if d.join("reader-tex.png").exists() => {
+                s.toggle_reading();
+                let t = s.active().unwrap();
                 t.send(b"\x1b:qa!\r".to_vec());
+                self.stage = 19;
                 self.next();
             }
             20 if ms > 1000

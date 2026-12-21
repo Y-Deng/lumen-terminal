@@ -131,7 +131,22 @@ function M.expanded_math(source)
   return false
 end
 
-function M.install_image_reader() media.install(M.refresh) end
+function M.install_image_reader()
+  media.install(M.refresh)
+  -- Overlap decoder startup with the initial editor redraw. Look at a
+  -- bounded prefix only, and never read a referenced file during warm-up.
+  vim.api.nvim_create_autocmd("BufReadPost", {
+    pattern={"*.md","*.markdown","*.tex","*.ltx"},
+    callback=function(a)
+      if not vim.env.LUMEN_MEDIA_DIR or vim.fn.has("win32")==0 then return end
+      local count=math.min(80,vim.api.nvim_buf_line_count(a.buf))
+      if vim.api.nvim_buf_get_offset(a.buf,count)>65536 then return end
+      local text=table.concat(vim.api.nvim_buf_get_lines(a.buf,0,count,false),"\n")
+      if text:find("[$#|]") or text:find("\\[%(%[]") or text:find("\\begin{") then math_renderer.prime() end
+      if text:find("![",1,true) or text:find("\\includegraphics",1,true) then media.prime() end
+    end,
+  })
+end
 
 local function escaped(line, pos)
   local n = 0
@@ -143,6 +158,8 @@ end
 local function inline_math(line, row, blocks)
   local pos = 1
   while pos <= #line do
+    pos = line:find("[$`\\]",pos)
+    if not pos then return end
     local ch = line:sub(pos, pos)
     if ch == "`" and not escaped(line, pos) then
       local ticks = line:match("^`+", pos)
@@ -177,7 +194,7 @@ function M.scan_lines(lines,filetype)
     local single = line:match("^%s*%$%$(.-)%$%$%s*$")
     local opener = vim.trim(line)
     local marker = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
-    local md_table = not fence and filetype=='markdown' and markdown.table_at(lines,i)
+    local md_table = not fence and filetype=='markdown' and line:find("|",1,true) and markdown.table_at(lines,i)
     local md_heading = not fence and filetype=='markdown' and markdown.heading(line,i)
     if fence then
       if marker and marker:sub(1, 1) == fence:sub(1, 1) and #marker >= #fence and opener == marker then
@@ -241,6 +258,7 @@ local function clear_marks(keep_rows)
       if not keep_rows then vim.diagnostic.reset(error_ns,buf); cached.error_signature=nil end
     end
     cached.signature = nil
+    cached.inline_marks = nil
     if not keep_rows then cached.reserved=nil end
   end
 end
@@ -360,6 +378,8 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
       cached.signature=nil
     end
     cached.index=#raw>128 and index_blocks(raw) or nil
+    cached.image_paths={}
+    cached.project_root=nil
     cached.tick=tick; cached.name=name; cached.filetype=filetype; cached.raw=raw
     state.buffers[buf] = cached
   end
@@ -386,6 +406,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
   for _,range in ipairs(ranges) do available=math.min(available,range[3] or 128) end
   local usable, extra_rows, above_rows, signature, image_count, selected, diagnostics = {}, {}, {}, {}, 0, 0, {}
   local directory, root
+  local reader_images={}
   local function resolve_local(path, dir)
     local found, err = media.resolve(path, dir, root)
     if not found and root and root ~= project.canonical(dir) then found = media.resolve(path, root) end
@@ -406,23 +427,33 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
       elseif block.kind == "image" and image_count < 8
         and (block.path or (block.tikz and not is_editing and vim.b[buf].lumen_tikz_preview)) then
         image_count = image_count+1
-        local path,err=block.path
-        if not block.direct and not directory then
-          directory = vim.fs.dirname(name) or vim.fn.getcwd()
-          root = project.root(directory)
-        end
-        if block.tikz then
-          path,err=tikz.preview(block.tikz,block.libraries,root,M.refresh)
-        elseif not block.direct then
-          if block.tex_paths then path,err=tex.image_path(block,directory,resolve_local)
-          else path,err=resolve_local(path,directory) end
-        end
         local result,load_error
-        if path then result,load_error = media.load(path,nil,block.page,nil,state.scrolling and not block.direct) end
+        local path,err=block.path
+        if state.scrolling and cached.image_paths[block.key] then
+          result=media.revisit(cached.image_paths[block.key],block.page)
+        end
+        if not result then
+          if not block.direct and not directory then
+            directory = vim.fs.dirname(name) or vim.fn.getcwd()
+            root = (state.scrolling and cached.project_root) or project.root(directory)
+            cached.project_root=root
+          end
+          if block.tikz then
+            path,err=tikz.preview(block.tikz,block.libraries,root,M.refresh)
+          elseif not block.direct then
+            if block.tex_paths then path,err=tex.image_path(block,directory,resolve_local)
+            else path,err=resolve_local(path,directory) end
+            cached.image_paths[block.key]=path
+          end
+          if path then result,load_error = media.load(path,nil,block.page,nil,state.scrolling and not block.direct) end
+        end
         if err or (not block.direct and load_error and load_error~='Loading preview...') then problem(block,err or load_error) end
         if block.direct and not result then result=media.display(buf) end
         block.asset = (block.direct or not is_editing) and result and result.id or nil
-        if block.asset then selected=selected+1 end
+        if block.asset then
+          selected=selected+1
+          if block.path then reader_images[block.path]=block.asset end
+        end
       elseif block.kind == "math" then
         local compact = block.inline == true and not M.expanded_math(block.source)
         local result = math_renderer.get(block.source, foreground, compact,block.format)
@@ -468,15 +499,28 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
   end
   local current = table.concat(signature,"|") .. ":" .. vim.o.columns
   if cached.signature ~= current then
-    vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+    -- Preserve marks on unchanged lines while the viewport moves. When
+    -- edits moved an anchor the invalidated signature forces a fresh set.
+    local old=cached.signature and cached.inline_marks
+    if not old then vim.api.nvim_buf_clear_namespace(buf,ns,0,-1);old={} end
+    local marks={}
     for _, block in ipairs(usable) do
       if block.anchor then
-        vim.api.nvim_buf_set_extmark(buf, ns, block.first-1, block.start_col-1, {
-          end_col=block.end_col, conceal="", virt_text={{math_renderer.text(block.anchor,block.columns),"LumenSlot"}},
-          virt_text_pos="inline", priority=4096, right_gravity=false,
-        })
+        local prev=old[block.key]
+        if prev and prev.anchor==block.anchor and prev.columns==block.columns and prev.last==block.end_col then
+          marks[block.key]=prev
+          old[block.key]=nil
+        else
+          local id=vim.api.nvim_buf_set_extmark(buf, ns, block.first-1, block.start_col-1, {
+            end_col=block.end_col, conceal="", virt_text={{math_renderer.text(block.anchor,block.columns),"LumenSlot"}},
+            virt_text_pos="inline", priority=4096, right_gravity=false,
+          })
+          marks[block.key]={id=id,anchor=block.anchor,columns=block.columns,last=block.end_col}
+        end
       end
     end
+    for _,mark in pairs(old) do vim.api.nvim_buf_del_extmark(buf,ns,mark.id) end
+    cached.inline_marks=marks
     sync_rows(buf,cached,ranges,extra_rows,above_rows)
     cached.signature = current
     cached.positions = mark_positions(buf)
@@ -484,6 +528,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
     -- those pending changes before measuring the screen. Do not force a
     -- buffer-wide redraw (especially while a completion popup is updating).
   end
+  cached.reader_images=reader_images
   return usable, selected
 end
 
@@ -509,7 +554,7 @@ local function geometry_signature()
 end
 
 function M.observe()
-  if not state.enabled or state.pending then return end
+  if not state.enabled or state.pending or state.scrolling then return end
   if geometry_signature()~=state.observed then M.refresh() end
 end
 
@@ -534,7 +579,7 @@ local function update()
   local ranges = {}
   for _, win in ipairs(wins) do
     local buf = vim.api.nvim_win_get_buf(win)
-    local info = vim.fn.getwininfo(win)[1]
+    local info = layouts[win].info
     ranges[buf] = ranges[buf] or {}
     -- A preceding image can still occupy the viewport through virtual topfill.
     ranges[buf][#ranges[buf]+1] = {info.topline,info.botline,layouts[win].text.width}
@@ -694,11 +739,10 @@ local function update()
     end
   end
   emit(items, false)
-  state.observed=geometry_signature()
+  if not state.scrolling then state.observed=geometry_signature() end
 end
 
--- Launching a helper can block the Neovim event loop on Windows even though
--- decoding itself is asynchronous. During a wheel burst reuse resident assets.
+-- Avoid cold decoder starts during a burst. Resident helpers can work ahead.
 local function resume_previews()
   if not state.enabled or not state.scrolling then return end
   local remaining=65-(vim.uv.now()-state.scrolling)
@@ -748,6 +792,28 @@ function M.disable()
   state.buffers = {}; state.probes={}; state.observed=nil; emit({}, true)
 end
 
+-- Schedule only the first visible math batch before the plugin manager's
+-- post-startup work. Geometry and buffer marks still use the normal pass.
+local function prime_first_view()
+  if not math_renderer.warm() then return end
+  local buf=vim.api.nvim_get_current_buf()
+  local ft=vim.bo[buf].filetype
+  if ft~="markdown" and ft~="tex" and ft~="plaintex" then return end
+  local n=math.min(vim.api.nvim_buf_line_count(buf),vim.api.nvim_win_get_height(0),80)
+  if vim.fn.line("w0")~=1 or vim.api.nvim_buf_get_offset(buf,n)>65536 then return end
+  local normal=vim.api.nvim_get_hl(0,{name="Normal",link=false})
+  local foreground=normal.fg and string.format("#%06x",normal.fg) or "#d6dedc"
+  local requests={}
+  for _,b in ipairs(M.scan_lines(vim.api.nvim_buf_get_lines(buf,0,n,false),ft)) do
+    if b.kind=="math" and b.source and not b.error and not b.format then
+      requests[#requests+1]={source=b.source,foreground=foreground,
+        compact=b.inline==true and not M.expanded_math(b.source)}
+      if #requests==24 then break end
+    end
+  end
+  if #requests>0 then math_renderer.prepare(requests,M.refresh,{}) end
+end
+
 function M.setup(opts)
   options = vim.tbl_extend("force", options, opts or {})
   for _, key in ipairs({ "math_rows", "image_rows" }) do options[key] = math.max(1, math.min(40, math.floor(tonumber(options[key]) or 5))) end
@@ -763,6 +829,8 @@ function M.setup(opts)
       return "预览失败 · "..vim.fn.strcharpart(d.message,0,70).." [:LumenErrors]"
     end}},error_ns)
   media.setup()
+  dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,"S").source:sub(2)),"reader.lua"))(
+    media,function() return state.buffers end)
   local group = vim.api.nvim_create_augroup("LumenRichPreview", { clear = true })
   vim.api.nvim_create_autocmd({ "BufWinEnter", "BufFilePost", "BufWritePost", "TextChanged", "TextChangedI", "TextChangedP", "CursorMoved", "CursorMovedI", "WinScrolled", "VimResized", "WinResized", "ModeChanged", "WinEnter", "WinNew", "WinClosed", "ColorScheme", "CompleteChanged", "CompleteDone" }, { group = group, callback = M.refresh })
   vim.api.nvim_create_autocmd("SafeState",{group=group,callback=M.observe})
@@ -774,7 +842,7 @@ function M.setup(opts)
   state.observer:start(100,100,vim.schedule_wrap(function()
     if state.enabled then
       if math_renderer.sync_font() then clear_marks();state.buffers={};M.refresh() end
-      M.observe()
+      if not state.scrolling then M.observe() end
     end
   end))
   vim.api.nvim_create_autocmd("OptionSet",{group=group,
@@ -850,6 +918,7 @@ function M.setup(opts)
     vim.fn.setloclist(0,{}," ",{title="Lumen preview errors",items=items})
     vim.cmd.lopen()
   end,{force=true})
+  prime_first_view()
   M.refresh()
   return M
 end

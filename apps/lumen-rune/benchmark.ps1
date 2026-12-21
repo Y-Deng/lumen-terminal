@@ -45,6 +45,43 @@ if ($IcedDir) {
 foreach ($i in 1..$Rounds) {
     $d="$Results/rune-$i"
     New-Item -ItemType Directory "$d/temp" | Out-Null
+    if(!$PerfOnly -and $i -eq 1){
+        Add-Type -AssemblyName System.Drawing
+        $b=[Drawing.Bitmap]::new(640,246)
+        $g=[Drawing.Graphics]::FromImage($b)
+        try{
+            $g.Clear([Drawing.Color]::FromArgb(22,38,54))
+            for($j=0;$j -lt 28;$j++){
+                $ht=[int](16+184*[Math]::Exp(-[Math]::Pow(($j-13)/7,2)))
+                $g.FillRectangle([Drawing.Brushes]::MediumTurquoise,14+$j*22,226-$ht,16,$ht)
+            }
+            $b.Save("$d/diagram.png",[Drawing.Imaging.ImageFormat]::Png)
+        }finally{$g.Dispose();$b.Dispose()}
+        @'
+文档来自当前缓冲区，保留尚未写入磁盘的修改。
+
+## Measurements
+
+The normalized distribution has an integral of $1$ over the domain.
+
+$\int_0^1 2x\,dx = 1$
+
+![Distribution](diagram.png)
+
+| Quantity | Value |
+| --- | ---: |
+| Samples | 28 |
+| Integral | 1 |
+'@|Set-Content "$d/reader-note.md" -Encoding utf8NoBOM
+        @'
+\section{Measurement}
+The fit uses $M_h^2$ and $z$.
+
+\begin{equation}
+\int_0^1 x^2\,dx = \frac{1}{3}
+\end{equation}
+'@|Set-Content "$d/notes.tex" -Encoding utf8NoBOM
+    }
     $si=[Diagnostics.ProcessStartInfo]::new("$RuneDir/Lumen-Rune.exe")
     $si.UseShellExecute=$false
     $si.RedirectStandardError=$true
@@ -80,7 +117,7 @@ foreach ($i in 1..$Rounds) {
         }
         Assert-Measurements $d
         if (!$PerfOnly -and $i -eq 1) {
-            foreach ($file in 'smoke-ok.txt','overlay-count.txt','split.png','reader.png','neovim.png','floating.png','graphics.png','cleared.png','readable.png','settings.png','layout.png','fonts.png','nested.png','explorer.png','explorer-glyphs.txt') {
+            foreach ($file in 'smoke-ok.txt','overlay-count.txt','split.png','reader.png','reader-note.png','reader-image.png','reader-tex.png','neovim.png','floating.png','graphics.png','cleared.png','readable.png','settings.png','layout.png','fonts.png','nested.png','explorer.png','explorer-glyphs.txt') {
                 if (!(Test-Path "$d/$file")) { throw "Missing $d/$file" }
             }
             Add-Type -AssemblyName System.Drawing

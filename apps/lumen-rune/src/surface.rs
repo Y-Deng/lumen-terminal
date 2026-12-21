@@ -37,6 +37,9 @@ struct Row {
 #[derive(Default)]
 pub struct Surface {
     rows: LinkedHashMap<usize, Row>,
+    // Alternate-screen apps often rewrite the same backing line in-place.
+    // Keep displaced layouts for a short reverse scroll, independent of y.
+    recent: LinkedHashMap<u64, Row>,
     revision: u64,
     visible: Vec<usize>,
     pixels: RasterCache,
@@ -46,6 +49,25 @@ pub struct Surface {
     // Keep focused and covered versions until the underlying grid changes.
     cached: [Option<El>; 2],
     palette: Vec<Option<alacritty_terminal::vte::ansi::Rgb>>,
+}
+
+fn fingerprint(cells: &[Cell], block: Option<usize>) -> u64 {
+    // A candidate index only. Compare the full cells and preview visibility
+    // before reuse, including combining marks, colors and cursor position.
+    cells
+        .iter()
+        .fold(block.unwrap_or(usize::MAX) as u64, |h, c| {
+            h.rotate_left(7)
+                .wrapping_add(c.c as u64)
+                .wrapping_mul(0x9e3779b1)
+        })
+}
+impl Row {
+    fn slots_match(&self, core: &Core, cells: &[Cell]) -> bool {
+        self.slots
+            .iter()
+            .all(|&(x, hidden)| core.formulas.hides_cell(cells[x].c, cells[x].fg) == hidden)
+    }
 }
 
 fn shape(
@@ -315,6 +337,24 @@ mod tests {
     }
 
     #[test]
+    fn reverse_repaint_reuses_layout_but_rechecks_color() {
+        let mut core = Core::new(80, 20);
+        let mut s = Surface::default();
+        core.feed(b"\x1b[?1049h\x1b[?25lfirst");
+        let _ = s.paint(&mut core, 1., true);
+        let first = s.rows[&s.visible[0]].layout.clone();
+        for (bytes, same) in [
+            ("\x1b[Hother", false),
+            ("\x1b[Hfirst", true),
+            ("\x1b[H\x1b[31mfirst", false),
+        ] {
+            core.feed(bytes.as_bytes());
+            s.invalidate();
+            let _ = s.paint(&mut core, 1., true);
+            assert_eq!(Rc::ptr_eq(&first, &s.rows[&s.visible[0]].layout), same);
+        }
+    }
+    #[test]
     fn moving_block_invalidates_only_cursor_row() {
         let mut core = Core::new(80, 24);
         core.feed(b"abc\x1b[H");
@@ -389,6 +429,7 @@ impl Surface {
         if self.font != Some(family) {
             self.font = Some(family);
             self.rows.clear();
+            self.recent.clear();
             self.invalidate();
         }
     }
@@ -406,6 +447,7 @@ impl Surface {
             || (0..n).any(|i| colors[i] != self.palette[i])
         {
             self.rows.clear();
+            self.recent.clear();
             self.palette = (0..n).map(|i| colors[i]).collect();
             self.scale = scale;
             self.cached = [None, None];
@@ -424,6 +466,13 @@ impl Surface {
             }
         }
         core.term.reset_damage();
+        let alternate = core
+            .term
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::ALT_SCREEN);
+        if !alternate {
+            self.recent.clear();
+        }
         let content = core.term.renderable_content();
         let offset = content.display_offset;
         let data = core.term.grid();
@@ -445,18 +494,27 @@ impl Surface {
                 row.block == block
                     && row.raw.len() == cells.len()
                     && (row.revision == self.revision || clean || row.raw == cells)
-                    && row.slots.iter().all(|&(x, was_hidden)| {
-                        core.formulas.hides_cell(cells[x].c, cells[x].fg) == was_hidden
-                    })
+                    && row.slots_match(core, cells)
             });
             if let Some(row) = cached {
                 row.revision = self.revision;
                 rows.push(row.layout.clone());
             } else {
-                let mut row = shape(core, cells, scale, block, family);
+                let reused = if alternate {
+                    self.recent.remove(&fingerprint(cells, block)).filter(|r| {
+                        r.block == block && r.raw == cells && r.slots_match(core, cells)
+                    })
+                } else {
+                    None
+                };
+                let mut row = reused.unwrap_or_else(|| shape(core, cells, scale, block, family));
                 row.revision = self.revision;
                 rows.push(row.layout.clone());
-                self.rows.insert(key, row);
+                if let Some(old) = self.rows.insert(key, row)
+                    && alternate
+                {
+                    self.recent.insert(fingerprint(&old.raw, old.block), old);
+                }
             }
             visible.push(key);
         }
@@ -464,6 +522,9 @@ impl Surface {
         // surplus instead of releasing several screens on a single wheel tick.
         while self.rows.len() > core.rows as usize * 4 {
             self.rows.pop_front();
+        }
+        while self.recent.len() > (core.rows as usize * 3).min(384) {
+            self.recent.pop_front();
         }
         self.visible = visible;
         let clip = Rect {

@@ -3,12 +3,11 @@ local helper = vim.fs.joinpath(assert(vim.env.LUMEN_HOME), "bin", "lumen-media.e
 local dir = vim.fn.tempname()
 vim.fn.mkdir(dir, "p")
 vim.env.LUMEN_MEDIA_DIR = dir
-local spawn, launches = vim.system, 0
-vim.system = function(argv, ...)
-  assert(vim.fs.basename(argv[1]) == "lumen-preview.exe")
+local launches = 0
+vim.api.nvim_create_autocmd("User", {pattern="LumenPreviewReady",callback=function(a)
+  assert(a.data.mode == "--math" and a.data.pid > 0)
   launches = launches + 1
-  return spawn(argv, ...)
-end
+end})
 local run, warm = dofile("integrations/nvim/worker.lua")
 local function request(json, callback)
   return run({helper, "--math"}, {
@@ -41,5 +40,14 @@ ticket:wait(1000)
 assert(not warm())
 check()
 assert(cancelled == 1 and launches == 2)
+local run2, warm2 = dofile("integrations/nvim/worker.lua")
+local count = 0
+local early = run2({helper, "--math"},{stdin=good},function(result)
+  assert(result.code ~= 0)
+  count=count+1
+end)
+early:kill(9)
+early:wait(3000)
+assert(not warm2() and count == 1)
 vim.fn.delete(dir, "rf")
 print("PASS: preview subprocess reused across bad batch, cancellation delivered once, fresh worker restarted")

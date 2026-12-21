@@ -3,6 +3,7 @@ mod preferences;
 mod probe;
 #[cfg(test)]
 mod properties;
+mod reader;
 mod surface;
 mod terminal;
 mod ui;
@@ -32,7 +33,7 @@ impl Config {
             root,
             cwd,
             testing: false,
-            document: include_str!("../sample.md").to_owned(),
+            document: String::new(),
             show_doc: false,
         };
         let mut args = std::env::args_os().skip(1);
@@ -105,8 +106,8 @@ impl Tab {
     fn focus(&mut self, id: Id) {
         let index = self.ws.floats.iter().position(|p| p.id == id);
         if let Some(index) = index {
-            // Paint in most-recent-focus order. Workspace::cycle uses sorted
-            // IDs, so bringing a card forward cannot trap keyboard rotation.
+            // Clicks raise one window. Keyboard navigation rotates the entire
+            // stack first so the next step matches the order of visible rails.
             self.ws.floats[index..].rotate_left(1);
             self.float = Some(id);
         } else if self.ws.tree.as_ref().is_some_and(|t| t.contains(id)) {
@@ -118,7 +119,14 @@ impl Tab {
         self.ws.focus = Some(id);
     }
     fn cycle(&mut self, back: bool) {
-        if let Some(id) = self.ws.focus.and_then(|id| self.ws.cycle(id, back)) {
+        if self.ws.focused_float() {
+            if back {
+                self.ws.floats.rotate_right(1);
+            } else {
+                self.ws.floats.rotate_left(1);
+            }
+            self.focus(self.ws.floats.last().unwrap().id);
+        } else if let Some(id) = self.ws.focus.and_then(|id| self.ws.cycle(id, back)) {
             self.focus(id);
         }
     }
@@ -167,6 +175,7 @@ struct State {
     draws: std::cell::Cell<u64>,
     prefix: bool,
     reading: bool,
+    reader: reader::Reader,
     math: math::Client,
     math_version: u64,
 }
@@ -188,6 +197,7 @@ impl State {
             probe,
             draws: Default::default(),
             reading: conf.show_doc,
+            reader: reader::Reader::default(),
             conf,
             wake: None,
             tabs: vec![],
@@ -249,7 +259,7 @@ impl State {
         if i < self.tabs.len() {
             self.current = i;
         }
-        self.reading = false;
+        self.stop_reading();
         self.prefix = false;
         self.panel = Panel::Closed;
         self.note = None;
@@ -299,6 +309,9 @@ impl State {
         }
     }
     fn close(&mut self, id: Id) {
+        if self.id() == Some(id) {
+            self.stop_reading();
+        }
         self.panes.get_mut().remove(&id);
         if self.panel == Panel::Close(id) {
             self.panel = Panel::Closed;
@@ -328,6 +341,23 @@ impl State {
     fn zoom(&mut self, step: i8) {
         self.prefs.display.zoom(step);
         self.prefs.save();
+    }
+    fn stop_reading(&mut self) {
+        self.reading = false;
+        self.reader.reset();
+    }
+    fn toggle_reading(&mut self) {
+        if self.reading {
+            self.stop_reading();
+            return;
+        }
+        if let Some(id) = self.id()
+            && let Some(t) = self.panes.get_mut().get(&id)
+        {
+            self.prefix = false;
+            self.reader.open(t, self.wake.clone().unwrap());
+            self.reading = true;
+        }
     }
     fn save_layout(&mut self) {
         let snap = Snapshot {
@@ -376,6 +406,9 @@ fn setup(s: &mut State, wake: Waker) {
     s.wake.get_or_insert(wake);
     s.spawn(true, Axis::Vertical);
     s.reading = s.conf.show_doc;
+    if s.reading {
+        s.reader.supplied(std::mem::take(&mut s.conf.document));
+    }
 }
 fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let math = s.math.changed();
@@ -383,6 +416,9 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         s.math_version += 1;
     }
     let mut changed = s.prefs.poll() | (math && s.reading);
+    if s.reading && s.reader.pending {
+        changed |= s.reader.poll(s.wake.clone().unwrap());
+    }
     let mut exited = Vec::new();
     let active = s.id();
     let tab = s.tabs.get(s.current);
@@ -422,6 +458,14 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         _ => '\0',
     };
     let ctrl = e.mods.ctrl || e.mods.cmd;
+    #[cfg(windows)]
+    if s.conf.testing
+        && let Key::Function(n @ 1..=3) = e.key
+        && std::env::args_os().any(|arg| arg == "--simulate-dpi")
+    {
+        probe::dpi_change(96 + (n as u32 - 1) * 24);
+        return true;
+    }
     if ctrl && !e.mods.alt && ch == ',' {
         s.open(if s.panel == Panel::Closed {
             Panel::Display
@@ -455,6 +499,9 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if e.mods.alt && !ctrl && matches!(ch, 'h' | 'j' | 'k' | 'l') {
+        s.prefix = false;
+    }
     if s.prefix {
         s.prefix = false;
         match (&e.key, ch) {
@@ -475,7 +522,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         match ch {
             't' if !e.mods.shift => s.prefix = true,
             't' => s.spawn(true, Axis::Vertical),
-            'm' if e.mods.shift => s.reading = !s.reading,
+            'm' if e.mods.shift => s.toggle_reading(),
             '+' | '=' => s.zoom(1),
             '-' => s.zoom(-1),
             '0' => s.zoom(0),
@@ -512,6 +559,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
                 }
             }
             'h' | 'l' | 'j' | 'k' => {
+                s.stop_reading();
                 if let Some(t) = s.tabs.get_mut(s.current) {
                     t.cycle(ch == 'h' || ch == 'k');
                 }
@@ -521,11 +569,13 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if s.reading {
-        if matches!(e.key, Key::Escape) {
-            s.reading = false;
-            return true;
+        match e.key {
+            Key::Escape => s.stop_reading(),
+            Key::Left => s.reader.shift(false),
+            Key::Right => s.reader.shift(true),
+            _ => return false,
         }
-        return false;
+        return true;
     }
     if let Some(p) = s.active() {
         let handled = p.key(e);

@@ -89,6 +89,30 @@ fn all_small_workspace_traces_preserve_identity_and_visible_focus() {
 }
 
 #[test]
+fn navigation_follows_visible_order_even_after_click_and_restore() {
+    for n in 2..=31 {
+        let mut t = Tab::from(Workspace::new("test".into(), 1));
+        for id in 2..=n + 1 {
+            t.ws.add_float(id);
+            t.focus(id);
+        }
+        t.focus(2);
+        let mut t = Tab::from(t.ws.clone());
+        let order: Vec<_> = t.ws.floats.iter().map(|f| f.id).collect();
+        for id in order.iter().rev().skip(1).chain(order.last()) {
+            t.cycle(true);
+            assert_eq!(t.ws.focus, Some(*id));
+            assert_eq!(t.ws.floats.last().unwrap().id, *id);
+        }
+        for id in &order {
+            t.cycle(false);
+            assert_eq!(t.ws.focus, Some(*id));
+        }
+        assert_eq!(t.tile, 1);
+    }
+}
+
+#[test]
 fn hidden_floats_survive_last_tile_exiting() {
     for n in 1..32 {
         let mut t = Tab::from(Workspace::new("test".into(), 1));

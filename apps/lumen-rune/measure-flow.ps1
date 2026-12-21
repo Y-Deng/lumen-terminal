@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Exe,[Parameter(Mandatory)][string]$Results,
       [string]$Runtime,[ValidateRange(8,96)][int]$Count=60,[switch]$Dense,
       [ValidateSet(1,3)][int]$NvimLines=3,[switch]$Burst,
       [ValidateRange(1,31)][int]$Passes=1,[switch]$LegacyTripleWheel,[switch]$UnderPointer,
-      [switch]$Cross,[switch]$Rich,[switch]$Floating)
+      [switch]$Cross,[switch]$Rich,[switch]$Floating,[switch]$MixedDpi)
 $ErrorActionPreference='Stop'
 if ($Count%2 -or !($Passes%2) -or ($Burst -and $Passes -ne 1)){
     throw 'Use an even Count, odd Passes, and just one pass for Burst'
@@ -51,6 +51,7 @@ vim.api.nvim_create_autocmd("VimEnter",{once=true, callback=function()
   vim.cmd("startinsert!")
 end})
 '@|Set-Content -Encoding utf8NoBOM "$d/fixture.lua"
+if ($MixedDpi){$Cross=$true}
 if ($Floating){$Rich=$true}
 if ($Cross -or $Rich) {
     . "$PSScriptRoot/workload.ps1"
@@ -192,6 +193,7 @@ $si.RedirectStandardError=$true
 $si.Environment["LUMEN_DENSE_TEST"]=[int]$Dense.IsPresent
 $si.Environment["LUMEN_TEST_LINES"]="$NvimLines"
 foreach ($arg in @('--test-session','--cwd',$d,'--runtime-dir',$Runtime)){$si.ArgumentList.Add($arg)}
+if($MixedDpi){$si.ArgumentList.Add('--simulate-dpi')}
 $proc=[Diagnostics.Process]::Start($si)
 try {
     $stderr=$proc.StandardError.ReadToEndAsync()

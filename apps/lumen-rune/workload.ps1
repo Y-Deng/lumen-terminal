@@ -23,8 +23,8 @@ public static class RuneScroll {
         GetWindowThreadProcessId(h,out owner);
         if (pid!=owner || GetAsyncKeyState(27)<0) throw new Exception("Window changed or Escape");
     }
-    static Point At(IntPtr h,int x,int y){
-        double scale=GetDpiForWindow(h)/96.0;
+    static Point At(IntPtr h,int x,int y,int simulated=0){
+        double scale=(simulated>0?simulated:GetDpiForWindow(h))/96.0;
         Point p=new Point{x=(int)(x*scale),y=(int)(y*scale)};
         if(!ClientToScreen(h,ref p)||WindowFromPoint(p)!=h)throw new Exception("Test area covered");
         return p;
@@ -109,8 +109,8 @@ public static class RuneScroll {
         }finally{ReleaseDC(IntPtr.Zero,dc);}
         return new long[][]{sent.ToArray(),seen.ToArray(),colors.ToArray()};
     }
-    public static int Cross(IntPtr h,int pid,int n){
-        Point p=At(h,110,105),q=At(h,290,165);
+    public static int Cross(IntPtr h,int pid,int n,int simulated){
+        Point p=At(h,110,105,simulated),q=At(h,290,165,simulated);
         for(int i=0;i<n;i++){
             Guard(h,pid);
             var pos=(i%2==0)?p:q;
@@ -128,17 +128,23 @@ function Measure-Monitors($h,$owner,$dir,$trace,$bin){
     $screens=@([System.Windows.Forms.Screen]::AllScreens|Sort-Object { $_.Bounds.Left })
     if($screens.Count -lt 2){throw "Two monitors required"}
     $timeline=@()
-    foreach($idx in 0,1,0,1){
+    $sequence=if($MixedDpi){96,120,144,96,144,120,96,96}else{0,0,0,0}
+    foreach($dpi in $sequence){
+        $idx=$timeline.Count%2
         $area=$screens[$idx].WorkingArea
         [RuneScroll]::Guard($h,$owner)
         if(![LumenFlow]::SetWindowPos($h,[IntPtr]::new(-1),$area.Left+80,$area.Top+80,0,0,17)){throw "Move failed"}
         Start-Sleep -Milliseconds 400
+        if($dpi){
+            [RuneScroll]::FunctionKey($h,$owner,1+($dpi-96)/24)
+            Start-Sleep -Milliseconds 450
+        }
         $before=([regex]::Matches((Get-Content -LiteralPath $trace -Raw),'27,91,60,54,53,')).Count
-        $x=[RuneScroll]::Cross($h,$owner,16)
+        $x=[RuneScroll]::Cross($h,$owner,16,$dpi)
         Start-Sleep -Milliseconds 300
         $packets=@(Get-Content -LiteralPath $trace|Where-Object {$_ -match '27,91,60,54,53,'})
         $positions=@(foreach($p in $packets|Select-Object -Skip $before){[Text.Encoding]::ASCII.GetString([byte[]](ConvertFrom-Json $p).bytes).Substring(6).TrimEnd('M')})
-        $timeline+=@{x=$x;sent=16;delivered=$packets.Count-$before;cells=$positions}
+        $timeline+=@{x=$x;sent=16;delivered=$packets.Count-$before;cells=$positions;simulatedDpi=$dpi}
     }
     [LumenFlow]::Finish($h,$owner)
     Start-Sleep -Milliseconds 300
@@ -147,14 +153,20 @@ function Measure-Monitors($h,$owner,$dir,$trace,$bin){
     $data|ConvertTo-Json -Depth 6|Set-Content "$dir/cross.json"
     "$dir cross $($timeline.delivered -join ',') rows $($data.rows)"
     foreach($leg in $timeline){
-        if($leg.delivered -ne 16 -or ($leg.cells|Sort-Object -Unique).Count -ne 2){throw "Lost or misdirected wheel"}
+        if($leg.delivered -ne 16 -or ($leg.cells -join ',') -ne ((@('12;3','32;6')*8) -join ',')){throw "Lost or misdirected wheel"}
     }
-    if($data.rows -ne 192){throw "Neovim scroll mismatch"}
+    if($data.rows -ne 48*$sequence.Count){throw "Neovim scroll mismatch"}
 }
 
 function New-ScrollFixture($dir){
     Add-Type -AssemblyName System.Drawing
-    '@nvim -c "luafile fixture.lua" long.md'|Set-Content -Encoding ascii "$dir/flow.cmd"
+    '@nvim --startuptime startup.log --cmd "luafile observe.lua" -c "luafile fixture.lua" long.md'|Set-Content -Encoding ascii "$dir/flow.cmd"
+    @'
+_G.preview_pids={}
+vim.api.nvim_create_autocmd("User",{pattern="LumenPreviewReady",callback=function(ev)
+  table.insert(_G.preview_pids,ev.data.pid)
+end})
+'@|Set-Content -Encoding utf8NoBOM "$dir/observe.lua"
     # Locally generated test charts exercise the actual image helper.
     for($i=0;$i -lt 24;$i++){
         $b=[Drawing.Bitmap]::new(720,216)
@@ -190,6 +202,35 @@ function New-ScrollFixture($dir){
 local api=vim.api
 local trail={}
 local started=vim.uv.hrtime()
+-- Measure editor scheduling from the first -c command, including VimEnter.
+local cold={maxGap=0,ticks=0,stalls={},afterEnter=0}
+api.nvim_create_autocmd("VimEnter",{once=true,callback=function() cold.enter=math.floor((vim.uv.hrtime()-started)/1000) end})
+local previous=started
+local pulse=assert(vim.uv.new_timer())
+pulse:start(5,5,vim.schedule_wrap(function()
+  if pulse:is_closing() then return end
+  local now=vim.uv.hrtime()
+  local gap=math.floor((now-previous)/1000)
+  if gap>25000 then table.insert(cold.stalls,{math.floor((previous-started)/1000),gap}) end
+  if cold.ticks>0 then cold.afterEnter=math.max(cold.afterEnter,gap) end
+  cold.maxGap=math.max(cold.maxGap,gap)
+  previous=now
+  cold.ticks=cold.ticks+1
+  if now-started>1600000000 then pulse:stop();pulse:close() end
+end))
+local ui_send=api.nvim_ui_send
+api.nvim_ui_send=function(data)
+  local now=math.floor((vim.uv.hrtime()-started)/1000)
+  local encoded=not cold.mixed and data:match("^\27%]777;lumen;([%w/=+]+)\7$")
+  if encoded then
+    for _,item in ipairs(vim.json.decode(vim.base64.decode(encoded)).items) do
+      if item.kind=="image" then cold.image=cold.image or now end
+      if item.kind=="math" then cold.math=cold.math or now end
+    end
+    if cold.math and cold.image then cold.mixed=now end
+  end
+  return ui_send(data)
+end
 local spawns={}
 local system=vim.system
 vim.system=function(argv,...)
@@ -223,7 +264,7 @@ vim.defer_fn(function()
     local function marks(name)
       return #api.nvim_buf_get_extmarks(0,ns[name],0,-1,{})
     end
-    vim.fn.writefile({vim.json.encode({changes=trail,spawns=spawns,lines=api.nvim_buf_line_count(0),slots=marks('lumen.rich'),
+    vim.fn.writefile({vim.json.encode({changes=trail,pids=_G.preview_pids,cold=cold,spawns=spawns,lines=api.nvim_buf_line_count(0),slots=marks('lumen.rich'),
       rows=marks('lumen.rows'),errors=#vim.diagnostic.get(0,{namespace=ns['lumen.errors']})})},'view.json')
   end)
   vim.fn.writefile({'ok'},'ready.txt')
@@ -283,10 +324,11 @@ function Measure-RichScrolling($h,$owner,$dir,$trace,$bin){
     $far=Get-Content "$dir/view.json" -Raw|ConvertFrom-Json
     [RuneScroll]::FunctionKey($h,$owner,8)
     Start-Sleep -Milliseconds 1100
-    $live=@($far.spawns | ForEach-Object {if($_[2]){Get-Process -Id $_[2] -ErrorAction SilentlyContinue |Where-Object {$_.ProcessName -eq "lumen-preview"}}})
-    $data=@{exeSha256=(Get-FileHash $bin).Hash;up=$up;down=$down;passes=$runs;continuous=$continuous;editor=$view;farLine=$far.changes[-1][1];farSlots=$far.slots;farErrors=$far.errors;liveWorkers=$live.Count}
+    $workers=@($far.spawns | ForEach-Object {$_[2]}) + @($far.pids)
+    $live=@($workers | ForEach-Object {if($_){Get-Process -Id $_ -ErrorAction SilentlyContinue |Where-Object {$_.ProcessName -eq "lumen-preview"}}})
+    $data=@{exeSha256=(Get-FileHash $bin).Hash;up=$up;down=$down;passes=$runs;continuous=$continuous;editor=$view;farLine=$far.changes[-1][1];farSlots=$far.slots;farErrors=$far.errors;liveWorkers=$live.Count;workers=$workers.Count}
     $data|ConvertTo-Json -Depth 8|Set-Content "$dir/rich.json"
     if($data.farLine -lt 1750 -or !$data.farSlots -or $data.farErrors -or $data.liveWorkers){throw 'Far navigation or process cleanup failed'}
     "up $up down $down visible $($runs.seen.Count) changes $($view.changes.Count) marks $($view.slots) rows $($view.rows) errors $($view.errors)"
-    if($up -ne 168 -or $down -ne 204 -or $view.lines -ne 2402 -or !$view.slots -or !$view.rows -or $view.errors -ne 0 -or $burst[1].Count -lt 10 -or @($runs|Where-Object {$_.seen.Count -lt 1}).Count){throw 'Missing wheel reports, preview content or onscreen changes'}
+    if($up -ne 168 -or $down -ne 204 -or !$view.cold.mixed -or $view.lines -ne 2402 -or !$view.slots -or !$view.rows -or $view.errors -ne 0 -or $burst[1].Count -lt 10 -or @($runs|Where-Object {$_.seen.Count -lt 1}).Count){throw 'Missing wheel reports, preview content or onscreen changes'}
 }

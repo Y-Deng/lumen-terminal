@@ -41,6 +41,7 @@ glyph!(
 glyph!(X, "M6 6l12 12M18 6 6 18");
 glyph!(DOWN, "M6 9l6 6 6-6");
 glyph!(BACK, "M20 12H4m7-7-7 7 7 7");
+glyph!(FORWARD, "M4 12h16m-7-7 7 7-7 7");
 glyph!(CHECK, "M5 12l4 4 10-10");
 glyph!(EXPAND, "M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5");
 glyph!(SAVE, "M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6");
@@ -150,7 +151,7 @@ fn header(s: &State, w: f32) -> El {
                 names(if s.reading { "终端" } else { "阅读" }),
                 if s.reading { a } else { MID },
             )
-            .on_press(|s: &mut State| s.reading = !s.reading),
+            .on_press(|s: &mut State| s.toggle_reading()),
         )
         .child(divider())
         .child(
@@ -251,7 +252,11 @@ fn status(s: &State, t: &Tab, p: &Terminal, w: f32) -> El {
         f = f.child(label(note, 0xf5c07b, 11.));
     } else if w > 810. {
         f = f.child(divider());
-        for (key, desc) in [("Alt N", "新建"), ("Alt H / L", "切换"), ("Ctrl T", "标签")] {
+        for (key, desc) in [
+            ("Alt N", "新建"),
+            ("Alt H / J / K / L", "切换"),
+            ("Ctrl T", "标签"),
+        ] {
             f = f
                 .child(label(key, MID, 11.))
                 .child(label(desc, MUTED, 11.))
@@ -361,7 +366,7 @@ fn float_stack(
             if count > 1 && r.w >= 550. {
                 header = header
                     .child(label(format!("{count} 个浮窗"), MID, 11.))
-                    .child(label("Alt H / L", MUTED, 11.))
+                    .child(label("Alt H K   /   J L", MUTED, 11.))
                     .child(divider());
             }
             header =
@@ -504,14 +509,42 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     ));
     if s.reading {
         let pad = ((w - 900.) / 2.).clamp(22., 320.);
-        let doc = rune::memo("document", s.math_version, || {
-            Markdown::new(s.conf.document.clone())
+        let reader = &s.reader;
+        let doc = rune::memo("document", (reader.version, s.math_version), || {
+            if reader.pending {
+                return label("正在读取当前缓冲区…", MID, 14.);
+            }
+            let images = reader.pictures.clone();
+            Markdown::new(reader.pages[reader.page].clone())
+                .images(move |src| images.get(src).cloned())
                 .selectable(true)
                 .build(&Kit::neutral(true))
         });
+        let mut strip = row()
+            .size(w, 34.)
+            .px(pad)
+            .items_center()
+            .gap(12.)
+            .fill(c(PANEL))
+            .child(label(reader.title.clone(), TXT, 12.))
+            .child(spacer());
+        if reader.pages.len() > 1 && !reader.pending {
+            strip = strip
+                .child(tool(&BACK, "上一段", MID).on_press(|s: &mut State| s.reader.shift(false)))
+                .child(label(
+                    format!("{} / {}", reader.page + 1, reader.pages.len()),
+                    TXT,
+                    12.,
+                ))
+                .child(
+                    tool(&FORWARD, "下一段", MID).on_press(|s: &mut State| s.reader.shift(true)),
+                );
+        }
+        main = main.child(strip.child(label("Esc  返回", MID, 12.)));
         main = main.child(
             col()
-                .size(w, h - BAR)
+                .key(format!("reader-{}", reader.version))
+                .size(w, h - BAR - 34.)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })

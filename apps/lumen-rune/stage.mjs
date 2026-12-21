@@ -1,6 +1,6 @@
 // Node 22+. Stage only the signed-off files in the dev.22 runtime inventory.
 // Pre-populated files must match. Never overwrite an unrecognized installation.
-import { readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, readdir, writeFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { resolve, join, dirname, basename } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -36,19 +36,32 @@ async function stage(rel, data, hash=sha(data)) {
   await mkdir(dirname(dest),{recursive:true});
   await writeFile(dest,data,{flag:'wx'});
 }
-const overrides=['lumen.lua','math.lua','media.lua'].map(f=>'integrations/nvim/'+f);
+const overrides=['lumen.lua','math.lua','media.lua','bootstrap.lua'].map(f=>'integrations/nvim/'+f);
+// One sequential read for cold-start Lua modules. Keep original files for
+// tooling, licenses and local changes. Never include the user's profile.
+const modules = [], offsets = {};
+let offset = 0;
 for (const [rel, hash] of Object.entries(dev.files)) {
   if (!allowed.test(rel)) continue;
   if (overrides.includes(rel)) {
     await stage(rel,await readFile(resolve(app,'../..',rel)));
     continue;
   }
-  await stage(rel,await readFile(join(iced,rel)),hash);
+  const data=await readFile(join(iced,rel));
+  await stage(rel,data,hash);
+  if (/^plugins\/[^/]+\/lua\/.+\.lua$/.test(rel)) {
+    const stamp = (await stat(join(out,rel),{bigint:true})).mtimeNs;
+    offsets[rel.slice(8)]=[offset,data.length,Number(stamp/1000000000n),Number(stamp%1000000000n)];
+    modules.push(data);
+    offset+=data.length;
+  }
   count++;
 }
+await stage('nvim-sources.pack',Buffer.concat([Buffer.from(JSON.stringify(offsets)+'\n'),...modules]));
 await stage('Lumen-Rune.exe',await readFile(exe));
 await stage('bin/lumen-preview.exe',await readFile(join(dirname(exe),'lumen-preview.exe')));
 await stage('integrations/nvim/worker.lua',await readFile(resolve(app,'../../integrations/nvim/worker.lua')));
+await stage('integrations/nvim/reader.lua',await readFile(resolve(app,'../../integrations/nvim/reader.lua')));
 await stage('sample.md',await readFile(join(app,'sample.md')));
 await stage('third-party/rune-fonts/LICENSE-NerdFonts.txt',await readFile(join(app,'fonts/LICENSE-NerdFonts.txt')));
 const notices=run('git',['ls-files','-z'],rune).split('\0').filter(f=>/license|notice|^ofl\.txt$|^copying/i.test(basename(f)));
