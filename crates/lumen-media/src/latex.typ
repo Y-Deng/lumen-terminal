@@ -1,6 +1,16 @@
 // Trusted compatibility scope for MiTeX 0.2.4. Document text cannot import files.
 #let operatorname(body) = math.op(math.upright(body), limits: false)
 #let operatornamewithlimits(body) = math.op(math.upright(body), limits: true)
+#let mathop(body) = math.op(body, limits: true)
+#let mathrel(body) = math.class("relation", body)
+#let mathbin(body) = math.class("binary", body)
+#let mathord(body) = math.class("normal", body)
+#let bra(body) = $angle.l #body |$
+#let ket(body) = $| #body angle.r$
+#let braket(body) = $angle.l #body angle.r$
+#let Bra(body) = math.lr(bra(body))
+#let Ket(body) = math.lr(ket(body))
+#let Braket(body) = math.lr(braket(body))
 #let dfrac(a,b) = math.display(math.frac(a,b))
 #let tfrac(a,b) = math.inline(math.frac(a,b))
 #let dbinom(a,b) = math.display(math.binom(a,b))
@@ -31,6 +41,8 @@
 #let substack(body) = math.equation(block:false,body)
 #let mitexunderbrace = math.underbrace
 #let mitexoverbrace = math.overbrace
+#let mitexunderbracket = math.underbracket
+#let mitexoverbracket = math.overbracket
 #let negthinspace = h(-1em/6)
 #let negmedspace = h(-2em/9)
 #let negthickspace = h(-5em/18)
@@ -50,6 +62,8 @@
 #let mitexarray(arg0:none,..rows) = matrix(..rows)
 #let xrightarrow(top) = math.attach(math.stretch(sym.arrow.r.long),t:top)
 #let xleftarrow(top) = math.attach(math.stretch(sym.arrow.l.long),t:top)
+#let xleftrightarrow(top) = math.attach(math.stretch(sym.arrow.l.r.long),t:top)
+#let overleftrightarrow(body) = math.accent(body, sym.arrow.l.r)
 #let bcancel(body) = math.cancel(body,inverted:true)
 #let xcancel(body) = math.cancel(body,cross:true)
 #let phantom = hide

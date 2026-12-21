@@ -73,6 +73,13 @@ function M.configure_syntax()
 end
 
 local function object_info(buf, block)
+  -- Only reuse bounded metadata within this exact buffer revision. A block
+  -- can cross several screens while a wheel gesture is still in progress.
+  local cached = state.buffers[buf]
+  local id = block.key .. ":" .. (block.format or block.kind)
+  if cached and cached.objects and cached.objects[id] and not block.direct then
+    return cached.objects[id]
+  end
   local name = vim.api.nvim_buf_get_name(buf)
   local kind = block.tikz and "tikz" or block.format or block.kind
   local source = block.source
@@ -87,7 +94,12 @@ local function object_info(buf, block)
     source = table.concat(vim.api.nvim_buf_get_lines(buf, block.first-1, block.last, false), "\n")
   end
   if not source or #source > 65536 or source:find('%z') or source:find('\27',1,true) then return nil end
-  return {kind=kind,source=source,origin=vim.fn.fnamemodify(name,":t")..":"..block.first}
+  local object={kind=kind,source=source,origin=vim.fn.fnamemodify(name,":t")..":"..block.first}
+  if cached and cached.objects and not block.direct and #source<=4096 then
+    if cached.object_count>=256 then cached.objects={};cached.object_count=0 end
+    cached.objects[id]=object;cached.object_count=cached.object_count+1
+  end
+  return object
 end
 
 local function emit(items, force)
@@ -292,6 +304,24 @@ end
 
 local function in_range(cached,ranges)
   if #cached.raw<=128 then return cached.raw end
+  -- For one window, page buckets are already ordered by source position.
+  -- Adjacent pages can share one long environment. Reuse the page union
+  -- until a boundary is crossed, but still filter against live line numbers.
+  if #ranges==1 then
+    local top,bottom=ranges[1][1],ranges[1][2]
+    local margin=state.scrolling and 0 or bottom-top+1
+    local first,last=math.floor((top-margin)/64),math.floor((bottom+margin)/64)
+    local hit=cached.page
+    if hit and hit.first==first and hit.last==last then return hit.blocks end
+    local blocks,seen={},{}
+    for page=first,last do
+      for _,id in ipairs(cached.index[page] or {}) do
+        if not seen[id] then blocks[#blocks+1]=cached.raw[id];seen[id]=true end
+      end
+    end
+    cached.page={first=first,last=last,blocks=blocks}
+    return blocks
+  end
   local ids,seen,pages={},{},{}
   for _,range in ipairs(ranges) do
     local span=range[2]-range[1]+1
@@ -360,6 +390,10 @@ local function prose_enabled(buf)
   if enabled==nil then enabled=vim.g.lumen_prose end
   return rune_prose and enabled~=false and enabled~=0
 end
+local function paragraph_source(text,width)
+  -- The speculative and measured passes must generate identical cache keys.
+  return '{"text":'..vim.json.encode(text)..',"width":'..((width-1)*9)..'}'
+end
 function M.prose_blocks(lines,kind,raw)
   if kind~="markdown" and kind~="tex" and kind~="plaintex" then return raw end
   local occupied, fence, code = {}
@@ -419,6 +453,8 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
       cached.signature=nil
     end
     cached.index=#raw>128 and index_blocks(raw) or nil
+    cached.page=nil
+    cached.objects={};cached.object_count=0
     cached.image_paths={}
     cached.project_root=nil
     cached.tick=tick; cached.name=name; cached.filetype=filetype; cached.raw=raw
@@ -432,7 +468,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
       local span = range[2]-range[1]+1
       if last >= range[1]-span and block.first <= range[2]+span then near = true end
     end
-    if near and block.kind == "math" and block.format~="paragraph" and block.source and not block.error then
+    if near and not state.scrolling and block.kind == "math" and block.format~="paragraph" and block.source and not block.error then
       math_renderer.mark_near(nearby, block.source, foreground,
         block.inline == true and not M.expanded_math(block.source), block.format)
     end
@@ -462,9 +498,16 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
   for _, raw in ipairs(viewer and {media.block(buf)} or in_range(cached,ranges)) do
     if not (raw.inline and composed[raw.first]) and visible(raw)
       and (raw.format~="paragraph" or (not editing(raw) and prose_width>=16)) then
-      local block = vim.deepcopy(raw)
+      -- Only top-level layout fields change. Never mutate the indexed source.
+      local block = vim.tbl_extend("force", {}, raw)
       local paragraph=block.format=="paragraph"
-      if paragraph then block.source=vim.json.encode({text=block.source,width=(prose_width-1)*9}) end
+      if paragraph then
+        if raw.measured_width~=prose_width then
+          raw.measured_width=prose_width
+          raw.measured_source=paragraph_source(raw.source,prose_width)
+        end
+        block.source=raw.measured_source
+      end
       block.key = tostring(block.first)..":"..tostring(block.start_col or 0)
       local is_editing = editing(block)
       local desired = block.format and 1 or block.kind == "image" and (block.direct and 1 or math.ceil(options.image_rows * (vim.b[buf].lumen_image_zoom or 1)))
@@ -475,10 +518,17 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
         image_count = image_count+1
         local result,load_error
         local path,err=block.path
-        if state.scrolling and cached.image_paths[block.key] then
-          result=media.revisit(cached.image_paths[block.key],block.page)
+        -- Markdown references share a resolved local path within a buffer
+        -- revision. TeX may change graphicspath between two occurrences.
+        local path_key=block.tex_paths and block.key or block.path
+        if state.scrolling and path_key and cached.image_paths[path_key] then
+          result=media.revisit(cached.image_paths[path_key],block.page)
         end
-        if not result then
+        -- Pictures determine many virtual rows. Keep the resident decoder
+        -- independent of math pacing to avoid late image-height changes.
+        -- Never start a TeX toolchain for a transient scroll position.
+        local defer=rune_prose and state.scrolling and block.tikz
+        if not result and not defer then
           if not block.direct and not directory then
             directory = vim.fs.dirname(name) or vim.fn.getcwd()
             root = (state.scrolling and cached.project_root) or project.root(directory)
@@ -489,7 +539,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
           elseif not block.direct then
             if block.tex_paths then path,err=tex.image_path(block,directory,resolve_local)
             else path,err=resolve_local(path,directory) end
-            cached.image_paths[block.key]=path
+            cached.image_paths[path_key]=path
           end
           if path then result,load_error = media.load(path,nil,block.page,nil,state.scrolling and not block.direct) end
         end
@@ -509,6 +559,12 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
         else
         selected=selected+1
         requests[#requests+1] = {source=block.source,foreground=foreground,compact=compact,format=block.format}
+        -- Don't queue each inline formula a second time while its paragraph
+        -- is in flight. On a miss during fast scrolling, allow cached inline
+        -- assets through. Failure, oversize or editing retains the fallback.
+        if paragraph and (not state.scrolling or state.refill) and (not result or result.pending) then
+          composed[block.first]=true
+        end
         if result and result.quota and result.error then problem(block,result.error) end
         if result and result.id and not is_editing then
           block.asset = result.id
@@ -672,7 +728,7 @@ local function update()
     end
   end
   -- One combined request set pins every visible buffer's assets during eviction.
-  math_renderer.prepare(math_requests, M.refresh, nearby, state.scrolling)
+  math_renderer.prepare(math_requests, M.refresh, nearby, state.scrolling, rune_prose and not state.refill)
   for buf in pairs(state.buffers) do if not visible_buffers[buf] then
     if vim.api.nvim_buf_is_valid(buf) then
       vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1); vim.api.nvim_buf_clear_namespace(buf,row_ns,0,-1)
@@ -706,7 +762,9 @@ local function update()
       state.probes[win]={}
       for _, block in ipairs(info.blocks) do
         state.probes[win][#state.probes[win]+1]={block.first,block.start_col or 1,block.last,block.end_col or 1}
-        local folded=vim.api.nvim_win_call(win,function()return vim.fn.foldclosed(block.first)~=-1 end)
+        local folded
+        if win==vim.api.nvim_get_current_win() then folded=vim.fn.foldclosed(block.first)~=-1
+        else folded=vim.api.nvim_win_call(win,function()return vim.fn.foldclosed(block.first)~=-1 end) end
         if not folded then
         if block.anchor then
           if not anchors[block.anchor] and #items < MAX_ITEMS then
@@ -795,19 +853,24 @@ local function update()
   if not state.scrolling then state.observed=geometry_signature() end
 end
 
--- Avoid cold decoder starts during a burst. Resident helpers can work ahead.
+-- Reposition hits at normal frame cadence. A long continuous wheel gesture
+-- must also progress on unseen pages, but not queue every passing viewport.
+local refill_interval=80
 local function resume_previews()
   if not state.enabled or not state.scrolling then return end
-  local remaining=65-(vim.uv.now()-state.scrolling)
+  local remaining=50-(vim.uv.now()-state.scrolling)
   if remaining>0 then vim.defer_fn(resume_previews,remaining); return end
-  state.scrolling=nil
+  state.scrolling=nil; state.next_refill=nil
   M.refresh()
 end
 function M.refresh(event)
   if state.enabled and type(event)=="table" and event.event=="WinScrolled" then
     local now=vim.uv.now()
     if state.scrolling or (state.previous_scroll and now-state.previous_scroll<50) then
-      if not state.scrolling then vim.defer_fn(resume_previews,65) end
+      if not state.scrolling then
+        vim.defer_fn(resume_previews,50)
+        state.next_refill=now+refill_interval
+      end
       state.scrolling=now
     end
     state.previous_scroll=now
@@ -816,6 +879,8 @@ function M.refresh(event)
   state.pending = true
   vim.defer_fn(function()
     state.pending = false
+    state.refill=rune_prose and state.scrolling and vim.uv.now()>=state.next_refill
+    if state.refill then state.next_refill=vim.uv.now()+refill_interval end
     media.begin_view()
     local ok, err = pcall(update)
     media.finish_view(ok)
@@ -857,10 +922,20 @@ local function prime_first_view()
   local normal=vim.api.nvim_get_hl(0,{name="Normal",link=false})
   local foreground=normal.fg and string.format("#%06x",normal.fg) or "#d6dedc"
   local requests={}
-  for _,b in ipairs(M.scan_lines(vim.api.nvim_buf_get_lines(buf,0,n,false),ft)) do
-    if b.kind=="math" and b.source and not b.error and not b.format then
-      requests[#requests+1]={source=b.source,foreground=foreground,
-        compact=b.inline==true and not M.expanded_math(b.source)}
+  local lines=vim.api.nvim_buf_get_lines(buf,0,n,false)
+  local blocks=M.scan_lines(lines,ft)
+  local info=vim.fn.getwininfo(vim.api.nvim_get_current_win())[1]
+  local width=info and math.min(450,info.width-info.textoff) or 0
+  local cursor=vim.api.nvim_win_get_cursor(0)[1]
+  if prose_enabled(buf) and width>=16 then blocks=M.prose_blocks(lines,ft,blocks) end
+  local composed
+  for _,b in ipairs(blocks) do
+    local paragraph=b.format=="paragraph"
+    if b.kind=="math" and b.source and not b.error and not (paragraph and cursor==b.first)
+        and not (b.inline and composed==b.first) and (rune_prose or not b.format) then
+      if paragraph then composed=b.first end
+      requests[#requests+1]={source=paragraph and paragraph_source(b.source,width) or b.source,
+        format=b.format,foreground=foreground,compact=b.inline==true and not M.expanded_math(b.source)}
       if #requests==24 then break end
     end
   end
@@ -894,9 +969,9 @@ function M.setup(opts)
   if state.observer then state.observer:stop();state.observer:close() end
   state.observer=vim.uv.new_timer()
   state.observer:start(100,100,vim.schedule_wrap(function()
-    if state.enabled then
+    if state.enabled and not state.scrolling then
       if math_renderer.sync_font() then clear_marks();state.buffers={};M.refresh() end
-      if not state.scrolling then M.observe() end
+      M.observe()
     end
   end))
   vim.api.nvim_create_autocmd("OptionSet",{group=group,

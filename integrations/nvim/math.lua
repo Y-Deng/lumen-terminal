@@ -75,7 +75,7 @@ function M.reclaim(required, slots)
   return freed
 end
 
-function M.prepare(requests, changed, near, cached_only)
+function M.prepare(requests, changed, near, cached_only, defer_warm)
   -- vim.wait() in reset() may dispatch a pending scroll or font refresh.
   if resetting then return end
   callback, nearby = changed, near or {}
@@ -102,13 +102,19 @@ function M.prepare(requests, changed, near, cached_only)
       end
     end
   end
-  if worker or (cached_only and not warm()) then return end
+  if worker or (cached_only and (defer_warm or not warm())) then return end
+  local missing = 0
+  for k in pairs(visible) do
+    if not cache[k] or cache[k].retry then missing = missing+1 end
+  end
+  if missing==0 then
+    M.reclaim(0,0)
+    return
+  end
   local helper = vim.fs.joinpath(vim.env.LUMEN_HOME or "", "bin", "lumen-media" .. (vim.fn.has("win32") == 1 and ".exe" or ""))
   local unavailable = not vim.env.LUMEN_MEDIA_DIR and "Missing private media directory"
     or (vim.fn.executable(helper) == 0 and "Bundled math renderer is missing")
   local batch, keys, input_bytes, changed_error = {}, {}, 0, false
-  local missing = 0
-  for k in pairs(visible) do if not cache[k] then missing = missing+1 end end
   M.reclaim(0, math.min(missing, 24))
   for _, r in ipairs(requests) do
     local k = key(r.source, r.foreground, r.compact,r.format)

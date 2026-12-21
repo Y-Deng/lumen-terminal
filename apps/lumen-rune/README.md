@@ -1,6 +1,22 @@
-# Lumen Rune 0.1.0-alpha.7 · Windows x64
+# Lumen Rune 0.1.0-alpha.8 · Windows x64
 
 解压整个目录，双击 **Lumen-Rune.exe** 即可进入 PowerShell。可与 Iced 和旧版 Rune 并存。请保留同目录中的运行文件。
+
+## 体验新版
+
+解压到新目录，保留原来的 alpha.7 文件夹。在解压目录的 Lumen PowerShell 中输入下列命令。
+
+~~~powershell
+nvim test-evidence/long/long.md
+nvim test-evidence/after/fixture.tex
+~~~
+
+每次打开一个文件，用 :q 退出。第一份有 2,402 行，含 1,200 处公式和 240 个图片引用。用滚轮快速向下，再立即回滚。按 1803Gzt 可直接检查远处的正文、积分和直方图。第二份演示狄拉克记号、带斜线的动量、算子、范数、公式编号和表格。
+
+- 首次排版会复用内置的 Typst 定义。默认 Windows 字体走固定路径，自选中文字体仍按实际设置加载。
+- 滚动期间先定位已有预览。后台约每 80 毫秒允许为新的视口补充内容，快速经过的未缓存位置可能短暂显示源码。停止后会按最新位置重新检查排版、图像和文件版本。
+- 新增常用物理公式命令及组合的支持。斜线、双线体以及多行环境按 Typst 的近似样式排版，不能保证与特定 LaTeX 宏包的字形、对齐或间距完全相同。单条公式仍限 4096 字节，支持一个顶层编号。
+- 运行包的 test-evidence 目录包含图形界面截图、原始滚动记录、公式样例结果和测试文件。详见《性能与显示对比》。
 
 ## 体验 Typst 排版
 
@@ -99,7 +115,12 @@ node "$app/build-lcode.mjs" $oc lumen-rune-local
 $cli="$oc/packages/cli/lumen-rune-local/cli-windows-x64/bin/opencode.exe"
 node "$app/stage.mjs" $iced $exe $dest $cli
 node "$app/typeset-smoke.mjs" $dest '../rune-typst-gui'
-node "$app/measure-typeset.mjs" '../Lumen-Rune-0.1.0-alpha.6-windows-x64' $dest '../rune-typeset-measurements'
+$before='../Lumen-Rune-0.1.0-alpha.7-windows-x64'
+node "$app/measure-typeset.mjs" $before $dest '../rune-typeset-measurements'
+node "$app/measure-typeset.mjs" $before $dest '../rune-typeset-cjk' --cjk
+node "$app/measure-latex.mjs" $before '../rune-latex-before' --baseline
+node "$app/measure-latex.mjs" $dest '../rune-latex-after'
+& "$app/measure-residency.ps1" -Runtime $dest -Results '../rune-residency'
 & "$app/measure-ime.ps1" -RuneDir $dest -Results '../rune-ime-check'
 & "$app/benchmark.ps1" -RuneDir $dest -IcedDir $iced -Results '../rune-new-run' -KeepVisible
 & "$app/measure-input.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-input-run'
@@ -108,6 +129,8 @@ node "$app/measure-typeset.mjs" '../Lumen-Rune-0.1.0-alpha.6-windows-x64' $dest 
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-long-run' -Dense -Passes 15 -UnderPointer
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-burst-run' -Dense -Burst -Count 96
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-rich' -Rich -UnderPointer
+& "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-reverse' -Rich -RichIntervalUs 5000
+& "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-unseen' -Rich -RichIntervalUs 5000 -Forward
 node "$app/summarize-flow.mjs" ../rune-rich/rich.json
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-floats' -Floating -UnderPointer
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-cross' -Dense -Cross -UnderPointer
@@ -115,8 +138,10 @@ node "$app/summarize-flow.mjs" ../rune-rich/rich.json
 $env:LUMEN_HOME=(Resolve-Path $dest).Path
 & "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l tests/neovim/nvim_rune_worker.lua
 & "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l tests/neovim/nvim_rune_typeset.lua
+& "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l tests/neovim/nvim_rune_scroll.lua
 & "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l tests/neovim/nvim_rune_sources.lua
 cargo test --release --locked --manifest-path "$app/Cargo.toml" -- --include-ignored --nocapture
+cargo test --release --locked -p lumen-core -p lumen-media --lib -- --include-ignored
 ~~~
 
 测试会打开独立的 GUI 并执行隔离的 Shell 脚本，需要保持窗口可见。请使用全新的测试输出目录，benchmark.ps1 默认各跑三轮。-Echo 测试要求 PowerShell 能在一行内完整重绘输入的 40 个字符，请使用较短的测试路径。省略 -IcedDir 可仅测 Rune。measure-flow.ps1 的 -Rich 和 -Floating 会启动内置 Neovim 并生成带公式和图片的长文档，-Cross 和 -MixedDpi 需要两块显示器。后者向隔离测试窗口注入 DPI 变化消息，不改 Windows 显示设置。其余滚动用例使用最小化的测试配置。保持测试窗口可见且不要遮挡。多屏时可加 -UnderPointer 将测试窗口放在鼠标所在位置，测试过程不要移动鼠标，按 Esc 可中止测试。复测 alpha.2 时添加 -LegacyTripleWheel 检查旧版的三倍滚轮报告，再加 -NvimLines 1 可以和新版按同样距离比较。stage.mjs 只准备运行目录，发布说明、性能证据和压缩包另行生成。

@@ -12,17 +12,32 @@ use typst::{
 };
 
 struct Assets {
-    library: LazyHash<Library>,
     book: LazyHash<FontBook>,
     fonts: Vec<Font>,
+}
+impl Assets {
+    fn new(fonts: Vec<Font>) -> Self {
+        Self {
+            book: LazyHash::new(FontBook::from_fonts(&fonts)),
+            fonts,
+        }
+    }
+}
+fn latin() -> &'static Assets {
+    static LATIN: OnceLock<Assets> = OnceLock::new();
+    LATIN.get_or_init(|| {
+        Assets::new(
+            typst_assets::fonts()
+                .flat_map(|f| Font::iter(Bytes::new(f)))
+                .collect(),
+        )
+    })
 }
 fn assets() -> &'static Assets {
     static ASSETS: OnceLock<Assets> = OnceLock::new();
     ASSETS.get_or_init(|| {
-        let mut fonts: Vec<_> = typst_assets::fonts()
-            .flat_map(|f| Font::iter(Bytes::new(f)))
-            .collect();
-        // Only known font assets are readable; document input cannot name files.
+        let mut fonts = latin().fonts.clone();
+        // Fixed, trusted assets only. Never use a path from document markup.
         if let Some(root) = std::env::var_os("LUMEN_HOME") {
             if let Ok(data) =
                 std::fs::read(std::path::Path::new(&root).join("fonts/NotoSansCJKsc-Regular.otf"))
@@ -32,28 +47,67 @@ fn assets() -> &'static Assets {
         }
         #[cfg(windows)]
         if let Some(root) = std::env::var_os("WINDIR") {
-            if let Ok(data) = std::fs::read(std::path::Path::new(&root).join("Fonts/msyh.ttc")) {
-                fonts.extend(Font::iter(Bytes::new(data)));
+            let dir = std::path::Path::new(&root).join("Fonts");
+            for name in ["msyh.ttc", "msyhbd.ttc"] {
+                if let Ok(data) = std::fs::read(dir.join(name)) {
+                    fonts.extend(Font::iter(Bytes::new(data)));
+                }
             }
         }
-        Assets {
-            book: LazyHash::new(FontBook::from_fonts(&fonts)),
-            fonts,
-            library: LazyHash::new(Library::default()),
-        }
+        Assets::new(fonts)
     })
+}
+
+fn preferred_font(name: &str) -> Option<&'static str> {
+    match name {
+        "" | "Cascadia Mono" => None,
+        #[cfg(windows)]
+        "Microsoft YaHei UI" => Some("Microsoft YaHei UI"),
+        #[cfg(windows)]
+        "Microsoft YaHei" => Some("Microsoft YaHei"),
+        _ => lumen_platform::fonts::resolve(name),
+    }
+}
+fn library() -> &'static LazyHash<Library> {
+    static LIBRARY: OnceLock<LazyHash<Library>> = OnceLock::new();
+    LIBRARY.get_or_init(|| LazyHash::new(Library::default()))
+}
+// The compatibility module has its own stable file ID. Typst can reuse its
+// parse and evaluation across unrelated snippets. There is no filesystem loader.
+fn prelude() -> &'static Source {
+    static PRELUDE: OnceLock<Source> = OnceLock::new();
+    PRELUDE.get_or_init(|| {
+        Source::new(
+            FileId::new(None, typst::syntax::VirtualPath::new("lumen-builtins.typ")),
+            include_str!("latex.typ").to_owned(),
+        )
+    })
+}
+pub fn prime_math() {
+    library();
+    latin();
+    prelude();
 }
 struct MathWorld {
     source: Source,
+    base: &'static Assets,
     custom: Option<Arc<Assets>>,
 }
 impl MathWorld {
     fn assets(&self) -> &Assets {
-        self.custom.as_deref().unwrap_or_else(|| assets())
+        self.custom.as_deref().unwrap_or(self.base)
     }
 }
 fn custom_assets(font: Option<&str>) -> Option<Arc<Assets>> {
-    let name = lumen_platform::fonts::resolve(font?)?;
+    let name = preferred_font(font?)?;
+    if assets()
+        .book
+        .select_family(&name.to_lowercase())
+        .next()
+        .is_some()
+    {
+        return None;
+    }
     static CACHE: OnceLock<Mutex<std::collections::BTreeMap<String, Arc<Assets>>>> =
         OnceLock::new();
     let mut cache = CACHE.get_or_init(Mutex::default).lock().ok()?;
@@ -64,11 +118,7 @@ fn custom_assets(font: Option<&str>) -> Option<Arc<Assets>> {
     for bytes in lumen_platform::fonts::bytes(name) {
         fonts.extend(Font::iter(Bytes::new(bytes)));
     }
-    let a = Arc::new(Assets {
-        library: LazyHash::new(Library::default()),
-        book: LazyHash::new(FontBook::from_fonts(&fonts)),
-        fonts,
-    });
+    let a = Arc::new(Assets::new(fonts));
     if cache.len() >= 3 {
         cache.clear();
     }
@@ -77,7 +127,7 @@ fn custom_assets(font: Option<&str>) -> Option<Arc<Assets>> {
 }
 impl World for MathWorld {
     fn library(&self) -> &LazyHash<Library> {
-        &self.assets().library
+        library()
     }
     fn book(&self) -> &LazyHash<FontBook> {
         &self.assets().book
@@ -88,6 +138,8 @@ impl World for MathWorld {
     fn source(&self, id: FileId) -> FileResult<Source> {
         if id == self.main() {
             Ok(self.source.clone())
+        } else if id == prelude().id() {
+            Ok(prelude().clone())
         } else {
             Err(FileError::AccessDenied)
         }
@@ -188,30 +240,70 @@ fn equation_tag(source: &str) -> Result<(String, Option<(String, bool)>), String
 }
 
 fn normalize_commands(source: &str) -> String {
-    // Match complete control words, never substrings or escaped backslashes.
-    // MiTeX 0.2.4 ignores the custom conversion spec after parsing, so normalize
-    // this small set of standard aliases before its unmodified parser.
-    let mut out = String::new();
-    let mut chars = source.chars().peekable();
-    while let Some(c) = chars.next() {
-        out.push(c);
-        if c != '\\' {
-            continue;
-        }
-        let mut command = String::new();
-        while chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
-            command.push(chars.next().unwrap());
-        }
-        if command.is_empty() {
-            if let Some(c) = chars.next() {
+    // Only complete TeX control words. Preserve escaped backslashes and
+    // balanced arguments. Never evaluate arbitrary macros or Typst source.
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    let mut suffixes = Vec::new();
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '{' => {
+                suffixes.push("");
                 out.push(c);
             }
-            continue;
+            '}' => {
+                out.push(c);
+                out.push_str(suffixes.pop().unwrap_or(""));
+            }
+            '\\' => {
+                let n = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
+                let word = &rest[..n];
+                rest = &rest[n..];
+                if word.is_empty() {
+                    out.push(c);
+                    if let Some(symbol) = rest.chars().next() {
+                        out.push(symbol);
+                        rest = &rest[symbol.len_utf8()..];
+                    }
+                    continue;
+                }
+                let arg = rest.trim_start();
+                if matches!(word, "norm" | "abs") && arg.starts_with('{') {
+                    let (open, close) = if word == "norm" {
+                        (r"{\left\lVert{", r"\right\rVert}")
+                    } else {
+                        (r"{\left\lvert{", r"\right\rvert}")
+                    };
+                    out.push_str(open);
+                    suffixes.push(close);
+                    rest = &arg[1..];
+                    continue;
+                }
+                out.push('\\');
+                if matches!(word, "begin" | "end") {
+                    if let Some((env, tail)) = arg.strip_prefix('{').and_then(|s| s.split_once('}'))
+                    {
+                        if matches!(env, "multline" | "multline*" | "gather" | "gather*") {
+                            out.push_str(word);
+                            out.push_str("{gathered}");
+                            rest = tail;
+                            continue;
+                        }
+                    }
+                }
+                out.push_str(match word {
+                    "mathscr" => "mathcal",
+                    "mathbbm" | "mathds" => "mathbb",
+                    "slashed" => "cancel",
+                    "Tr" => "operatorname{Tr}",
+                    "diag" => "operatorname{diag}",
+                    "rank" => "operatorname{rank}",
+                    _ => word,
+                });
+            }
+            _ => out.push(c),
         }
-        out.push_str(match command.as_str() {
-            "mathscr" => "mathcal",
-            _ => &command,
-        });
     }
     out
 }
@@ -226,7 +318,13 @@ pub(crate) fn convert(source: &str) -> Result<String, String> {
         return Err("Math code escape is not supported".into());
     }
     let mut depth = 0i32;
-    for c in source.chars() {
+    let mut chars = source.chars();
+    while let Some(c) = chars.next() {
+        // Escaped delimiters such as \left\{ ... \right. do not open TeX groups.
+        if c == '\\' {
+            chars.next();
+            continue;
+        }
         if c == '{' {
             depth += 1;
         }
@@ -515,7 +613,7 @@ pub fn heading_document(
 
 pub fn text_fonts(font: Option<&str>) -> String {
     let preferred = font
-        .and_then(lumen_platform::fonts::resolve)
+        .and_then(preferred_font)
         .map(|s| format!("{},", serde_json::to_string(s).unwrap()))
         .unwrap_or_default();
     format!("({preferred}\"DejaVu Sans\", \"Noto Sans CJK SC\", \"Microsoft YaHei\")")
@@ -662,16 +760,44 @@ fn rasterize_with_assets(
     rasterize_page(page, scale, baseline)
 }
 
+fn uses_embedded_faces(doc: &str) -> bool {
+    // The builder puts DejaVu first when no installed family was chosen.
+    // No need to open any system collection for those ASCII-only pages.
+    doc.is_ascii()
+        && (!doc.contains("font:")
+            || doc.contains("font: (\"DejaVu Sans\",")
+            || doc.contains("font:(\"DejaVu Sans\","))
+}
+
 /// Compile only documents assembled by the trusted builders above.
 pub fn layout_document(document: String, font: Option<&str>) -> Result<PagedDocument, String> {
-    compile_document(document, custom_assets(font))
+    // The vector helper outlives hundreds of distinct paragraphs. Its LRU
+    // only owns encoded paths, not the Typst compilation graph. Age that
+    // graph by actual layouts, independently of scroll or display frames.
+    thread_local! { static LAYOUTS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
+    LAYOUTS.with(|counter| {
+        if counter.get() == 32 {
+            comemo::evict(2);
+            counter.set(0);
+        }
+        counter.set(counter.get() + 1);
+    });
+    // A plain math page only refers to the embedded math faces. Keep custom
+    // selections for text, CJK annotations and mixed paragraphs.
+    let plain = uses_embedded_faces(&document);
+    compile_document(document, if plain { None } else { custom_assets(font) })
 }
 fn compile_document(
     document: String,
     custom: Option<Arc<Assets>>,
 ) -> Result<PagedDocument, String> {
     let world = MathWorld {
-        source: Source::detached(format!("{}\n{document}", include_str!("latex.typ"))),
+        base: if uses_embedded_faces(&document) {
+            latin()
+        } else {
+            assets()
+        },
+        source: Source::detached(format!("#import \"/lumen-builtins.typ\": *\n{document}")),
         custom,
     };
     let result = typst::compile::<PagedDocument>(&world)
@@ -745,6 +871,29 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+    #[test]
+    fn grouped_physics_commands_and_one_sided_delimiters() {
+        assert_eq!(
+            normalize_commands(r"\abs{\norm{x+y}+\abs{z}}"),
+            r"{\left\lvert{{\left\lVert{x+y}\right\rVert}+{\left\lvert{z}\right\rvert}}\right\rvert}"
+        );
+        assert_eq!(
+            normalize_commands(r"\\norm{x}\normExtra"),
+            r"\\norm{x}\normExtra"
+        );
+        for input in [
+            r"\left\{\frac{x}{2}\right.",
+            r"\bra{\psi}\slashed{p}\ket{\phi}",
+            r"\norm{\frac{x}{y}}^2+\abs{\alpha}",
+            r"\mathop{\mathrm{max}}\limits_{a,b}",
+            r"\begin{multline*} a+b\\ +c=d \end{multline*}",
+        ] {
+            let page = render(input, "#ffffff", false).unwrap_or_else(|e| panic!("{input}: {e}"));
+            assert!(page.width() > 10 && page.height() > 10);
+        }
+        assert!(convert(r"\norm{\frac{a}{b}").is_err());
+        assert!(convert(r"\norm{\input{bad}}").is_err());
     }
     #[test]
     fn latex_extensions_preserve_indices_text_and_reject_code() {

@@ -178,6 +178,9 @@ pub struct Formulas {
     generation: u64,
     worker: Option<Worker>,
     pending: Option<Job>,
+    // A reverse scroll can return to a previous viewport before the worker
+    // evicts its contours. Weak references must never extend their lifetime.
+    recent_vectors: HashMap<String, std::sync::Weak<Visual>>,
     clocks: HashMap<String, u64>,
     tick: Option<Instant>,
 }
@@ -357,6 +360,7 @@ impl Formulas {
     pub fn clear(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.overlays.clear();
+        self.recent_vectors.clear();
         self.pending = None;
     }
     pub fn resize(&mut self) {
@@ -446,7 +450,10 @@ impl Formulas {
         // Reposition already decoded visuals immediately. New/removed assets are
         // handled atomically; ordinary cursor movement never clears a valid raster.
         let [r, g, b] = color(&frame.background).unwrap();
-        let mut ready = Vec::new();
+        let mut ready = Vec::with_capacity(frame.items.len());
+        let mut vector_bytes = 0;
+        let indexed = frame.v == 3 && self.accept_vectors;
+        let existing: HashMap<_, _> = self.overlays.iter().map(|o| (o.key.as_str(), o)).collect();
         for item in &frame.items {
             let source = if item.kind == "image" || frame.v == 3 {
                 &frame.images[item.image.unwrap()]
@@ -459,16 +466,37 @@ impl Formulas {
                 frame.foreground,
                 item.inline && item.height == 1
             );
-            if let Some(old) = self.overlays.iter().find(|o| {
-                o.key == key
-                    && (frame.v == 3
-                        || (o.item.inline == item.inline && o.item.height == item.height))
+            if let Some(old) = existing.get(key.as_str()).copied().filter(|o| {
+                frame.v == 3 || (o.item.inline == item.inline && o.item.height == item.height)
             }) {
+                if indexed {
+                    vector_bytes += old.visual.bytes();
+                }
                 let mut o = old.clone();
                 o.item = item.clone();
                 o.background = crate::raster::Color::from_rgb8(r, g, b);
                 ready.push(o);
+            } else if indexed {
+                if let Some(visual) = self
+                    .recent_vectors
+                    .get(&key)
+                    .and_then(std::sync::Weak::upgrade)
+                {
+                    vector_bytes += visual.bytes();
+                    // Only reuse outlines. Position, clipping and object metadata
+                    // always come from the current, validated editor frame.
+                    ready.push(Overlay {
+                        item: item.clone(),
+                        raster: visual.frames[0].clone(),
+                        background: crate::raster::Color::from_rgb8(r, g, b),
+                        key,
+                        visual,
+                    });
+                }
             }
+        }
+        if vector_bytes > 128 * 1024 * 1024 {
+            ready.clear();
         }
         let complete = ready.len() == frame.items.len();
         self.overlays = ready;
@@ -625,7 +653,9 @@ impl Formulas {
                                 Err(_) => errors += 1,
                             }
                         }
-                        comemo::evict(2);
+                        if frame.v != 3 {
+                            comemo::evict(2);
+                        }
                         if results.send((generation, overlays, errors)).is_err() {
                             break;
                         }
@@ -655,6 +685,20 @@ impl Formulas {
         if let Some(worker) = &self.worker {
             while let Ok((generation, overlays, errors)) = worker.rx.try_recv() {
                 if generation == self.generation {
+                    if self.accept_vectors {
+                        if self.recent_vectors.len() + overlays.len() > 768 {
+                            self.recent_vectors.retain(|_, v| v.strong_count() != 0);
+                            if self.recent_vectors.len() + overlays.len() > 768 {
+                                self.recent_vectors.clear();
+                            }
+                        }
+                        for o in &overlays {
+                            if o.visual.vector.is_some() {
+                                self.recent_vectors
+                                    .insert(o.key.clone(), Arc::downgrade(&o.visual));
+                            }
+                        }
+                    }
                     self.overlays = overlays;
                     self.errors += errors;
                 }
@@ -1104,6 +1148,53 @@ mod tests {
             (3, 1, 6)
         );
         assert_eq!(core.formulas.overlays[0].raster.handle.id(), handle);
+    }
+    #[test]
+    fn reverse_scroll_only_reuses_live_vector_geometry_from_this_session() {
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        let lumen_media::media::CacheWrite::Stored { id, .. } = lumen_media::media::store_vector(
+            dir.path(),
+            "0123456789abcdef",
+            24,
+            18,
+            &[1, 2, 3],
+            None,
+        )
+        .unwrap() else {
+            panic!()
+        };
+        let (tx, rx) = mpsc::channel();
+        let mut f = Formulas {
+            accept_vectors: true,
+            media_dir: Some(dir),
+            on_ready: Some(Arc::new(move || {
+                let _ = tx.send(());
+            })),
+            ..Default::default()
+        };
+        let mut frame = serde_json::json!({"v":3,"owner":"nvim","cols":80,"rows":24,
+            "foreground":"#ffffff","background":"#14181b","images":[id],
+            "items":[{"id":"1:1:32","kind":"math","row":2,"col":1,"width":20,"height":1,"image":0}]});
+        let send = |f: &mut Formulas, frame: &serde_json::Value| {
+            f.receive(STANDARD.encode(frame.to_string()).as_bytes(), 80, 24)
+        };
+        send(&mut f, &frame);
+        rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        f.poll();
+        let handle = f.overlays[0].raster.handle.id();
+        let mut empty = frame.clone();
+        empty["items"] = serde_json::json!([]);
+        send(&mut f, &empty);
+        assert!(f.overlays.is_empty());
+        for row in (0..22).rev() {
+            frame["items"][0]["row"] = row.into();
+            send(&mut f, &frame);
+            assert_eq!(f.overlays[0].item.row, row);
+            assert_eq!(f.overlays[0].raster.handle.id(), handle);
+            send(&mut f, &empty);
+        }
+        f.close_session();
+        assert!(f.recent_vectors.is_empty());
     }
     #[test]
     fn private_cache_v2_only_reads_valid_ids_and_checks_geometry() {

@@ -219,20 +219,24 @@ pulse:start(5,5,vim.schedule_wrap(function()
   if now-started>1600000000 then pulse:stop();pulse:close() end
 end))
 local ui_send=api.nvim_ui_send
-local vector_rows=0
+local vector_rows,pictures=0,0
+local jump,recovered
 api.nvim_ui_send=function(data)
   local now=math.floor((vim.uv.hrtime()-started)/1000)
   local encoded=data:match("^\27%]777;lumen;([%w/=+]+)\7$")
   if encoded then
-    vector_rows=0
+    vector_rows,pictures=0,0
     local frame=vim.json.decode(vim.base64.decode(encoded))
     for _,item in ipairs(frame.items) do
       local asset=item.image and frame.images[item.image+1] or item.source or ""
       if item.kind=="math" and asset:sub(23,24)=="V7" then vector_rows=vector_rows+1 end
-      if item.kind=="image" then cold.image=cold.image or now end
+      if item.kind=="image" then cold.image=cold.image or now;pictures=pictures+1 end
       if item.kind=="math" then cold.math=cold.math or now end
     end
     if cold.math and cold.image then cold.mixed=cold.mixed or now end
+    if jump and not recovered and pictures>0 and vector_rows>0 and vim.fn.line("w0")>=1750 then
+      recovered=now-jump
+    end
   end
   return ui_send(data)
 end
@@ -260,6 +264,7 @@ vim.defer_fn(function()
   stamp()
   api.nvim_create_autocmd('WinScrolled',{buffer=0,callback=stamp})
   vim.keymap.set('n','<F7>',function()
+    jump=math.floor((vim.uv.hrtime()-started)/1000)
     api.nvim_win_set_cursor(0,{1803,0})
     vim.cmd('normal! zt')
   end)
@@ -270,7 +275,7 @@ vim.defer_fn(function()
       return #api.nvim_buf_get_extmarks(0,ns[name],0,-1,{})
     end
     vim.fn.writefile({vim.json.encode({changes=trail,pids=_G.preview_pids,cold=cold,spawns=spawns,lines=api.nvim_buf_line_count(0),slots=marks('lumen.rich'),vectors=vector_rows,
-      rows=marks('lumen.rows'),errors=#vim.diagnostic.get(0,{namespace=ns['lumen.errors']})})},'view.json')
+      pictures=pictures,recoveredUs=recovered,rows=marks('lumen.rows'),errors=#vim.diagnostic.get(0,{namespace=ns['lumen.errors']})})},'view.json')
   end)
   vim.fn.writefile({'ok'},'ready.txt')
 end,900)
@@ -296,15 +301,16 @@ function Measure-Layers($h,$owner,$dir,$bin){
     "show $($timing.show.medianUs) hide $($timing.hide.medianUs) p95 $($timing.hide.p95Us)"
     Save-TestScreen $h $owner "$dir/uncovered.png"
 }
-function Measure-RichScrolling($h,$owner,$dir,$trace,$bin){
+function Measure-RichScrolling($h,$owner,$dir,$trace,$bin,$interval=10000,$forwardOnly=$false){
     Start-Sleep -Milliseconds 3600
     Save-TestScreen $h $owner "$dir/before.png"
     if(!(Test-Path "$dir/ready.txt")){throw "Neovim fixture did not start"}
     $runs=@()
     [void][RuneScroll]::Sweep($h,$owner,-1,36,16000)
     Start-Sleep -Milliseconds 1100
-    # 11 direction reversals with no pause, followed by two settled screenshots.
-    $burst=[RuneScroll]::Sweep($h,$owner,0,288,10000)
+    # Reverse 11 times or sweep straight through unseen pages. Same input count.
+    $direction=if($forwardOnly){-1}else{0}
+    $burst=[RuneScroll]::Sweep($h,$owner,$direction,288,$interval)
     $continuous=@{sent=$burst[0];seen=$burst[1];colors=$burst[2]}
     foreach($step in 0..1){
         $direction=if($step%2){1}else{-1}
@@ -332,12 +338,18 @@ function Measure-RichScrolling($h,$owner,$dir,$trace,$bin){
     $workers=@($far.spawns | ForEach-Object {$_[2]}) + @($far.pids)
     $live=@($workers | ForEach-Object {if($_){Get-Process -Id $_ -ErrorAction SilentlyContinue |Where-Object {$_.ProcessName -eq "lumen-preview"}}})
     $data=@{exeSha256=(Get-FileHash $bin).Hash;up=$up;down=$down;passes=$runs;continuous=$continuous;editor=$view;farLine=$far.changes[-1][1];farSlots=$far.slots;farVectors=$far.vectors;farErrors=$far.errors;liveWorkers=$live.Count;workers=$workers.Count}
+    $data.intervalUs=$interval
+    $data.forwardOnly=$forwardOnly
+    $data.farPictures=$far.pictures
+    $data.recoveredUs=$far.recoveredUs
     $data|ConvertTo-Json -Depth 8|Set-Content "$dir/rich.json"
     $vectorMode=(Test-Path (Join-Path (Split-Path $bin) 'third-party/rune-lcode.json')) -and !$env:LUMEN_RASTER_ONLY
     if($vectorMode){
         if(!$data.farVectors -or !$view.vectors){throw 'Missing visible Typst vectors'}
+        if(!$data.farPictures -or !$data.recoveredUs){throw 'Missing picture or no mixed frame after the far jump'}
     }elseif(!$data.farSlots -or !$view.slots){throw 'Missing inline math anchors'}
     if($data.farLine -lt 1750 -or $data.farErrors -or $data.liveWorkers){throw 'Far navigation or process cleanup failed'}
     "up $up down $down visible $($runs.seen.Count) changes $($view.changes.Count) marks $($view.slots) rows $($view.rows) errors $($view.errors)"
-    if($up -ne 168 -or $down -ne 204 -or !$view.cold.mixed -or $view.lines -ne 2402 -or !$view.rows -or $view.errors -ne 0 -or $burst[1].Count -lt 10 -or @($runs|Where-Object {$_.seen.Count -lt 1}).Count){throw 'Missing wheel reports, preview content or onscreen changes'}
+    $expectedUp=if($forwardOnly){24}else{168}
+    if($up -ne $expectedUp -or $down -ne (372-$expectedUp) -or !$view.cold.mixed -or $view.lines -ne 2402 -or !$view.rows -or $view.errors -ne 0 -or $burst[1].Count -lt 10 -or @($runs|Where-Object {$_.seen.Count -lt 1}).Count){throw 'Missing wheel reports, preview content or onscreen changes'}
 }

@@ -242,7 +242,7 @@ impl Probe {
                 self.next();
             }
             86 if d.join("large.png").exists() => {
-                t.send(b"\x1b:edit fixture.tex\r".to_vec());
+                t.send(b"\x1b:set clipboard=\r:edit fixture.tex\r".to_vec());
                 s.zoom(0);
                 self.stage = 99;
                 self.next();

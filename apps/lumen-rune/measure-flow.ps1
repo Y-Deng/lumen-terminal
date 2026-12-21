@@ -4,7 +4,8 @@ param([Parameter(Mandatory)][string]$Exe,[Parameter(Mandatory)][string]$Results,
       [string]$Runtime,[ValidateRange(8,96)][int]$Count=60,[switch]$Dense,
       [ValidateSet(1,3)][int]$NvimLines=3,[switch]$Burst,
       [ValidateRange(1,31)][int]$Passes=1,[switch]$LegacyTripleWheel,[switch]$UnderPointer,
-      [switch]$Cross,[switch]$Rich,[switch]$Floating,[switch]$MixedDpi)
+      [switch]$Cross,[switch]$Rich,[switch]$Floating,[switch]$MixedDpi,
+      [ValidateRange(3000,20000)][int]$RichIntervalUs=10000,[switch]$Forward)
 $ErrorActionPreference='Stop'
 if ($Count%2 -or !($Passes%2) -or ($Burst -and $Passes -ne 1)){
     throw 'Use an even Count, odd Passes, and just one pass for Burst'
@@ -215,7 +216,7 @@ try {
     Start-Sleep -Milliseconds 2000
     if($Cross -or $Rich){
         if($Floating){Measure-Layers $h $proc.Id $d $Exe}
-        elseif($Rich){Measure-RichScrolling $h $proc.Id $d $t.FullName $Exe}
+        elseif($Rich){Measure-RichScrolling $h $proc.Id $d $t.FullName $Exe $RichIntervalUs $Forward.IsPresent}
         else{Measure-Monitors $h $proc.Id $d $t.FullName $Exe}
         return
     }

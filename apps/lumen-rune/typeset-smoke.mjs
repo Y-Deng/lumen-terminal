@@ -17,12 +17,15 @@ const tex=String.raw`\section{Observables}
 正文中保留 $D_q(z)$ 和 $\frac{z_1-z_2}{z_1+z_2}$ 的 LaTeX 写法。
 
 \begin{equation}
-\int_0^1 x^2\,dx=\frac{1}{3}\tag{7}
+\begin{aligned}
+\bra{\psi}\slashed{p}\ket{\phi} &= \Tr\left[\gamma^\mu \rho\right]p_\mu\\
+\norm{\psi}^2 &= \abs{\braket{\psi|\phi}}^2
+\end{aligned}\tag{7}
 \end{equation}
 
 \begin{tabular}{lc}
 Name & Value \\
-Mass & $m^2$ \\
+Mass & $\norm{\bm{p}}^2+m^2$ \\
 \end{tabular}
 `
 await writeFile(join(evidence,'fixture.tex'),tex);
@@ -32,7 +35,7 @@ await writeFile(reply,String.raw`# Typst · 矢量排版  $E=mc^2$
 行内公式 $f_b=c_b+a_b\ell+b_b S+d_b X$，分式 $\frac{a+b}{1+z^2}$ 与正文共享基线。
 
 $$
-\int_0^1 z^{n-1}D_q(z)\,\mathrm{d}z=\sum_{k=1}^{N}\frac{a_k}{n+k}
+\bra{\psi}\slashed{p}\ket{\phi} = \sum_{k=1}^{N}\frac{a_k}{n+k}\quad\norm{\psi}=1
 $$
 
 | Channel | Observable | Value |
@@ -42,7 +45,7 @@ $$
 
 正文结束。`);
 const provider=spawn(process.execPath,[fileURLToPath(new URL('../../tests/opencode/provider.mjs',import.meta.url)),'0',join(service,'provider.jsonl'),reply],{windowsHide:true,stdio:['ignore','pipe','pipe']});
-let app;
+let app,visibility;
 try {
   const port=await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(Error('Provider startup timed out')),10000);
@@ -58,10 +61,19 @@ try {
   if(host)env.LUMEN_RUNE_LEGACY_PROBE="1";
   const original=(await readFile(reply)).toString();
   app=spawn(exe,['--runtime-dir',runtime,'--test-session','--cwd',evidence,'--probe'],{cwd:evidence,stdio:['ignore','inherit','inherit'],env});
+  // Keep the same test surface drawable when a static scene has no damage.
+  // Only this test child is targeted. No focus or display-setting changes.
+  if(process.platform==='win32'){
+    visibility=spawn('pwsh',['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',
+      fileURLToPath(new URL('./probe-visible.ps1',import.meta.url)),String(app.pid)],
+      {windowsHide:true,stdio:['ignore','ignore','inherit']})
+  }
   const timeout=setTimeout(()=>app.kill(),95000);
   let status;
   try{ [status]=await once(app,'exit'); }finally{clearTimeout(timeout)}
   if(status!==0)throw Error('GUI probe failed '+status);
+  const failure=await readFile(join(evidence,'failure.txt'),'utf8').catch(()=>null)
+  if(failure)throw Error(failure.split('\n')[0])
   if((await readFile(reply)).toString()!==original)throw Error('Source changed');
   if(await readFile(join(evidence,'fixture.tex'),'utf8')!==tex)throw Error('TeX source changed');
   console.log(await readFile(join(evidence,'returned.txt'),'utf8'));
@@ -71,6 +83,6 @@ try {
   if(!events.some(e=>e.event==='complete'))throw Error("Fixture did not complete");
   const c=JSON.parse(await readFile(join(evidence,'latex-layout.json')));
   console.log({a,b,c});
-  if(!env.LUMEN_RASTER_ONLY && !host && (a.vectors<5 || b.regions<4 || b.markers<10 || c.vectors<2))
+  if(!env.LUMEN_RASTER_ONLY && !host && (a.vectors<5 || b.regions<4 || b.markers<10 || c.vectors<3))
     throw Error('Expected native vectors in both scenes');
-} finally {provider.kill()}
+} finally {visibility?.kill();provider.kill()}

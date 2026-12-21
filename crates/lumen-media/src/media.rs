@@ -205,6 +205,33 @@ fn write_bounded(
 
 const VEC_MAGIC: &[u8; 8] = b"LUMENV01";
 const MAX_VECTOR: usize = 2 * 1024 * 1024;
+pub struct VectorAsset<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub data: &'a [u8],
+}
+
+impl VectorAsset<'_> {
+    fn bytes(&self) -> Result<u64, String> {
+        if self.data.is_empty()
+            || self.data.len() > MAX_VECTOR
+            || !(1..=8192).contains(&self.width)
+            || !(1..=4096).contains(&self.height)
+        {
+            return Err("Vector asset limit".into());
+        }
+        Ok(16 + self.data.len() as u64)
+    }
+    fn write(&self, file: &mut std::fs::File) -> std::io::Result<()> {
+        let mut header = [0; 16];
+        header[..8].copy_from_slice(VEC_MAGIC);
+        header[8..12].copy_from_slice(&self.width.to_le_bytes());
+        header[12..].copy_from_slice(&self.height.to_le_bytes());
+        file.write_all(&header)?;
+        file.write_all(self.data)
+    }
+}
+
 pub fn store_vector(
     root: &Path,
     owner: &str,
@@ -216,29 +243,75 @@ pub fn store_vector(
     if name.is_some_and(|n| !is_vector(n) || !n.starts_with("asset-0000000000000000V7")) {
         return Err("Invalid block id".into());
     }
-    if owner.len() != 16
-        || !owner.bytes().all(|c| c.is_ascii_hexdigit())
-        || data.is_empty()
-        || data.len() > MAX_VECTOR
-        || !(1..=8192).contains(&w)
-        || !(1..=4096).contains(&h)
-    {
-        return Err("Vector asset limit".into());
-    }
+    let asset = VectorAsset {
+        width: w,
+        height: h,
+        data,
+    };
     let limit = cache_limit(std::env::var("LUMEN_PREVIEW_CACHE_MIB").ok().as_deref());
     write_asset(
         root,
-        &format!("asset-{owner}V7"),
+        &vector_prefix(owner)?,
         limit,
-        16 + data.len() as u64,
+        asset.bytes()?,
         name,
-        |file| {
-            file.write_all(VEC_MAGIC)?;
-            file.write_all(&w.to_le_bytes())?;
-            file.write_all(&h.to_le_bytes())?;
-            file.write_all(data)
-        },
+        |file| asset.write(file),
     )
+}
+
+fn vector_prefix(owner: &str) -> Result<String, String> {
+    if owner.len() != 16 || !owner.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Invalid cache owner".into());
+    }
+    Ok(format!("asset-{owner}V7"))
+}
+
+/// Reserve each private filename before measuring shared disk usage. One
+/// directory pass per batch. Other writers can already see our reservations.
+/// Each result has an independent lifetime, including refusals and partial IO.
+pub fn store_vectors(
+    root: &Path,
+    owner: &str,
+    items: &[VectorAsset<'_>],
+) -> Result<Vec<Result<CacheWrite, String>>, String> {
+    let limit = cache_limit(std::env::var("LUMEN_PREVIEW_CACHE_MIB").ok().as_deref());
+    vector_batch(root, owner, items, limit)
+}
+fn vector_batch(
+    root: &Path,
+    owner: &str,
+    items: &[VectorAsset<'_>],
+    limit: u64,
+) -> Result<Vec<Result<CacheWrite, String>>, String> {
+    if items.len() > 64 {
+        return Err("Vector batch size".into());
+    }
+    let prefix = vector_prefix(owner)?;
+    let mut names = std::collections::HashSet::with_capacity(items.len());
+    let files: Vec<Result<_, String>> = items
+        .iter()
+        .map(|item| {
+            let bytes = item.bytes()?;
+            let file = reserve(root, &prefix, bytes)?;
+            names.insert(file.path().file_name().unwrap().to_owned());
+            Ok((file, bytes))
+        })
+        .collect();
+    let mut used = usage(root, |name| names.contains(name))?;
+    Ok(files
+        .into_iter()
+        .zip(items)
+        .map(|(entry, item)| {
+            let (file, bytes) = entry?;
+            let result = publish(root, file, used, limit, bytes, None, |file| {
+                item.write(file)
+            })?;
+            if matches!(result, CacheWrite::Stored { .. }) {
+                used = used.saturating_add(bytes);
+            }
+            Ok(result)
+        })
+        .collect())
 }
 pub fn is_vector(id: &str) -> bool {
     valid_id(id) && id.get(22..24) == Some("V7")
@@ -282,20 +355,26 @@ fn write_asset(
             deficit: bytes - limit,
         });
     }
-    let mut file = tempfile::Builder::new()
+    let file = reserve(root, prefix, bytes)?;
+    let used = usage(root, |name| Some(name) == file.path().file_name())?;
+    publish(root, file, used, limit, bytes, name, write)
+}
+
+fn reserve(root: &Path, prefix: &str, bytes: u64) -> Result<tempfile::NamedTempFile, String> {
+    let file = tempfile::Builder::new()
         .prefix(prefix)
         .suffix(".lmp")
         .tempfile_in(root)
         .map_err(error)?;
-    // Reserve our exact length before counting concurrent image and math writes.
-    // The ID is not published until all pixels are written. Drop rolls back a refusal.
     file.as_file().set_len(bytes).map_err(error)?;
-    let mut size = bytes;
+    Ok(file)
+}
+fn usage(root: &Path, skip: impl Fn(&std::ffi::OsStr) -> bool) -> Result<u64, String> {
+    let mut size = 0u64;
     for e in std::fs::read_dir(root).map_err(error)? {
         let e = e.map_err(error)?;
-        if e.file_name().to_string_lossy().ends_with(".lmp")
-            && Some(e.file_name().as_os_str()) != file.path().file_name()
-        {
+        let name = e.file_name();
+        if name.to_string_lossy().ends_with(".lmp") && !skip(&name) {
             match e.metadata() {
                 Ok(meta) => size = size.saturating_add(meta.len()),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
@@ -303,6 +382,18 @@ fn write_asset(
             }
         }
     }
+    Ok(size)
+}
+fn publish(
+    root: &Path,
+    mut file: tempfile::NamedTempFile,
+    used: u64,
+    limit: u64,
+    bytes: u64,
+    name: Option<&str>,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<CacheWrite, String> {
+    let size = used.saturating_add(bytes);
     if size > limit {
         return Ok(CacheWrite::Full {
             required: bytes,
@@ -514,6 +605,44 @@ fn gif_plays(bytes: &[u8]) -> u32 {
 mod disk_budget_tests {
     use super::*;
 
+    #[test]
+    fn vector_batch_preserves_partial_success_budget_and_cleanup() {
+        let asset = |size| VectorAsset {
+            width: 4,
+            height: 2,
+            data: &[42; 32][..size],
+        };
+        for limit in 16..100 {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            std::fs::write(root.join("other.lmp"), [0; 12]).unwrap();
+            let batch = [asset(5), asset(0), asset(30), asset(2)];
+            let results = vector_batch(root, "0123456789abcdef", &batch, limit).unwrap();
+            let mut used = 12;
+            let mut files = 1;
+            for (item, result) in batch.iter().zip(results) {
+                if item.data.is_empty() {
+                    assert!(result.is_err());
+                    continue;
+                }
+                let required = item.data.len() as u64 + 16;
+                match result.unwrap() {
+                    CacheWrite::Stored { id, bytes } => {
+                        assert!(used + required <= limit);
+                        assert_eq!(bytes, required);
+                        assert_eq!(read_vector(root, &id).unwrap().2, item.data);
+                        used += required;
+                        files += 1;
+                    }
+                    CacheWrite::Full { required, deficit } => {
+                        assert_eq!(deficit, used + required - limit)
+                    }
+                }
+            }
+            assert_eq!(std::fs::read_dir(root).unwrap().count(), files);
+            assert_eq!(usage(root, |_| false).unwrap(), used);
+        }
+    }
     #[test]
     fn limits_are_bounded_and_invalid_settings_revert_to_default() {
         for value in [

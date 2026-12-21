@@ -8,9 +8,15 @@ const [a,b,out]=process.argv.slice(2).map(p=>resolve(p))
 if(!out) throw Error('Usage: node measure-typeset.mjs BEFORE AFTER NEW-DIRECTORY')
 await mkdir(out)
 const batch=[{"format":"math","source":"\\frac{a+b}{c}","compact":true,"foreground":"#ffffff"},{"format":"math","source":"\\int_0^1 x^2\\,dx = \\frac{1}{3}\\tag{1}","compact":false,"foreground":"#ffffff"},{"format":"table","source":"{\"align\":[\"l\",\"c\"],\"rows\":[[\"Name\",\"Value\"],[\"Mass\",\"$\\\\frac{a}{b}$\"]]}","compact":false,"foreground":"#ffffff"},{"format":"heading","source":"{\"level\":1,\"text\":\"Energy $E=mc^2$\"}","compact":false,"foreground":"#ffffff"}]
+// Use --cjk to measure Rune's default Windows selection and Chinese shaping.
+if(process.argv.includes('--cjk')){
+  for(const r of batch)r.font="Microsoft YaHei UI"
+  batch[3].source=batch[3].source.replace("Energy","能量 Energy")
+  batch[2].source=batch[2].source.replace("Name","名称")
+}
 const summary=xs=>{
   const s=[...xs].sort((a,b)=>a-b)
-  return {n:s.length,medianMs:+s[Math.floor(s.length/2)].toFixed(3),p95Ms:+s[Math.ceil(s.length*.95)-1].toFixed(3)}
+  return {n:s.length,medianMs:+((s[Math.floor(s.length/2)]+s[Math.floor((s.length-1)/2)])/2).toFixed(3),p95Ms:+s[Math.ceil(s.length*.95)-1].toFixed(3)}
 }
 const data={before:[],after:[]}
 // Change all four inputs to measure new material as well as repeated views.
@@ -42,7 +48,7 @@ async function run(dir,group,round) {
       const took=performance.now()-start
       if(result.done)throw Error("Missing output")
       const rows=JSON.parse(result.value).results
-      if(rows?.length!==batch.length || rows.some(r=>!r.id || !r.bytes || !!r.vector!==(group==="after")))throw Error(result.value)
+      if(rows?.length!==batch.length || rows.some(r=>!r.id || !r.bytes || !r.vector))throw Error(result.value)
       if(!i){
         first=+took.toFixed(3)
         sizes=rows.map(r=>r.bytes)
@@ -52,7 +58,7 @@ async function run(dir,group,round) {
   if((await exit)[0]!==0)throw Error("Worker failed")
   data[group].push({firstMs:first,sizes,times,fresh})
 }
-for(let r=0;r<4;r++) {
+for(let r=0;r<6;r++) {
   const pair=[[a,"before"],[b,"after"]]
   for(const [dir,group] of r%2?pair.reverse():pair) await run(dir,group,r)
 }

@@ -372,21 +372,19 @@ thread_local! {static RECENT: std::cell::RefCell<Entries>=Default::default();}
 fn cost((doc, font, _, _): &Key, e: &Encoded) -> usize {
     doc.capacity() + font.as_ref().map_or(0, String::capacity) + e.data.capacity() + 128
 }
-fn publish(
-    root: &Path,
-    owner: &str,
+fn prepare(
     doc: String,
     font: Option<&str>,
     tight: bool,
-    ticket: Option<&str>,
-) -> Result<Value, String> {
-    let key = (doc, font.map(str::to_owned), tight, ticket.is_some());
+    reply: bool,
+) -> Result<std::rc::Rc<Encoded>, String> {
+    let key = (doc, font.map(str::to_owned), tight, reply);
     let cached = RECENT.with(|cache| cache.borrow_mut().get_refresh(&key).cloned());
     let encoded = if let Some(hit) = cached {
         hit
     } else {
         let mut page = compose(key.0.clone(), font, tight)?;
-        if ticket.is_some() {
+        if reply {
             page.origin[1] -= 2.;
             page.height += 4;
         }
@@ -411,9 +409,11 @@ fn publish(
         });
         entry
     };
+    Ok(encoded)
+}
+fn response(encoded: &Encoded, write: media::CacheWrite) -> Result<Value, String> {
     let (width, height) = (encoded.width, encoded.height);
-    let name = ticket.map(ticket_name).transpose()?;
-    match media::store_vector(root, owner, width, height, &encoded.data, name.as_deref())? {
+    match write {
         media::CacheWrite::Full { required, deficit } => Ok(
             json!({"error":"Vector cache budget reached","cache_required":required,"cache_deficit":deficit}),
         ),
@@ -432,18 +432,25 @@ pub fn reply(root: &Path, line: &[u8]) -> Result<Value, String> {
     let request: rich::Request = serde_json::from_slice(line).map_err(|e| e.to_string())?;
     let value: Value = serde_json::from_slice(line).map_err(|e| e.to_string())?;
     let ticket = value["ticket"].as_str().ok_or("Missing block ID")?;
-    ticket_name(ticket)?;
-    publish(
-        root,
-        "0000000000000000",
+    let name = ticket_name(ticket)?;
+    let page = prepare(
         rich::build_document(&request, true)?,
         value["font"].as_str(),
         false,
-        Some(ticket),
-    )
+        true,
+    )?;
+    let write = media::store_vector(
+        root,
+        "0000000000000000",
+        page.width,
+        page.height,
+        &page.data,
+        Some(&name),
+    )?;
+    response(&page, write)
 }
 
-fn nvim_item(root: &Path, owner: &str, r: &Value) -> Result<Value, String> {
+fn nvim_item(r: &Value) -> Result<std::rc::Rc<Encoded>, String> {
     let source = r["source"].as_str().ok_or("Missing source")?;
     let fg = r["foreground"].as_str().ok_or("Missing color")?;
     let font = r["font"].as_str();
@@ -463,7 +470,7 @@ fn nvim_item(root: &Path, owner: &str, r: &Value) -> Result<Value, String> {
         }
         _ => return Err("Unknown vector format".into()),
     };
-    publish(root, owner, doc, font, format == "math", None)
+    prepare(doc, font, format == "math", false)
 }
 pub fn nvim(root: &Path, line: &[u8]) -> Result<Value, String> {
     let owner = std::env::var("LUMEN_MATH_OWNER").unwrap_or_default();
@@ -474,25 +481,66 @@ pub fn nvim(root: &Path, line: &[u8]) -> Result<Value, String> {
     if requests.is_empty() || requests.len() > 64 {
         return Err("Preview batch size".into());
     }
-    let results: Vec<Value> = requests
-        .into_iter()
-        .map(|r| {
-            match nvim_item(root, &owner, &r) {
-                Ok(value) => value,
-                Err(e) if r["format"] == "paragraph" => json!({"error":e}),
-                Err(_) => {
-                    // Unsupported paints, embedded bitmap glyphs and oversized outlines
-                    // go through the existing bounded rasterizer, one item at a time.
-                    let batch = serde_json::to_vec(&[r]).unwrap();
-                    match lumen_media::preview::render_math(root, &batch) {
-                        Ok(mut v) => v["results"][0].take(),
-                        Err(e) => json!({"error":e}),
-                    }
+    let mut results = vec![Value::Null; requests.len()];
+    let mut pending = vec![];
+    let mut bytes = 0;
+    for (index, r) in requests.into_iter().enumerate() {
+        match nvim_item(&r) {
+            Ok(page) => {
+                bytes += page.data.len();
+                pending.push((index, page));
+                if bytes >= 8 * 1024 * 1024 {
+                    flush_vectors(root, &owner, &mut pending, &mut results);
+                    bytes = 0;
                 }
             }
+            Err(e) if r["format"] == "paragraph" => results[index] = json!({"error":e}),
+            Err(_) => {
+                // Unsupported paints and oversized outlines still get an
+                // independent bounded raster fallback, never a batch failure.
+                let batch = serde_json::to_vec(&[r]).unwrap();
+                results[index] = match lumen_media::preview::render_math(root, &batch) {
+                    Ok(mut v) => v["results"][0].take(),
+                    Err(e) => json!({"error":e}),
+                }
+            }
+        }
+    }
+    flush_vectors(root, &owner, &mut pending, &mut results);
+    Ok(json!({"results":results}))
+}
+
+fn flush_vectors(
+    root: &Path,
+    owner: &str,
+    pending: &mut Vec<(usize, std::rc::Rc<Encoded>)>,
+    results: &mut [Value],
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let assets: Vec<_> = pending
+        .iter()
+        .map(|(_, e)| media::VectorAsset {
+            width: e.width,
+            height: e.height,
+            data: &e.data,
         })
         .collect();
-    Ok(json!({"results":results}))
+    match media::store_vectors(root, owner, &assets) {
+        Ok(writes) => {
+            for ((index, e), write) in pending.drain(..).zip(writes) {
+                results[index] = write
+                    .and_then(|w| response(&e, w))
+                    .unwrap_or_else(|err| json!({"error":err}));
+            }
+        }
+        Err(e) => {
+            for (index, _) in pending.drain(..) {
+                results[index] = json!({"error":e});
+            }
+        }
+    }
 }
 
 #[cfg(test)]

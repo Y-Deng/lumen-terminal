@@ -27,6 +27,10 @@ fn main() -> Result<(), String> {
             }
         }
     });
+    // Overlap the fixed part of layout startup with Neovim plugin loading.
+    if mode == 1 {
+        lumen_media::math::prime_math();
+    }
     let mut input = io::stdin().lock();
     let mut line = Vec::new();
     let mut out = io::stdout().lock();
