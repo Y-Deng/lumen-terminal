@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ime;
+mod paths;
 mod preferences;
 mod probe;
 #[cfg(test)]

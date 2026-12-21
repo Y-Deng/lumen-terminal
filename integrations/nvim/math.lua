@@ -4,6 +4,7 @@ local M = { generation = 0 }
 local run, warm, prime = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,"S").source:sub(2)),"worker.lua"))
 local display = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)), 'metrics.lua'))
 local cache, worker, epoch, callback = {}, nil, 0, nil
+local resetting=false
 local visible, nearby, tick, count, bytes = {}, {}, 0, 0, 0
 local MiB = 1024 * 1024
 local next_slot = 0
@@ -75,6 +76,8 @@ function M.reclaim(required, slots)
 end
 
 function M.prepare(requests, changed, near, cached_only)
+  -- vim.wait() in reset() may dispatch a pending scroll or font refresh.
+  if resetting then return end
   callback, nearby = changed, near or {}
   -- A worker may span several scrolls. Its completion must honor the newest
   -- combined viewport, including other splits, even if it started elsewhere.
@@ -213,6 +216,8 @@ function M.text(anchor, cols)
   return table.concat(cells)
 end
 function M.reset()
+  if resetting then return end
+  resetting=true
   epoch = epoch+1
   if worker then worker:kill(9); worker:wait(1000); worker = nil end
   for _, entry in pairs(cache) do unlink(entry) end
@@ -228,6 +233,7 @@ function M.reset()
     end
   end
   cache, visible, nearby, count, bytes = {}, {}, {}, 0, 0
+  resetting=false
   M.generation = M.generation+1
 end
 return M

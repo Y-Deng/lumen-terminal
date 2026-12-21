@@ -43,6 +43,7 @@ pub struct Surface {
     revision: u64,
     visible: Vec<usize>,
     pixels: RasterCache,
+    pub vectors: crate::paths::Cache,
     scale: f32,
     font: Option<&'static str>,
     // A pane whose content is unchanged can reuse the entire immutable element.
@@ -137,6 +138,7 @@ fn shape(
         if c.flags
             .intersects(Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
             || hidden
+            || (core.presentation.capture_keys && crate::paths::marker(c).is_some())
         {
             line.push(' ');
         } else if c.c.is_ascii() && c.zerowidth().is_none() {
@@ -406,6 +408,7 @@ impl RasterCache {
 }
 
 struct Layer {
+    vector: Option<(std::sync::Arc<[u8]>, u32)>,
     clip: Rect,
     bounds: Rect,
     bg: Option<Ink>,
@@ -579,6 +582,7 @@ impl Surface {
                         clip: c,
                         bg: None,
                         image: im.handle.clone(),
+                        vector: None,
                         bounds: Rect {
                             x: x - sx as f32 * fit,
                             y: y - sy as f32 * fit,
@@ -601,6 +605,10 @@ impl Surface {
                                 bounds: g.image,
                                 bg: Some(p.overlay.background),
                                 image: p.overlay.raster.handle.clone(),
+                                vector: p
+                                    .overlay
+                                    .vector()
+                                    .map(|v| (v.clone(), p.overlay.raster.width)),
                             },
                         ));
                     }
@@ -615,7 +623,11 @@ impl Surface {
                 .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
         {
             self.pixels = RasterCache::default();
+            if !core.presentation.capture_keys {
+                self.vectors = Default::default();
+            }
         }
+        self.vectors.preview_count = 0;
         let mut glyphs = Some(text);
         for (z, layer) in layers {
             if z >= 0
@@ -623,8 +635,18 @@ impl Surface {
             {
                 panel = panel.child(text);
             }
-            let img = self.pixels.get(&layer.image);
             let (a, b) = (layer.clip, layer.bounds);
+            let content = if let Some((data, width)) = layer.vector {
+                let Some(item) =
+                    self.vectors
+                        .preview(layer.image.id(), b.width * scale / width as f32, &data)
+                else {
+                    continue;
+                };
+                item
+            } else {
+                el().pixels(&self.pixels.get(&layer.image))
+            };
             let mut crop = el()
                 .absolute(a.x * scale, a.y * scale)
                 .size(a.width * scale, a.height * scale)
@@ -634,7 +656,7 @@ impl Surface {
             }
             panel = panel.child(
                 crop.child(
-                    el().pixels(&img)
+                    content
                         .absolute((b.x - a.x) * scale, (b.y - a.y) * scale)
                         .size(b.width * scale, b.height * scale),
                 ),
@@ -642,6 +664,9 @@ impl Surface {
         }
         if let Some(text) = glyphs {
             panel = panel.child(text);
+        }
+        if offset == 0 {
+            panel = self.vectors.replies(core, scale, panel);
         }
         if show {
             let color = Color::srgb(0xffd572);

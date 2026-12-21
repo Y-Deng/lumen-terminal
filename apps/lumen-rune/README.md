@@ -1,6 +1,16 @@
-# Lumen Rune 0.1.0-alpha.6 · Windows x64
+# Lumen Rune 0.1.0-alpha.7 · Windows x64
 
 解压整个目录，双击 **Lumen-Rune.exe** 即可进入 PowerShell。可与 Iced 和旧版 Rune 并存。请保留同目录中的运行文件。
+
+## 体验 Typst 排版
+
+在 PowerShell 中输入 `nvim sample.md`，把光标移到空白行。也可以直接打开自己的 Markdown 或 TeX 文件。沿用 `$...$`、`\(...\)`、`$$...$$` 和常见的 LaTeX 公式环境，不需要安装 Typst，也不需要把文稿转换为 .typ。
+
+- Neovim 在非编辑行上把普通段落与行内公式一起排版。移回该行后，正文恢复可编辑的终端文字，光标进入公式时显示其源码。标题、独立公式、Markdown 表格和支持的 LaTeX tabular 在原位置显示。用 `:LumenProse` 切换当前文件的整段排版，用 `:LumenToggle` 切换全部预览，`:LumenErrors` 可查看预览诊断。
+- 输入 `lcode`，仍在当前窗格使用 OpenCode 的输入框、命令面板与快捷键。正文、标题、常见行内和独立公式、表格在回复原位置排版。流式生成或改变宽度时先保留可见内容，再替换为已完成的排版。不要在回复中直接输入 Typst 脚本。
+- 用 Ctrl + 加号、减号调整缩放，Ctrl + 0 复原。Ctrl + 逗号打开设置，选择中文字体。文件内容和终端字号设置相互独立。
+- 编辑与预览的换行可能不同。多窗格显示同一个文件时，段落宽度按较窄的可见窗口计算。很长或过宽的段落、代码、交互链接、列表、复杂 TeX 命令保留原来的显示。图片仍按图片显示。当前不支持任意宏包或完整的 TeX 文档编译。
+- 若需临时回到旧的预览路径，可在此窗口执行 `$env:LUMEN_RASTER_ONLY='1'`，再启动新的 nvim 或 lcode。执行 `Remove-Item Env:LUMEN_RASTER_ONLY` 后再启动即可恢复。每个窗口独立，旧版程序可继续从原目录启动。
 
 ## 中文输入
 
@@ -64,7 +74,7 @@ Windows 下设置和布局分别保存在 %LOCALAPPDATA%\LumenRune\display.json 
 
 ## 适用范围
 
-实验前端沿用 Lumen 的 ConPTY、终端解析、布局模型、Neovim 插件与富媒体数据。Rune 绘制终端和界面，Rune Kit 负责只读阅读器。Neovim 内的公式沿用原有渲染引擎。
+实验前端沿用 Lumen 的 ConPTY、终端解析、布局模型与富媒体协议。Rune 绘制终端和界面，Rune Kit 负责只读阅读器。Neovim 和 Lcode 共用独立的 Typst 0.14.2 排版进程实现。受限的 LaTeX 转换器生成排版内容，进程输出带位置、颜色和基线的曲线路径。Rune 在当前缩放下绘制字形、公式和表格线。普通 Shell、代码和输入框仍按终端网格渲染。超出支持范围的图形会保留原文或回退到位图。
 
 Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 Lcode 双向跳转尚未移植。alpha.5 已在两块 100% 缩放的屏幕间验证滚动，另做了混合 DPI 模拟。物理混合 DPI、OpenCode 登录和复杂动画尚未完整验证。日常工作请先保留 Iced。实测数据与验证范围见随包的《性能与显示对比》。
 
@@ -83,7 +93,13 @@ $app='apps/lumen-rune'
 $iced=(Resolve-Path '../Lumen-Iced-0.9.0-dev.22-windows-x64').Path
 $dest='../Rune-local'
 $exe="$app/target/release/lumen-rune.exe"
-node "$app/stage.mjs" $iced $exe $dest
+# 按 integrations/opencode/BUILD.md 准备固定提交及适配层的独立源码树，使用 Bun 1.4.4
+$oc=(Resolve-Path '../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114').Path
+node "$app/build-lcode.mjs" $oc lumen-rune-local
+$cli="$oc/packages/cli/lumen-rune-local/cli-windows-x64/bin/opencode.exe"
+node "$app/stage.mjs" $iced $exe $dest $cli
+node "$app/typeset-smoke.mjs" $dest '../rune-typst-gui'
+node "$app/measure-typeset.mjs" '../Lumen-Rune-0.1.0-alpha.6-windows-x64' $dest '../rune-typeset-measurements'
 & "$app/measure-ime.ps1" -RuneDir $dest -Results '../rune-ime-check'
 & "$app/benchmark.ps1" -RuneDir $dest -IcedDir $iced -Results '../rune-new-run' -KeepVisible
 & "$app/measure-input.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-input-run'
@@ -98,6 +114,7 @@ node "$app/summarize-flow.mjs" ../rune-rich/rich.json
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-mixed' -Dense -MixedDpi -UnderPointer
 $env:LUMEN_HOME=(Resolve-Path $dest).Path
 & "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l tests/neovim/nvim_rune_worker.lua
+& "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l tests/neovim/nvim_rune_typeset.lua
 & "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l tests/neovim/nvim_rune_sources.lua
 cargo test --release --locked --manifest-path "$app/Cargo.toml" -- --include-ignored --nocapture
 ~~~

@@ -296,7 +296,7 @@ pub fn render(source: &str, foreground: &str, inline: bool) -> Result<image::Rgb
     render_document(source, foreground, inline, false).and_then(rasterize)
 }
 
-fn render_document(
+pub fn render_document(
     source: &str,
     foreground: &str,
     inline: bool,
@@ -379,6 +379,15 @@ pub fn render_table_with_font(
     foreground: &str,
     font: Option<&str>,
 ) -> Result<image::RgbaImage, String> {
+    rasterize_font(table_document(source, foreground, font, false)?, font)
+}
+
+pub fn table_document(
+    source: &str,
+    foreground: &str,
+    font: Option<&str>,
+    roomy: bool,
+) -> Result<String, String> {
     #[derive(serde::Deserialize)]
     struct Table {
         align: Vec<String>,
@@ -423,7 +432,7 @@ pub fn render_table_with_font(
                 return Err("Table cell limit".into());
             }
             if table.markdown {
-                cells.push_str(&format!("[{}],", inline_content(&cell)?));
+                cells.push_str(&format!("[{}],", inline_markup(&cell, roomy)?));
                 continue;
             }
             // Only explicit math delimiters enter the math converter. All other text
@@ -463,7 +472,12 @@ pub fn render_table_with_font(
     } else {
         "size: 16pt".into()
     };
-    rasterize_font(format!("#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text({style}, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n#table(columns: {}, align: ({align},), inset: 5pt, stroke: 0.5pt + rgb(\"{foreground}\"), {cells})",table.align.len()), font)
+    let inset = if roomy && cells.contains("$display(") {
+        "(x: 5pt, y: 8pt)"
+    } else {
+        "5pt"
+    };
+    Ok(format!("#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text({style}, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n#table(columns: {}, align: ({align},), inset: {inset}, stroke: 0.5pt + rgb(\"{foreground}\"), {cells})",table.align.len()))
 }
 
 pub fn render_heading(source: &str, foreground: &str) -> Result<image::RgbaImage, String> {
@@ -474,6 +488,14 @@ pub fn render_heading_with_font(
     foreground: &str,
     font: Option<&str>,
 ) -> Result<image::RgbaImage, String> {
+    rasterize_font(heading_document(source, foreground, font)?, font)
+}
+
+pub fn heading_document(
+    source: &str,
+    foreground: &str,
+    font: Option<&str>,
+) -> Result<String, String> {
     #[derive(serde::Deserialize)]
     struct Heading {
         level: usize,
@@ -488,10 +510,10 @@ pub fn render_heading_with_font(
     }
     let size = [24, 21, 18, 16, 15, 14][h.level - 1];
     let text = inline_content(&h.text)?;
-    rasterize_font(format!("#set page(width: auto, height: auto, margin: 3pt, fill: none)\n#set text(font: {}, size: {size}pt, weight: \"bold\", fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n{text}", text_fonts(font)), font)
+    Ok(format!("#set page(width: auto, height: auto, margin: 3pt, fill: none)\n#set text(font: {}, size: {size}pt, weight: \"bold\", fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n{text}", text_fonts(font)))
 }
 
-pub(crate) fn text_fonts(font: Option<&str>) -> String {
+pub fn text_fonts(font: Option<&str>) -> String {
     let preferred = font
         .and_then(lumen_platform::fonts::resolve)
         .map(|s| format!("{},", serde_json::to_string(s).unwrap()))
@@ -501,7 +523,11 @@ pub(crate) fn text_fonts(font: Option<&str>) -> String {
 
 /// Only explicit math/code/strong spans become markup; user text is JSON quoted.
 /// Escaped delimiters and code spans never enter the LaTeX converter.
-pub(crate) fn inline_content(source: &str) -> Result<String, String> {
+pub fn inline_content(source: &str) -> Result<String, String> {
+    inline_markup(source, false)
+}
+
+pub(crate) fn inline_markup(source: &str, roomy: bool) -> Result<String, String> {
     fn plain(s: &str) -> String {
         format!("#text({})", serde_json::to_string(s).unwrap())
     }
@@ -547,7 +573,20 @@ pub(crate) fn inline_content(source: &str) -> Result<String, String> {
             literal.clear();
             let part = &tail[open.len()..end];
             match kind {
-                0 => out.push_str(&format!("$inline({})$", convert(part)?)),
+                0 => {
+                    // Allow vertically tall constructs to use full-size math
+                    // without moving them into a separate paragraph.
+                    let style = if roomy
+                        && [r"\frac", r"\dfrac", r"\int", r"\sum", r"\prod", r"\binom"]
+                            .iter()
+                            .any(|cmd| part.contains(cmd))
+                    {
+                        "display"
+                    } else {
+                        "inline"
+                    };
+                    out.push_str(&format!("${style}({})$", convert(part)?))
+                }
                 1 => out.push_str(&format!("#raw({})", serde_json::to_string(part).unwrap())),
                 _ => out.push_str(&format!("#strong[{}]", plain(part))),
             }
@@ -613,6 +652,24 @@ fn rasterize_with_assets(
     custom: Option<Arc<Assets>>,
     scale: f64,
 ) -> Result<(image::RgbaImage, Option<f32>), String> {
+    let result = compile_document(document, custom)?;
+    let page = &result.pages[0];
+    let baseline = baseline(&page.frame, 0.);
+    let size = page.frame.size();
+    if size.x.to_pt() > (if scale > 1.5 { 2731. } else { 1365. }) || size.y.to_pt() > 682. {
+        return Err("Math raster limit".into());
+    }
+    rasterize_page(page, scale, baseline)
+}
+
+/// Compile only documents assembled by the trusted builders above.
+pub fn layout_document(document: String, font: Option<&str>) -> Result<PagedDocument, String> {
+    compile_document(document, custom_assets(font))
+}
+fn compile_document(
+    document: String,
+    custom: Option<Arc<Assets>>,
+) -> Result<PagedDocument, String> {
     let world = MathWorld {
         source: Source::detached(format!("{}\n{document}", include_str!("latex.typ"))),
         custom,
@@ -629,26 +686,28 @@ fn rasterize_with_assets(
     if result.pages.len() != 1 {
         return Err("Math page limit".into());
     }
-    let page = &result.pages[0];
-    fn baseline(frame: &typst::layout::Frame, y: f64) -> Option<f32> {
-        for (pos, item) in frame.items() {
-            if let typst::layout::FrameItem::Group(group) = item {
-                if let Some(b) = baseline(&group.frame, y + pos.y.to_pt()) {
-                    return Some(b);
-                }
-            } else if let typst::layout::FrameItem::Text(text) = item {
-                if text.text == "LUMENBASELINE" {
-                    return Some((y + pos.y.to_pt()) as f32);
-                }
+    Ok(result)
+}
+pub fn baseline(frame: &typst::layout::Frame, y: f64) -> Option<f32> {
+    for (pos, item) in frame.items() {
+        if let typst::layout::FrameItem::Group(group) = item {
+            if let Some(b) = baseline(&group.frame, y + pos.y.to_pt()) {
+                return Some(b);
+            }
+        } else if let typst::layout::FrameItem::Text(text) = item {
+            if text.text == "LUMENBASELINE" {
+                return Some((y + pos.y.to_pt()) as f32);
             }
         }
-        None
     }
-    let baseline = baseline(&page.frame, 0.);
+    None
+}
+fn rasterize_page(
+    page: &typst::layout::Page,
+    scale: f64,
+    baseline: Option<f32>,
+) -> Result<(image::RgbaImage, Option<f32>), String> {
     let size = page.frame.size();
-    if size.x.to_pt() > (if scale > 1.5 { 2731. } else { 1365. }) || size.y.to_pt() > 682. {
-        return Err("Math raster limit".into());
-    }
     // Cap before allocation; the Kitty receiver allows four million pixels.
     let scale =
         scale.min((4_000_000. / (size.x.to_pt().ceil() * size.y.to_pt().ceil()).max(1.)).sqrt());

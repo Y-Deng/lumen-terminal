@@ -76,6 +76,15 @@ pub fn output(request: Request) -> Result<Vec<u8>, String> {
 }
 
 pub fn render(request: Request) -> Result<image::RgbaImage, String> {
+    let doc = build_document(&request, false)?;
+    let font = request.font.as_deref().unwrap_or("Cascadia Mono");
+    let width = request.width.clamp(24, 4096) as f64 / 1.5;
+    let rendered = crate::math::rasterize_scaled(doc, Some(font), 1.5 * request.pixel_ratio)?;
+    pad(rendered, request, width)
+}
+
+/// Produce the same safe, width-constrained markup for vector and PNG targets.
+pub fn build_document(request: &Request, roomy: bool) -> Result<String, String> {
     use crate::{document, math};
     if request.source.len() > 32_768
         || !(8.0..=128.0).contains(&request.cell_height)
@@ -105,8 +114,8 @@ pub fn render(request: Request) -> Result<image::RgbaImage, String> {
     let width = request.width.clamp(24, 4096) as f64 / 1.5;
     let body = match request.kind.as_str() {
         "math" => format!("#align(center)[$ {} $]", math::convert(&request.source)?),
-        "heading" => format!("#strong[{}]", math::inline_content(&request.source)?),
-        "paragraph" => math::inline_content(&request.source)?,
+        "heading" => format!("#strong[{}]", math::inline_markup(&request.source, roomy)?),
+        "paragraph" => math::inline_markup(&request.source, roomy)?,
         "table" => {
             let block = document::parse(&request.source)?
                 .into_iter()
@@ -122,7 +131,7 @@ pub fn render(request: Request) -> Result<image::RgbaImage, String> {
             let mut cells = String::new();
             for (r, row) in rows.iter().enumerate() {
                 for value in row.as_array().ok_or("Invalid table row")? {
-                    let cell = math::inline_content(value.as_str().ok_or("Invalid cell")?)?;
+                    let cell = math::inline_markup(value.as_str().ok_or("Invalid cell")?, roomy)?;
                     cells.push_str(&if r == 0 {
                         format!("[#strong[{cell}]],")
                     } else {
@@ -130,12 +139,23 @@ pub fn render(request: Request) -> Result<image::RgbaImage, String> {
                     });
                 }
             }
-            format!("#table(columns: ({columns}), inset: 4pt, stroke: 0.4pt + rgb(\"{color}\"), {cells})")
+            let inset = if roomy && cells.contains("$display(") {
+                "(x: 4pt, y: 7pt)"
+            } else {
+                "4pt"
+            };
+            format!("#table(columns: ({columns}), inset: {inset}, stroke: 0.4pt + rgb(\"{color}\"), {cells})")
         }
         _ => return Err("Unsupported rich block".into()),
     };
     let font = request.font.as_deref().unwrap_or("Cascadia Mono");
-    let rendered = math::rasterize_scaled(format!("#set page(width:{width}pt,height:auto,margin:0pt,fill:{fill})\n#set text(font:{},size:{size}pt,fill:rgb(\"{color}\"))\n#set par(leading:0.55em)\n#let aligned(body)=body\n{body}",math::text_fonts(Some(font))),Some(font),1.5*request.pixel_ratio)?;
+    Ok(format!("#set page(width:{width}pt,height:auto,margin:0pt,fill:{fill})\n#set text(font:{},size:{size}pt,fill:rgb(\"{color}\"))\n#set par(leading:0.55em)\n#let aligned(body)=body\n{body}",math::text_fonts(Some(font))))
+}
+fn pad(
+    rendered: image::RgbaImage,
+    request: Request,
+    width: f64,
+) -> Result<image::RgbaImage, String> {
     // OpenTUI reserves whole cell rows. Fill that exact area so image holes do
     // not expose the terminal's default background and glyphs never stretch.
     if let Some(bg) = request.background {

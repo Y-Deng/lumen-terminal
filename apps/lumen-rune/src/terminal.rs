@@ -25,6 +25,7 @@ pub struct Terminal {
     preview: Arc<AtomicBool>,
     pub core: Core,
     surface: Surface,
+    published_font: Option<&'static str>,
     wheel: Wheel,
     closed: bool,
 }
@@ -35,6 +36,7 @@ impl Terminal {
         let ready = Arc::new(AtomicBool::new(false));
         let preview = Arc::new(AtomicBool::new(false));
         let mut core = Core::new(120, 35);
+        core.formulas.accept_vectors = true;
         let (root, cwd) = (root.to_owned(), cwd.to_owned());
         let notify = |flag: Arc<AtomicBool>| -> Waker {
             let wake = wake.clone();
@@ -72,9 +74,18 @@ impl Terminal {
             ready,
             preview,
             surface: Surface::default(),
+            // Keep the baseline runtime's original font selection during A/B tests.
+            published_font: (testing && std::env::var_os("LUMEN_RUNE_LEGACY_PROBE").is_some())
+                .then_some(crate::surface::DEFAULT_FONT),
             wheel: Wheel::default(),
             closed: false,
         }
+    }
+    pub fn vector_counts(&self) -> (usize, usize) {
+        (
+            self.surface.vectors.preview_count,
+            self.surface.vectors.reply_count,
+        )
     }
     pub fn starting(&self) -> bool {
         self.startup.is_some()
@@ -221,6 +232,15 @@ impl Terminal {
             self.invalidate();
             if let Some(s) = &self.session {
                 let _ = s.resize(cols, rows);
+            }
+        }
+        if self.published_font != Some(family)
+            && let Some(session) = &self.session
+        {
+            let path = session.media_dir.path().join("display-font.json");
+            let font = serde_json::json!({"font":family}).to_string();
+            if std::fs::write(path, font).is_ok() {
+                self.published_font = Some(family);
             }
         }
         self.surface.font(family);

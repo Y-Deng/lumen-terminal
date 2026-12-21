@@ -192,6 +192,90 @@ fn write_bounded(
     let json = serde_json::to_vec(&media.info).map_err(error)?;
     let bytes =
         (MAGIC.len() + 4 + json.len() + media.pixels.iter().map(Vec::len).sum::<usize>()) as u64;
+    write_asset(root, prefix, limit, bytes, None, |file| {
+        file.write_all(MAGIC)?;
+        file.write_all(&(json.len() as u32).to_le_bytes())?;
+        file.write_all(&json)?;
+        for rgba in &media.pixels {
+            file.write_all(rgba)?;
+        }
+        Ok(())
+    })
+}
+
+const VEC_MAGIC: &[u8; 8] = b"LUMENV01";
+const MAX_VECTOR: usize = 2 * 1024 * 1024;
+pub fn store_vector(
+    root: &Path,
+    owner: &str,
+    w: u32,
+    h: u32,
+    data: &[u8],
+    name: Option<&str>,
+) -> Result<CacheWrite, String> {
+    if name.is_some_and(|n| !is_vector(n) || !n.starts_with("asset-0000000000000000V7")) {
+        return Err("Invalid block id".into());
+    }
+    if owner.len() != 16
+        || !owner.bytes().all(|c| c.is_ascii_hexdigit())
+        || data.is_empty()
+        || data.len() > MAX_VECTOR
+        || !(1..=8192).contains(&w)
+        || !(1..=4096).contains(&h)
+    {
+        return Err("Vector asset limit".into());
+    }
+    let limit = cache_limit(std::env::var("LUMEN_PREVIEW_CACHE_MIB").ok().as_deref());
+    write_asset(
+        root,
+        &format!("asset-{owner}V7"),
+        limit,
+        16 + data.len() as u64,
+        name,
+        |file| {
+            file.write_all(VEC_MAGIC)?;
+            file.write_all(&w.to_le_bytes())?;
+            file.write_all(&h.to_le_bytes())?;
+            file.write_all(data)
+        },
+    )
+}
+pub fn is_vector(id: &str) -> bool {
+    valid_id(id) && id.get(22..24) == Some("V7")
+}
+pub fn read_vector(root: &Path, id: &str) -> Result<(u32, u32, Vec<u8>), String> {
+    if !is_vector(id) {
+        return Err("Invalid vector ID".into());
+    }
+    let path = root.join(id);
+    let meta = std::fs::symlink_metadata(&path).map_err(error)?;
+    if !meta.is_file()
+        || meta.file_type().is_symlink()
+        || !(17..=MAX_VECTOR as u64 + 16).contains(&meta.len())
+    {
+        return Err("Invalid vector file".into());
+    }
+    let mut file = std::fs::File::open(path).map_err(error)?;
+    let mut header = [0u8; 16];
+    file.read_exact(&mut header).map_err(error)?;
+    let w = u32::from_le_bytes(header[8..12].try_into().unwrap());
+    let h = u32::from_le_bytes(header[12..].try_into().unwrap());
+    if &header[..8] != VEC_MAGIC || !(1..=8192).contains(&w) || !(1..=4096).contains(&h) {
+        return Err("Invalid vector header".into());
+    }
+    let mut buf = vec![0; meta.len() as usize - 16];
+    file.read_exact(&mut buf).map_err(error)?;
+    Ok((w, h, buf))
+}
+
+fn write_asset(
+    root: &Path,
+    prefix: &str,
+    limit: u64,
+    bytes: u64,
+    name: Option<&str>,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<CacheWrite, String> {
     if bytes > limit {
         return Ok(CacheWrite::Full {
             required: bytes,
@@ -225,15 +309,15 @@ fn write_bounded(
             deficit: size - limit,
         });
     }
-    file.write_all(MAGIC).map_err(error)?;
-    file.write_all(&(json.len() as u32).to_le_bytes())
-        .map_err(error)?;
-    file.write_all(&json).map_err(error)?;
-    for rgba in &media.pixels {
-        file.write_all(rgba).map_err(error)?;
-    }
+    write(file.as_file_mut()).map_err(error)?;
     file.flush().map_err(error)?;
-    let (_, path) = file.keep().map_err(error)?;
+    let path = if let Some(name) = name {
+        let target = root.join(name);
+        file.persist_noclobber(&target).map_err(error)?;
+        target
+    } else {
+        file.keep().map_err(error)?.1
+    };
     Ok(CacheWrite::Stored {
         id: path.file_name().unwrap().to_string_lossy().into_owned(),
         bytes,

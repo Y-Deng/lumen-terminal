@@ -1,0 +1,76 @@
+// Offline Windows smoke test. Only the original TUI talks to a loopback fixture.
+import {spawn} from 'node:child_process';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {resolve,join} from 'node:path';
+import {once} from 'node:events';
+import {fileURLToPath} from 'node:url';
+const [runtime,evidence,host]=process.argv.slice(2).map(p=>resolve(p));
+if(!evidence)throw Error('Pass runtime directory, new results directory and optional test host');
+const exe=join(host??runtime,"Lumen-Rune.exe");
+await mkdir(evidence);
+const service=join(evidence,"offline");
+await mkdir(join(service,'config/opencode'),{recursive:true});
+for(const name of ['data','cache','state','temp'])await mkdir(join(service,name));
+const reply=join(evidence,'fixture.md');
+const tex=String.raw`\section{Observables}
+
+正文中保留 $D_q(z)$ 和 $\frac{z_1-z_2}{z_1+z_2}$ 的 LaTeX 写法。
+
+\begin{equation}
+\int_0^1 x^2\,dx=\frac{1}{3}\tag{7}
+\end{equation}
+
+\begin{tabular}{lc}
+Name & Value \\
+Mass & $m^2$ \\
+\end{tabular}
+`
+await writeFile(join(evidence,'fixture.tex'),tex);
+await writeFile(reply,String.raw`# Typst · 矢量排版  $E=mc^2$
+
+一段中文正文，包含 English words 和标点。保留 LaTeX 输入习惯。
+行内公式 $f_b=c_b+a_b\ell+b_b S+d_b X$，分式 $\frac{a+b}{1+z^2}$ 与正文共享基线。
+
+$$
+\int_0^1 z^{n-1}D_q(z)\,\mathrm{d}z=\sum_{k=1}^{N}\frac{a_k}{n+k}
+$$
+
+| Channel | Observable | Value |
+| --- | --- | --- |
+| Electron | $E^2$ | 10.58 |
+| 积分 | $\frac{1}{3}$ | 0.333 |
+
+正文结束。`);
+const provider=spawn(process.execPath,[fileURLToPath(new URL('../../tests/opencode/provider.mjs',import.meta.url)),'0',join(service,'provider.jsonl'),reply],{windowsHide:true,stdio:['ignore','pipe','pipe']});
+let app;
+try {
+  const port=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('Provider startup timed out')),10000);
+    provider.once('error',reject);
+    provider.stdout.on('data',chunk=>{const match=chunk.toString().match(/ready (\d+)/);if(match){clearTimeout(timer);resolve(Number(match[1]))}});
+  });
+  await writeFile(join(service,'config/opencode/opencode.json'),JSON.stringify({model:'lumen-fixture/fixture',update:'disable',share:'disabled',snapshots:false,lsp:false,formatter:false,providers:{'lumen-fixture':{name:'Local fixture',env:['LUMEN_FIXTURE_KEY'],package:'@opencode/ai/providers/openai-compatible',settings:{baseURL:`http://127.0.0.1:${port}/v1`,encoding:'none'},models:{fixture:{name:'Fixture',limit:{context:32000,output:4000}}}}}},null,2));
+  // Put the fixture credential only in service.env to exercise saved environment inheritance.
+  await writeFile(join(service,'config/opencode/service.json'),JSON.stringify({env:{LUMEN_FIXTURE_KEY:'local-fixture-only'}}));
+  const env={...process.env,LUMEN_LCODE_FIXTURE:service,XDG_CONFIG_HOME:join(service,'config'),XDG_DATA_HOME:join(service,'data'),XDG_CACHE_HOME:join(service,'cache'),XDG_STATE_HOME:join(service,'state'),TEMP:join(service,'temp'),TMP:join(service,'temp'),NO_PROXY:'localhost,127.0.0.1',OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_CLAUDE_CODE:'1'};
+  for(const key of ['OPENCODE_CONFIG','OPENCODE_CONFIG_DIR','OPENCODE_CONFIG_CONTENT','OPENCODE_DB','OPENCODE_TUI_CHANNEL','OPENCODE_PASSWORD','OPENCODE_SERVER_PASSWORD','LUMEN_FIXTURE_KEY'])delete env[key];
+  Object.assign(env,{LUMEN_RUNE_TYPESET_PROBE:'1',OPENCODE_TEST_HOME:service,OPENCODE_DISABLE_AUTOUPDATE:'1',OPENCODE_DISABLE_DEFAULT_PLUGINS:'1'});
+  if(host)env.LUMEN_RUNE_LEGACY_PROBE="1";
+  const original=(await readFile(reply)).toString();
+  app=spawn(exe,['--runtime-dir',runtime,'--test-session','--cwd',evidence,'--probe'],{cwd:evidence,stdio:['ignore','inherit','inherit'],env});
+  const timeout=setTimeout(()=>app.kill(),95000);
+  let status;
+  try{ [status]=await once(app,'exit'); }finally{clearTimeout(timeout)}
+  if(status!==0)throw Error('GUI probe failed '+status);
+  if((await readFile(reply)).toString()!==original)throw Error('Source changed');
+  if(await readFile(join(evidence,'fixture.tex'),'utf8')!==tex)throw Error('TeX source changed');
+  console.log(await readFile(join(evidence,'returned.txt'),'utf8'));
+  const a=JSON.parse(await readFile(join(evidence,'nvim-layout.json')));
+  const b=JSON.parse(await readFile(join(evidence,'lcode-layout.json')));
+  const events=(await readFile(join(service,'provider.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  if(!events.some(e=>e.event==='complete'))throw Error("Fixture did not complete");
+  const c=JSON.parse(await readFile(join(evidence,'latex-layout.json')));
+  console.log({a,b,c});
+  if(!env.LUMEN_RASTER_ONLY && !host && (a.vectors<5 || b.regions<4 || b.markers<10 || c.vectors<2))
+    throw Error('Expected native vectors in both scenes');
+} finally {provider.kill()}

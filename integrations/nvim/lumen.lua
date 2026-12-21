@@ -350,6 +350,46 @@ local function sync_rows(buf,cached,ranges,below,above)
   sync(layout.above,above,true)
 end
 
+-- The editor still owns source, folds, line numbers and all cursor coordinates.
+-- Add a whole-line alternative only for unambiguous prose. Never turn a code
+-- fence, a macro, or an interactive link into an uneditable paragraph.
+local rune_prose = vim.env.LUMEN_HOME and not vim.env.LUMEN_RASTER_ONLY
+  and vim.uv.fs_stat(vim.fs.joinpath(vim.env.LUMEN_HOME,"Lumen-Rune.exe")) ~= nil
+local function prose_enabled(buf)
+  local enabled=vim.b[buf].lumen_prose
+  if enabled==nil then enabled=vim.g.lumen_prose end
+  return rune_prose and enabled~=false and enabled~=0
+end
+function M.prose_blocks(lines,kind,raw)
+  if kind~="markdown" and kind~="tex" and kind~="plaintex" then return raw end
+  local occupied, fence, code = {}
+  for _,item in ipairs(raw) do
+    if not item.inline then for i=item.first,item.last do occupied[i]=true end end
+  end
+  local out,j={},1
+  for i,line in ipairs(lines) do
+    local opener = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
+    local env=line:match("^%s*\\begin{([%w%*]+)}")
+    if opener then
+      if not fence then fence=opener
+      elseif opener:sub(1,1)==fence:sub(1,1) and #opener>=#fence and vim.trim(line)==opener then fence=nil end
+    elseif env=="verbatim" or env=="lstlisting" or env=="minted" or env=="verbatim*" then code=env
+    elseif code then
+      if line:find("\\end{"..code.."}",1,true) then code=nil end
+    elseif not fence and not occupied[i] and #line>=6 and #line<=4096
+      and not line:find("^%s") and not line:find("^[%#%->%+*|\\%%]") and not line:find("^%d+[%.%)]%s")
+      and not line:find("[%[%]`|\t]") and not line:find("https?://") then
+      local rest = line:gsub("%$[^%$]+%$",""):gsub("\\%((.-)\\%)","")
+      if not rest:find("[\\%$]") and (kind=="markdown" or not rest:find("[{}%%]"))
+        and rest:find("[%a\128-\255]") then
+        out[#out+1]={first=i,last=i,kind="math",format="paragraph",source=line}
+      end
+    end
+    while raw[j] and raw[j].first==i do out[#out+1]=raw[j];j=j+1 end
+  end
+  return out
+end
+
 local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
   local tick = vim.api.nvim_buf_get_changedtick(buf)
   local name, filetype = vim.api.nvim_buf_get_name(buf), vim.bo[buf].filetype
@@ -366,6 +406,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
       local kind = filetype == "plaintex" and "plaintex"
         or (filetype == "tex" or name:lower():match("%.tex$")) and "tex" or filetype
       raw = M.scan_lines(lines, kind)
+      if prose_enabled(buf) then raw=M.prose_blocks(lines,kind,raw) end
     end
     -- Typing before a completion menu changes changedtick, not necessarily the
     -- formula layout. Keep the effective-layout signature and stable extmarks.
@@ -391,7 +432,7 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
       local span = range[2]-range[1]+1
       if last >= range[1]-span and block.first <= range[2]+span then near = true end
     end
-    if near and block.kind == "math" and block.source and not block.error then
+    if near and block.kind == "math" and block.format~="paragraph" and block.source and not block.error then
       math_renderer.mark_near(nearby, block.source, foreground,
         block.inline == true and not M.expanded_math(block.source), block.format)
     end
@@ -402,8 +443,10 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
     return cursor and cursor[1] >= (block.edit_first or block.first) and cursor[1] <= (block.edit_last or block.last)
       and (not block.inline or (cursor[2]+1 >= block.start_col and cursor[2]+1 <= block.end_col))
   end
-  local available=128
-  for _,range in ipairs(ranges) do available=math.min(available,range[3] or 128) end
+  local prose_width=450
+  for _,range in ipairs(ranges) do prose_width=math.min(prose_width,range[3] or 128) end
+  local available=math.min(128,prose_width)
+  local composed={}
   local usable, extra_rows, above_rows, signature, image_count, selected, diagnostics = {}, {}, {}, {}, 0, 0, {}
   local directory, root
   local reader_images={}
@@ -417,8 +460,11 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
       severity=vim.diagnostic.severity.WARN,source="Lumen",message=tostring(message):gsub("%c"," "):sub(1,1000)}
   end
   for _, raw in ipairs(viewer and {media.block(buf)} or in_range(cached,ranges)) do
-    if visible(raw) then
+    if not (raw.inline and composed[raw.first]) and visible(raw)
+      and (raw.format~="paragraph" or (not editing(raw) and prose_width>=16)) then
       local block = vim.deepcopy(raw)
+      local paragraph=block.format=="paragraph"
+      if paragraph then block.source=vim.json.encode({text=block.source,width=(prose_width-1)*9}) end
       block.key = tostring(block.first)..":"..tostring(block.start_col or 0)
       local is_editing = editing(block)
       local desired = block.format and 1 or block.kind == "image" and (block.direct and 1 or math.ceil(options.image_rows * (vim.b[buf].lumen_image_zoom or 1)))
@@ -457,7 +503,8 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
       elseif block.kind == "math" then
         local compact = block.inline == true and not M.expanded_math(block.source)
         local result = math_renderer.get(block.source, foreground, compact,block.format)
-        if result and result.error and not result.quota then problem(block,result.error)
+        if result and result.error and not result.quota then
+          if not paragraph then problem(block,result.error) end
         elseif selected >= limit then problem(block,"Visible preview limit (256). Scroll or narrow the visible region.")
         else
         selected=selected+1
@@ -465,9 +512,15 @@ local function blocks_for(buf, ranges, foreground, limit, requests, nearby)
         if result and result.quota and result.error then problem(block,result.error) end
         if result and result.id and not is_editing then
           block.asset = result.id
-          block.raster_scale = block.format=="table" and 1 or math_renderer.scale
+          block.raster_scale = (block.format=="table" or paragraph) and 1 or math_renderer.scale
           local columns
           desired,columns,block.above = math_renderer.measure(result,block.inline,desired,block.raster_scale)
+          if paragraph then
+            desired=math.max(1,math.ceil(result.height/20))
+            -- Retain all source and inline anchors if the block cannot fit.
+            if desired>40 or result.width>prose_width*9 then block.asset=nil;desired=1
+            else composed[block.first]=true end
+          end
           block.baseline = block.inline and result.baseline or nil
           block.baseline_offset = block.inline and math_renderer.baseline_offset(result,block.raster_scale) or 0
           if desired+(block.above or 0) > 40 then
@@ -727,7 +780,7 @@ local function update()
               row = first.row - 1, col = col, width = item_width, height = height,
               source = block.asset, inline = block.inline or false, clips = view.clips,
               raster_scale = block.raster_scale,
-              align_left = block.format=='heading' or block.format=='table',
+              align_left = block.format=='heading' or block.format=='table' or block.format=='paragraph',
               content_rows = block.kind == "image" and content_rows or 0, clip_top = clip_top,
               viewer = viewer ~= nil, zoom = viewer and viewer.zoom or 1,
               pan_x = viewer and viewer.x or 0, pan_y = viewer and viewer.y or 0, paused = viewer and viewer.paused or false }
@@ -820,6 +873,7 @@ function M.setup(opts)
   options.inline_rows = math.max(0, math.min(8, math.floor(tonumber(options.inline_rows) or 0)))
   options.debounce = math.max(16, math.min(1000, tonumber(options.debounce) or 16))
   if vim.env.TERM_PROGRAM ~= "LumenIced" then return M end
+  if rune_prose then math_renderer.sync_font() end
   M.configure_syntax()
   dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,'S').source:sub(2)),'display.lua')).setup()
   state.enabled = true
@@ -887,6 +941,12 @@ function M.setup(opts)
     if not rows or rows < 0 or rows > 8 or rows % 1 ~= 0 then vim.notify("Lumen: minimum inline rows must be 0..8 (0 = automatic)", vim.log.levels.WARN); return end
     options.inline_rows = rows; clear_marks(); state.buffers = {}; M.refresh()
   end, { nargs = 1, force = true })
+  vim.api.nvim_create_user_command("LumenProse", function()
+    local buf=vim.api.nvim_get_current_buf()
+    vim.b[buf].lumen_prose=not prose_enabled(buf)
+    if state.buffers[buf] then state.buffers[buf].tick=nil end
+    M.refresh()
+  end, { force = true })
   vim.api.nvim_create_user_command("LumenToggle", function() if state.enabled then M.disable() else state.enabled = true; M.refresh() end end, { force = true })
   vim.api.nvim_create_user_command("LumenCache", function(args)
     if args.args ~= "" then

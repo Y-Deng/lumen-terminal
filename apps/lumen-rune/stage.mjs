@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url';
 const app = dirname(fileURLToPath(import.meta.url));
 const rune = resolve(app, '../../../lumen-rune-src-521264d');
 const sha = data => createHash('sha256').update(data).digest('hex');
-const [iced, exe, out] = process.argv.slice(2).map(p => resolve(p));
-if (!out || existsSync(join(out, 'manifest.json')) || existsSync(join(out,'Lumen-Iced.exe')))
-  throw Error('Provide the dev.22 directory, built executable and a separate staging directory.');
+const [iced, exe, out, cli] = process.argv.slice(2).map(p => resolve(p));
+if (!cli || existsSync(join(out, 'manifest.json')) || existsSync(join(out,'Lumen-Iced.exe')))
+  throw Error('Provide dev.22, built Rune executable, new staging directory and the Rune Lcode binary.');
 const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, encoding:'utf8', windowsHide:true, maxBuffer:32*1024*1024});
 const win=join(rune+'-input','crates/rune-window/src/win32');
 const pointer=join(win,'pointer.rs');
@@ -52,8 +52,35 @@ const overrides=['lumen.lua','math.lua','media.lua','bootstrap.lua'].map(f=>'int
 // tooling, licenses and local changes. Never include the user's profile.
 const modules = [], offsets = {};
 let offset = 0;
+const cliBytes=await readFile(cli);
+const cliHash=sha(cliBytes);
+const infoPath='third-party/opencode/build.json';
+const baseInfo=await readFile(join(iced,infoPath));
+if(sha(baseInfo)!==dev.files[infoPath])throw Error('OpenCode base metadata mismatch');
+const base=JSON.parse(baseInfo);
+if(base.commit!=='4e517ca4987fd57daffef1b47dd16c31c165b114'||base.executableSha256!==dev.files['opencode/opencode.exe'])
+  throw Error('Unexpected OpenCode base revision');
 for (const [rel, hash] of Object.entries(dev.files)) {
   if (!allowed.test(rel)) continue;
+  if (rel===infoPath) {
+    const {inputsSha256,adapterSha256,...shared}=base;
+    const info={...shared,version:'2.4.3-lumen.9',executableSha256:cliHash,
+      baseInputsSha256:inputsSha256,baseAdapterSha256:adapterSha256,
+      overlaySha256:sha(await readFile(join(app,'lcode-vector.ts'))),
+      buildScriptSha256:sha(await readFile(join(app,'build-lcode.mjs')))};
+    await stage(rel,JSON.stringify(info,null,2)+'\n');
+    continue;
+  }
+  if (rel === 'opencode/opencode.exe') {
+    if (cliHash===hash || !cliBytes.includes(Buffer.from('--compose')))
+      throw Error('Expected an OpenCode build with the Rune vector adapter');
+    await stage(rel,cliBytes,cliHash);
+    await stage('third-party/rune-lcode.json',JSON.stringify({
+      version:'2.4.3-lumen.9',upstream:'4e517ca4987fd57daffef1b47dd16c31c165b114',
+      adapter:'apps/lumen-rune/lcode-vector.ts',sha256:cliHash,supersedes:hash,
+    },null,2)+'\n');
+    continue;
+  }
   if (overrides.includes(rel)) {
     await stage(rel,await readFile(resolve(app,'../..',rel)));
     continue;

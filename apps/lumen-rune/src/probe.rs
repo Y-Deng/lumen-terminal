@@ -177,7 +177,168 @@ impl Probe {
             t.invalidate();
         }
         let ms = age.as_millis();
+        if std::env::var_os("LUMEN_RUNE_TYPESET_PROBE").is_some() && self.stage == 0 {
+            assert!(d.join("fixture.md").is_file());
+            assert!(std::env::var_os("LUMEN_LCODE_FIXTURE").is_some());
+            self.stage = 80;
+        }
+        // Capturing during a swapchain resize can drop a request. Wait for
+        // an actual file before sending the next key, with a bounded retry.
+        if ms > 3500 && ms / 3500 > self.frame as u128 && (80..=101).contains(&self.stage) {
+            let file = match self.stage {
+                82 => Some("preview.png"),
+                84 => Some("editing.png"),
+                86 => Some("large.png"),
+                91 => Some("lcode.png"),
+                93 => Some("lcode-large.png"),
+                95 => Some("menu.png"),
+                99 => Some("returned.png"),
+                101 => Some("latex.png"),
+                _ => None,
+            };
+            if let Some(file) = file
+                && !d.join(file).exists()
+            {
+                self.frame = (ms / 3500) as u64;
+                t.invalidate();
+                capture(tx, file);
+                tx.wake_after(Duration::from_millis(100));
+                return true;
+            }
+        }
+        if self.stage >= 80 && ms < 3500 {
+            self.frame = 0;
+        }
         match self.stage {
+            80 if ms > 1100 && t.core.plain_text().contains('>') => {
+                t.send(b"nvim +2 fixture.md\r".to_vec());
+                self.next();
+            }
+            81 if ms > 3300 && t.alt_screen() => {
+                t.invalidate();
+                fs::write(d.join("nvim-layout.json"),json!({"overlays":t.core.formulas.overlays.len(),"vectors":t.vector_counts().0}).to_string()).unwrap();
+                capture(tx, "preview.png");
+                self.next();
+            }
+            82 if d.join("preview.png").exists() => {
+                t.send(b"\x1b:4\r".to_vec());
+                self.next();
+            }
+            83 if ms > 600 => {
+                t.invalidate();
+                capture(tx, "editing.png");
+                self.next();
+            }
+            84 if d.join("editing.png").exists() => {
+                t.send(b"gg".to_vec());
+                for _ in 0..5 {
+                    s.zoom(1)
+                }
+                self.next();
+            }
+            85 if ms > 1500 => {
+                t.invalidate();
+                capture(tx, "large.png");
+                self.next();
+            }
+            86 if d.join("large.png").exists() => {
+                t.send(b"\x1b:edit fixture.tex\r".to_vec());
+                s.zoom(0);
+                self.stage = 99;
+                self.next();
+            }
+            100 if ms > 2000 && t.alt_screen() => {
+                fs::write(d.join("latex-layout.json"),json!({"overlays":t.core.formulas.overlays.len(),"vectors":t.vector_counts().0}).to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "latex.png");
+                self.next();
+            }
+            101 if d.join("latex.png").exists() => {
+                t.send(b"\x1b:qa!\r".to_vec());
+                self.stage = 86;
+                self.next();
+            }
+            87 if ms > 500
+                && !t.alt_screen()
+                && t.core.formulas.overlays.is_empty()
+                && t.vector_counts() == (0, 0) =>
+            {
+                t.send(b"lcode --standalone\r".to_vec());
+                self.next();
+            }
+            88 if ms > 2800
+                && t.alt_screen()
+                && t.core.presentation.capture_keys
+                && t.core.plain_text().contains("Fixture") =>
+            {
+                t.send(b"LUMEN_RICH_ACCEPTANCE".to_vec());
+                self.next();
+            }
+            89 if ms > 400 && t.core.plain_text().contains("LUMEN_RICH_ACCEPTANCE") => {
+                t.send(vec![13]);
+                self.next();
+            }
+            90 if ms > 6500 => {
+                t.invalidate();
+                let (previews, replies) = t.vector_counts();
+                fs::write(d.join("lcode-layout.json"),json!({"previews":previews,"regions":replies,"keys":t.core.presentation.capture_keys,
+                 "markers": t.core.term.grid().display_iter().filter(|c|crate::paths::marker(c).is_some()).count()}).to_string()).unwrap();
+                capture(tx, "lcode.png");
+                self.next();
+            }
+            91 if d.join("lcode.png").exists() => {
+                for _ in 0..4 {
+                    s.zoom(1)
+                }
+                self.next();
+            }
+            92 if ms > 1700 => {
+                t.invalidate();
+                capture(tx, "lcode-large.png");
+                self.next();
+            }
+            93 if d.join("lcode-large.png").exists() => {
+                t.send(vec![16]);
+                self.next();
+            }
+            94 if ms > 650 => {
+                t.invalidate();
+                capture(tx, "menu.png");
+                self.next();
+            }
+            95 if d.join("menu.png").exists() => {
+                t.send(vec![27]);
+                self.next();
+            }
+            96 if ms > 400 => {
+                t.send(vec![3]);
+                self.next();
+            }
+            97 if ms > 160 => {
+                if t.alt_screen() {
+                    t.send(vec![3]);
+                }
+                self.next();
+            }
+            98 if ms > 500
+                && !t.alt_screen()
+                && !t.core.presentation.capture_keys
+                && t.vector_counts() == (0, 0)
+                && t.core.plain_text().contains("PS ") =>
+            {
+                t.invalidate();
+                capture(tx, "returned.png");
+                self.next();
+            }
+            99 if d.join("returned.png").exists() => {
+                fs::write(
+                    d.join("returned.txt"),
+                    "Both TUIs exited and no vector placement remains",
+                )
+                .unwrap();
+                tx.quit();
+                return false;
+            }
             0 if ms >= 1100 && t.core.plain_text().contains('>') => {
                 self.sent = Some(Instant::now());
                 t.send(vec![b'x']);

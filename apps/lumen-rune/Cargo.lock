@@ -1451,9 +1451,10 @@ dependencies = [
 
 [[package]]
 name = "lumen-rune"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 dependencies = [
  "alacritty_terminal",
+ "bincode",
  "linked-hash-map",
  "lumen-core",
  "lumen-media",
@@ -1462,6 +1463,8 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "ttf-parser",
+ "typst",
  "unicode-width",
  "windows-sys 0.61.2",
 ]

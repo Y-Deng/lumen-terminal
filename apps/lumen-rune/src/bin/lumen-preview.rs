@@ -1,6 +1,7 @@
 //! Private, sequential Neovim preview worker. Read one bounded JSON line per
 //! request. Dropping the parent's pipe ends the process. No network listener.
-use lumen_media::preview::{render_file, render_math};
+use lumen_media::preview::render_file;
+use lumen_rune::vector;
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -11,9 +12,10 @@ fn main() -> Result<(), String> {
     let _limit = lumen_platform::memory_limit()?;
     let root =
         PathBuf::from(std::env::var_os("LUMEN_MEDIA_DIR").ok_or("Missing preview directory")?);
-    let math = match std::env::args().nth(1).as_deref() {
-        Some("--math") => true,
-        Some("--image") => false,
+    let mode = match std::env::args().nth(1).as_deref() {
+        Some("--math") => 1,
+        Some("--compose") => 2,
+        Some("--image") => 0,
         _ => return Err("Invalid request type".into()),
     };
     // Bound each rendering operation even if a native decoder never returns.
@@ -42,8 +44,10 @@ fn main() -> Result<(), String> {
             return Err("Invalid preview request".into());
         }
         notify.send(()).map_err(|e| e.to_string())?;
-        let result = if math {
-            render_math(&root, &line)
+        let result = if mode == 2 {
+            vector::reply(&root, &line)
+        } else if mode == 1 {
+            vector::nvim(&root, &line)
         } else {
             serde_json::from_slice::<(PathBuf, u32)>(&line)
                 .map_err(|e| e.to_string())

@@ -122,7 +122,13 @@ pub struct Placement<'a> {
     pub clip_col: u16,
     pub clip_width: u16,
 }
+impl Overlay {
+    pub fn vector(&self) -> Option<&Arc<[u8]>> {
+        self.visual.vector.as_ref()
+    }
+}
 struct Visual {
+    vector: Option<Arc<[u8]>>,
     frames: Vec<Raster>,
     info: lumen_media::media::Info,
 }
@@ -141,11 +147,15 @@ impl Visual {
             }],
         };
         Self {
+            vector: None,
             frames: vec![raster],
             info,
         }
     }
     fn bytes(&self) -> usize {
+        if let Some(scene) = &self.vector {
+            return scene.len();
+        }
         self.frames
             .iter()
             .map(|r| r.width as usize * r.height as usize * 4)
@@ -160,6 +170,7 @@ struct Worker {
 }
 #[derive(Default)]
 pub struct Formulas {
+    pub accept_vectors: bool,
     pub on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
     pub media_dir: Option<Arc<tempfile::TempDir>>,
     pub overlays: Vec<Overlay>,
@@ -467,6 +478,7 @@ impl Formulas {
         if self.worker.is_none() {
             let on_ready = self.on_ready.clone();
             let media_dir = self.media_dir.clone();
+            let accept_vectors = self.accept_vectors;
             let (tx, jobs) = mpsc::sync_channel::<Job>(1);
             let (results, rx) = mpsc::sync_channel(1);
             std::thread::Builder::new()
@@ -511,6 +523,28 @@ impl Formulas {
                                                 let dir = media_dir
                                                     .as_ref()
                                                     .ok_or("No private media cache")?;
+                                                if accept_vectors
+                                                    && frame.v == 3
+                                                    && lumen_media::media::is_vector(source)
+                                                {
+                                                    let (width, height, data) =
+                                                        lumen_media::media::read_vector(
+                                                            dir.path(),
+                                                            source,
+                                                        )?;
+                                                    // Geometry and replay identity stay shared with raster previews.
+                                                    let mut visual = Visual::single(Raster {
+                                                        width,
+                                                        height,
+                                                        handle: crate::raster::Image::from_rgba(
+                                                            1,
+                                                            1,
+                                                            [0u8; 4].to_vec(),
+                                                        ),
+                                                    });
+                                                    visual.vector = Some(data.into());
+                                                    return Ok(Arc::new(visual));
+                                                }
                                                 let media = lumen_media::media::read_cache(
                                                     dir.path(),
                                                     source,
@@ -529,6 +563,7 @@ impl Formulas {
                                                     })
                                                     .collect();
                                                 Ok(Arc::new(Visual {
+                                                    vector: None,
                                                     frames,
                                                     info: media.info,
                                                 }))
