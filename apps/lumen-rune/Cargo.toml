@@ -9,8 +9,8 @@ publish = false
 default-run = "lumen-rune"
 
 [dependencies]
-rune = { path = "../../../lumen-rune-src-521264d-input/crates/rune", default-features = false, features = ["desktop-shell", "text-full", "text-selection", "tt-hinting", "autohint", "embedded-fonts", "partial-damage", "retained-paint", "headless", "png", "cpu-boot", "text-edit"] }
-rune-kit = { path = "../../../lumen-rune-src-521264d-input/crates/rune-kit", default-features = false, features = ["markdown", "math"] }
+rune = { path = "../../runtime/lumen-rune-src-521264d-input/crates/rune", default-features = false, features = ["desktop-shell", "text-full", "text-selection", "tt-hinting", "autohint", "embedded-fonts", "partial-damage", "retained-paint", "headless", "png", "cpu-boot", "text-edit", "metal-backend"] }
+rune-kit = { path = "../../runtime/lumen-rune-src-521264d-input/crates/rune-kit", default-features = false, features = ["markdown", "math"] }
 lumen-media = { path = "../../crates/lumen-media" }
 lumen-core = { path = "../../crates/lumen-core" }
 lumen-platform = { path = "../../crates/lumen-platform" }

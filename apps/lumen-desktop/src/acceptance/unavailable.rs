@@ -15,5 +15,5 @@ impl Smoke {
     }
 }
 pub fn prepare(_: &Path) -> Result<(), String> {
-    Err("This workspace's GUI acceptance runner is Windows-only. Port and revalidate the Linux/macOS scenarios before enabling --self-test.".into())
+    Err("The Linux GUI acceptance scenarios have not yet been ported.".into())
 }

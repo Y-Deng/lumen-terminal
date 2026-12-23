@@ -1,5 +1,7 @@
 # Linux development
 
+For the primary [Rune desktop](../../README.md), see the root development commands. The Iced procedures below cover compatibility builds.
+
 The Linux PTY session/pidfd cleanup and Poppler adapters come from the historical
 Linux 0.7.7 preview. That branch recorded WSL2/WSLg X11 acceptance; this refactored
 workspace must be revalidated separately. See `docs/history/LINUX_0.7.7_SOURCE.md`.

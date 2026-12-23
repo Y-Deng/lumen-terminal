@@ -1,103 +1,38 @@
-# macOS 开发入口（2026-12-01）
+# Lumen Rune for macOS
 
-当前是源码开发起点，**没有验证完成的 macOS 运行包**。基于 Windows 0.9.0-dev.15，在另一台 Mac 使用 feature/macos-dev；固定检查点标签 macos-dev-base-2026-12-01。main 尚未合入近期 Windows 迭代。
+在 Finder 中双击 `Lumen Rune.app` 即可启动。每个窗格运行独立的交互式 shell。默认使用 `$SHELL`，未指定时使用 `/bin/zsh`。在窗格中输入 `nvim` 或 `yazi` 可启动随包工具，输入 `nvim 文件.pdf` 可阅读 PDF。用 PgDn/PgUp 或 n/p 翻页。按 ⌘, 打开设置，按 Ctrl+Shift+C 复制当前屏幕，按 Ctrl+Shift+V 粘贴。Ctrl+C 发送终端中断。
 
-## 获取源码
+在 Finder 启动时，如果没有指定 `LC_ALL`、`LC_CTYPE` 或 `LANG`，Lumen 会为新窗格设置 UTF-8 字符编码。可用 `locale charmap` 查看当前编码。若旧窗口的中文文件名显示为问号，运行 `export LC_CTYPE=en_US.UTF-8`，或保存工作后退出并重新打开新版应用。
+
+在 Lumen 的 zsh 窗格里，个人启动配置加载完成后，应用会在首次提示符出现时把随包工具目录放回 PATH 首位。若 PDF 和 Markdown 公式都没有预览，可在 Neovim 中运行 `:echo v:progpath exists(':LumenRefresh')`。随包版本的路径位于 `Lumen Rune.app/Contents/Resources/lumen/nvim/bin/`，命令检查结果为 `2`。已打开的旧 shell 可以用 `"$LUMEN_HOME/bin/nvim" 文件名` 直接启动带预览的编辑器。
+
+## 从源码构建
+
+在 Mac 上安装 Xcode Command Line Tools、Git、Node.js 22+、rustup 和 Python 3.12 或更新版本。从仓库根目录执行以下命令。首次构建需要联网。
 
 ```sh
-git clone --branch feature/macos-dev git@github.com:Y-Deng/lumen-terminal.git
-cd lumen-terminal
-git status --short
-git log -3 --oneline
-git switch -c feature/macos-runtime
+rustup toolchain install 1.99.1 1.91.1 --component rustfmt --component clippy
+python3.12 platforms/macos/package.py
+open "dist/Lumen Rune.app"
 ```
 
-私有仓库需要本机 GitHub SSH 或 HTTPS 授权。HTTPS 地址为 https://github.com/Y-Deng/lumen-terminal.git。
-不要在命令中嵌入 Token。严格从固定快照开始可改为：
-`git switch -c feature/macos-runtime macos-dev-base-2026-12-01`。
+打包器使用锁定的 Rust 工具链，按当前机器架构构建 release，校验 Neovim 0.12.6、Yazi 26.9.1、34 个 Neovim 插件、字体和 Yazi MIME 插件的 SHA-256，然后生成本地 ad-hoc 签名。产物位于 `dist/Lumen Rune.app`，可整体移动。指定新的输出路径可保留不同构建，例如 `python3.12 platforms/macos/package.py "work/build-2/Lumen Rune.app"`。打包器要求目标路径不存在。
 
-## 环境与第一轮验证
+Rune 主程序位于 `Contents/MacOS/lumen-rune`。运行 `python3.12 platforms/macos/package.py --iced` 可单独生成兼容版 `dist/Lumen Iced.app`。编辑器、文件管理器、解码器、插件、字体和第三方声明位于 `Contents/Resources/lumen`。可单独运行 `python3.12 platforms/macos/prepare-macos.py` 准备资源。下载缓存在 `runtime/downloads/`。Rune 设置和布局保存在 `~/Library/Application Support/LumenRune/`，共享编辑器状态保存在 `~/Library/Application Support/LumenIced/`。
 
-准备 Xcode Command Line Tools、Rust/rustup、Node 22+。缺少命令行工具时执行
-`xcode-select --install` 并完成安装；已有 rustup 时安装仓库锁定工具链：
+## 本机验收
 
 ```sh
-rustup toolchain install 1.91.1 --profile minimal --component rustfmt --component clippy
-sw_vers
-uname -m
-rustc -Vv
-node --version
-cargo check --workspace --all-targets --locked
+npm run check
+npm run test:rune
 cargo test --workspace --locked
+cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo build --workspace --release --locked
-node tools/check-architecture.mjs
-node --test tools/opencode/patches.test.mjs
+python3.12 platforms/macos/verify.py "dist/Lumen Rune.app" work/mac-acceptance-1
 ```
 
-这些是待在 Mac 执行的命令，不是本次已通过结果。Cargo 按 Cargo.lock 获取依赖；
-不要复制 Windows target 缓存，不要在新机器设置离线模式。记录每条命令退出码和日志。
-首先验证实际机器架构，再决定是否支持另一架构。
+最后一条命令需要已登录的桌面和新的证据目录。它检查签名、启动器隔离和 LazyVim，随后通过系统启动服务打开应用，用真实 zsh 检查中文命令回显和中文文件名，通过普通 `nvim` 命令分别启动两个 Neovim 进程，验证 PDF 的两个页面及 Markdown 的行内公式，在第二个窗格启动 Yazi，最后关闭窗口并检查两个 shell 已退出。截图和结果在证据目录的 `gui/` 下。窗口测试使用程序输入和隔离的 shell 环境。
 
-## 编译与完整启动的区别
+PDF 由隔离解码进程中的 Core Graphics 绘制，保留裁切框、页面旋转和 96 DPI 逻辑尺寸，位图最长边为 2048 像素。解码器限制 CPU 时间、输出文件大小和运行时长，并定期检查物理内存用量。关闭窗格时会清理同一 PTY 会话内可控制的前后台作业；主动调用 `setsid` 脱离会话的守护进程独立运行。
 
-Cargo 构建应用、工具启动器和媒体辅助程序，但不会下载或组装第三方运行时。
-从 dev.18 起，基础 Shell 启动独立于 Neovim 和 Yazi。可先运行构建出的 `target/release/lumen-iced` 验收基础终端，再加入下述运行时验证工具集成。
-
-目标开发运行时路径约定（组装流程尚待实现并验证）：
-
-```text
-runtime/macos/
-  bin/nvim              <- 本仓库 lumen-nvim 启动器
-  bin/yazi              <- 本仓库 lumen-yazi 启动器
-  bin/lcode             <- 本仓库 lumen-opencode 启动器
-  bin/lumen-media       <- 本仓库媒体辅助程序
-  bin/lumen-rich        <- 本仓库富媒体辅助程序
-  nvim/bin/nvim         <- 目标 Mac 架构的真实 Neovim
-  nvim/share/nvim/runtime/...
-  yazi/yazi, yazi/ya    <- 目标 Mac 架构的真实 Yazi
-  opencode/opencode    <- 固定上游及 Lumen 补丁构建的 Mac 程序
-  integrations/        <- 共享配置、显示度量和 Lua 代码
-  plugins/             <- 固定插件及 Mac 原生动态扩展
-  fonts/, third-party/ <- 字体与许可记录
-```
-
-Neovim 插件锁在 integrations/nvim/plugins.lock.json，配置在 integrations/nvim/profile。
-Linux runtime.lock.json 仅可参考共享资源出处，不得使用其中 Linux 二进制。
-当前没有经过验证的 Mac runtime.lock 或自动组装脚本，应核验目标架构下载资源后补齐。
-
-Lcode 固定上游、锁文件、补丁见 [OpenCode 构建说明](../../integrations/opencode/BUILD.md)。
-其中完整构建命令是历史 Windows 路径；Mac 目标参数、干净依赖安装、原生库和退出行为待实际验证。
-
-准备完整运行时后，开发启动命令为：
-
-```sh
-mkdir -p work/macos-dev-state
-cargo run -p lumen-iced --locked -- \
-  --runtime-dir "$PWD/runtime/macos" \
-  --cwd "$PWD" \
-  --state-file "$PWD/work/macos-dev-state/layout.json"
-```
-
-该命令本次未在 Mac 执行。默认用户状态在 ~/Library/Application Support/LumenIced；
-编辑器和工具测试应另用隔离开发状态。
-
-## 已有基础和未完成项
-
-已有共享 Iced/core/media、portable PTY 的 POSIX shell 路径、无 .exe 工具路径、
-隔离状态目录、.app/Contents/Resources/lumen 路径识别。
-
-2026-11-02 早期 macOS 26 arm64 CI 有编译和 96 项 Rust 测试通过记录，
-见 [PR #2 检查](https://github.com/Y-Deng/lumen-terminal/pull/2/checks)。
-这是历史结果。当前工作区的 macOS 构建和桌面行为仍待真机验证。
-
-下一步：
-
-1. 当前代码实际 Mac 编译/单测，记录架构和工具链。
-2. 原生运行时组装、基础 Shell、分屏/浮窗、终端退出。
-3. Neovim/Yazi/Lcode、Retina/Metal、字体、键盘/中文 IME/剪贴板、图片公式滚动清理。
-4. 验证 macOS 的 Poppler PDF 后端和后台进程清理。后端可从 PATH 或常见安装目录找到同位置的 `pdfinfo` 和 `pdftoppm`。
-5. .app 打包、签名/公证、分发安装及端到端验收。
-
-OS 实现在 crates/lumen-platform/src/macos，POSIX 共用代码在 unix，其余核心保持一份。
-架构审查提出的进一步解耦仍是待办，不是本次已完成重构。
+Rune 已在 Apple Silicon 上验证。此包不含 Windows 的 Lcode。Intel 架构已有下载锁定值，仍需 Intel 真机验证。Developer ID 签名、公证、物理键盘与中文输入法、多显示器缩放仍待验收。[本机验收记录](../../EVIDENCE.md)

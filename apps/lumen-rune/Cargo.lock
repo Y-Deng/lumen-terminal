@@ -1433,6 +1433,8 @@ dependencies = [
  "image",
  "libc",
  "lumen-protocol",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "portable-pty",
  "serde_json",
  "tempfile",
@@ -1661,6 +1663,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "objc2-core-foundation"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
+dependencies = [
+ "bitflags 2.13.2",
+]
+
+[[package]]
+name = "objc2-core-graphics"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2-core-foundation",
 ]
 
 [[package]]
@@ -2261,6 +2282,8 @@ dependencies = [
  "rune-image",
  "rune-json",
  "rune-layout",
+ "rune-media-av",
+ "rune-media-surface",
  "rune-motion",
  "rune-objc",
  "rune-paint",
@@ -2318,6 +2341,14 @@ dependencies = [
  "rune-image",
  "rune-paint",
  "rune-text",
+]
+
+[[package]]
+name = "rune-dbus"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "rune-core",
 ]
 
 [[package]]
@@ -2428,11 +2459,14 @@ dependencies = [
  "rune-gpu",
  "rune-image",
  "rune-json",
+ "rune-media-av",
+ "rune-media-surface",
  "rune-motion",
  "rune-objc",
  "rune-paint",
  "rune-present",
  "rune-render-core",
+ "rune-render-fx",
  "rune-runtime",
  "rune-staging",
  "rune-text",
@@ -2500,6 +2534,36 @@ version = "0.0.1"
 [[package]]
 name = "rune-markdown"
 version = "0.1.0"
+
+[[package]]
+name = "rune-media-av"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "libc",
+ "rune-core",
+ "rune-dbus",
+ "rune-gpu",
+ "rune-image",
+ "rune-media-surface",
+ "rune-objc",
+ "rune-staging",
+ "rune-win32",
+]
+
+[[package]]
+name = "rune-media-surface"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "libc",
+ "rune-core",
+ "rune-gpu",
+ "rune-image",
+ "rune-objc",
+ "rune-staging",
+ "rune-win32",
+]
 
 [[package]]
 name = "rune-motion"

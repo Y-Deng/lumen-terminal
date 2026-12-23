@@ -27,8 +27,9 @@ local function snapshot(media,buffers)
 end
 
 return function(media,buffers)
-  if not vim.env.LUMEN_MEDIA_DIR or not vim.env.LUMEN_HOME or vim.fn.has("win32")==0
-    or vim.fn.executable(vim.fs.joinpath(vim.env.LUMEN_HOME,"bin","lumen-preview.exe"))~=1 then return end
+  local helper=vim.fn.has("win32")==1 and "lumen-preview.exe" or "lumen-preview"
+  if not vim.env.LUMEN_MEDIA_DIR or not vim.env.LUMEN_HOME
+    or vim.fn.executable(vim.fs.joinpath(vim.env.LUMEN_HOME,"bin",helper))~=1 then return end
   local dir=vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR,"rune-reader")
   if not uv.fs_mkdir(dir,448) then return end
   local watch=uv.new_fs_event()

@@ -1,4 +1,8 @@
-# Lumen Rune 0.1.0-alpha.8 · Windows x64
+# Lumen Rune
+
+Rune 是 `main` 的默认桌面前端。参见[跨平台开发说明](../../README.md)和 [macOS 使用指南](../../platforms/macos/README.md)。下文介绍 Windows 运行包。
+
+## Windows x64 · 0.1.0-alpha.8
 
 解压整个目录，双击 **Lumen-Rune.exe** 即可进入 PowerShell。可与 Iced 和旧版 Rune 并存。请保留同目录中的运行文件。
 
@@ -90,16 +94,16 @@ Windows 下设置和布局分别保存在 %LOCALAPPDATA%\LumenRune\display.json 
 
 ## 适用范围
 
-实验前端沿用 Lumen 的 ConPTY、终端解析、布局模型与富媒体协议。Rune 绘制终端和界面，Rune Kit 负责只读阅读器。Neovim 和 Lcode 共用独立的 Typst 0.14.2 排版进程实现。受限的 LaTeX 转换器生成排版内容，进程输出带位置、颜色和基线的曲线路径。Rune 在当前缩放下绘制字形、公式和表格线。普通 Shell、代码和输入框仍按终端网格渲染。超出支持范围的图形会保留原文或回退到位图。
+Windows 前端沿用 Lumen 的 ConPTY、终端解析、布局模型与富媒体协议。Rune 绘制终端和界面，Rune Kit 负责只读阅读器。Neovim 和 Lcode 共用独立的 Typst 0.14.2 排版进程实现。受限的 LaTeX 转换器生成排版内容，进程输出带位置、颜色和基线的曲线路径。Rune 在当前缩放下绘制字形、公式和表格线。普通 Shell、代码和输入框仍按终端网格渲染。超出支持范围的图形会保留原文或回退到位图。
 
-Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 Lcode 双向跳转尚未移植。alpha.5 已在两块 100% 缩放的屏幕间验证滚动，另做了混合 DPI 模拟。物理混合 DPI、OpenCode 登录和复杂动画尚未完整验证。日常工作请先保留 Iced。实测数据与验证范围见随包的《性能与显示对比》。
+Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 Lcode 双向跳转尚未移植。alpha.5 已在两块 100% 缩放的屏幕间验证滚动，另做了混合 DPI 模拟。物理混合 DPI、OpenCode 登录和复杂动画尚未完整验证。这些功能仍可使用 [Iced 兼容版](../../docs/USAGE.md)。实测数据与验证范围见随包的《性能与显示对比》。
 
 ## 源码复现
 
 以下步骤用于源码仓库。体验包直接运行即可。
 
 - 使用 Windows x64、MSVC C++ 工具链、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Cargo 使用独立工作区及锁文件，Iced 的工作区与锁文件保持原样。
-- 在仓库根目录执行下列命令。build.ps1 在仓库同级目录准备 Rune 的干净检出，固定到 521264d37095fc50112d955e08dfcfebd3f56433。随后将其导出到单独的 lumen-rune-src-521264d-input 目录，应用 win32-wheel.patch 和 win32-ime.patch，并复制 src/win32_ime.rs。离线已有依赖可加 -Offline。已有目录与预期版本不符时不会覆盖。
+- 在仓库根目录执行下列命令。build.ps1 通过 prepare.mjs 在仓库的 runtime/ 下准备 Rune 的干净检出，固定到 521264d37095fc50112d955e08dfcfebd3f56433。随后将其导出到单独的 lumen-rune-src-521264d-input 目录，应用 win32-wheel.patch 和 win32-ime.patch，并复制 src/win32_ime.rs。离线已有依赖可加 -Offline。已有目录与预期版本不符时不会覆盖。
 - stage.mjs 需要已解压的 Iced 0.9.0-dev.22 运行包，用其 manifest.json 校验要复用的运行文件。在命令中把 $iced 和 $dest 设置为本机路径。若设置了 CARGO_TARGET_DIR，须把 $exe 指向该位置的 release 目录。请将同次编译的 lumen-preview.exe 留在 lumen-rune.exe 旁边。不要覆盖 Iced 的目录。stage.mjs 会把随包插件的 Lua 模块另外集中写入 nvim-sources.pack，用于减少启动时的文件打开次数。个人配置及另行添加的插件不进入此文件。文件大小或修改时间不匹配时会读取原插件文件。
 
 ~~~powershell

@@ -1,3 +1,55 @@
+# Rune 主线合并验证
+
+Apple Silicon 本地验收，原始日志位于忽略目录 `work/rune-main/`。以下记录对应 `d757bd6` 和 `2bb54d9` 合并后的源码。后面的日期、分支和发布状态按当时记录保留。
+
+## 合并与回归
+
+- Rune 的滚动测试在第 475 步删除部分行后出现 10 行偏移和 9 行历史记录。共享核心现在将超出历史的偏移限制到顶部，新增最小复现和 2,800 步视口检查。见 `dirty-2.log` 和 `rune-test-4.log`。
+- Iced 的空标签测试在异步清理尚未完成时就断言结果。等待清理线程后再验证，见 `tests.log` 与 `tests-final.log`。
+- `cargo +1.99.1 test --locked --offline --manifest-path apps/lumen-rune/Cargo.toml` 通过 30 项、忽略 1 项。根 `cargo test --workspace --locked --offline --no-fail-fast` 通过 160 项、忽略 3 项。两个工作区格式检查、根工作区 Clippy、架构检查和 OpenCode 的两项补丁测试通过。上游 Rune 构建有编译警告。
+
+## macOS Rune 桌面包
+
+- `python3.12 platforms/macos/package.py 'work/rune-main/build1/Lumen Rune.app'` 生成 arm64 本地签名应用。主程序 SHA-256 为 `40c1fcd92000bc420132eb719d820accfda3d76d0dfcc39b351f8fcef55d8d9e`。移动到 `dist/Lumen Rune.app` 后再次验证签名通过。
+- `platforms/macos/verify.py` 检查启动器、LazyVim、worker 重启与取消、排版、滚动及缓存。通过系统启动服务打开测试窗口，清空区域设置并让独立的 .zshrc 把另一个 nvim 排到 PATH 首位。用普通命令打开两页测试 PDF 和中文 Markdown，确认 7 个矢量预览，第二个窗格运行 Yazi。退出后两个 shell 均已结束。
+- 查验 `gui1/gui/` 的中文 shell、两页 PDF、公式截图。红绿测试页的主要色块覆盖预期区域，中文文件名及公式正常。这里使用仓库中的 PDF 测试样本。程序输入未覆盖物理输入法，未进行 Windows 和 Linux 实机验收。
+
+# 历史记录 · macOS Iced
+
+## E10 — macOS Apple Silicon
+
+2026-11-04，在 macOS 27.0.1 (26A434)、arm64、Rust 1.91.1 上从 `origin/main` 的 `6f9a1e6` 开发。以下为本地 `feature/macos-runtime` 工作树的结果。
+
+- 干净基线的工作区测试通过。当时 macOS 跳过 PDF helper、旋转页面及 PTY 作业测试。将既有 PDF 用例启用后，直接解码得到未实现错误，独立 helper 则在解码之前被 `setrlimit` 的 EINVAL 阻断。日志见 `work/macos-baseline.log`、`work/pdf-before.log`。
+- 初次迁移 PTY 测试时，系统 Bash 3.2 对带双引号的后台 PID 表达式触发历史展开。修正命令后，测试还需持续读取交互回显，防止测试自身堵住 PTY。原始输出见 `work/pty-real.log`、`work/cleanup-probe.log`。最终用例运行忽略 HUP 的后台作业，并验证同一机器上的无关 sleep 得以保留。
+- `cargo test --workspace --locked --offline` 通过 **100/100**。覆盖 PDF 双页颜色与尺寸、非法页码、旋转、真实 PTY 调整尺寸、中文、Ctrl+C、主动关闭和 shell 正常退出。fmt、全目标 Clippy（警告视为错误）、架构检查和 release 构建通过。日志为 `work/rust-final.log`、`work/clippy-final.log`、`work/architecture-final.log`、`work/package-final.log`。
+- 最终应用为 `dist/Lumen.app`（arm64，本地 ad-hoc 签名）。主程序 SHA-256 为 `26e98e62abb11e1e73640e97965c2ae6e55f96a63ffa6a84d0309b7d70984e60`。应用包含 Neovim 0.12.6、Yazi 26.9.1、仓库锁定的 34 个插件及字体。签名在实际运行前后均通过 `codesign --verify --deep --strict`。
+- `python3.12 platforms/macos/verify.py dist/Lumen.app work/macos-final` 退出 0。运行时检查覆盖宿主配置隔离、带中文和 shell 特殊字符的文件名、配置修改保留与缺少资源时拒绝回退。隔离 LazyVim 成功加载。结果见 `work/macos-final/{launchers,lazyvim}.json`。
+- 通过 macOS 启动服务打开应用，使用真实窗口、PTY 与 Neovim。检测第一页红色像素后模拟 PgDn，第二页截图有 208,840 个绿色像素、0 个红色像素。随后打开行内公式示例，检测到公式覆盖层，在另一窗格启动 Yazi 并读到目录列表，关闭窗口后复核两个 shell PID 均已退出。结果及两张实际窗口截图位于 `work/macos-final/gui/`。
+- 本次验收使用程序输入。物理键盘、中文 IME、多显示器缩放、Intel 主机及 Developer ID 公证待验证。未在本轮重跑 Windows/Linux；历史平台记录见 E1–E9。本机构建和证据目录已由 Git 忽略，源码修改在本地功能分支工作树，未向远端发布。
+
+## E11 — macOS 中文命令、文件名与正文
+
+- 修复前以无语言环境启动 GUI，在独立 PTY 的系统 zsh 输入 `echo 中文日月`，命令行出现 `<00ad>` 等字节转义，`/bin/ls -1q *.txt` 输出 `????????????.txt`，`locale charmap` 为 `US-ASCII`。同一窗口能正常绘制直接输出的 UTF-8 字节。原始记录见 `work/chinese/zsh-before/result.json`。
+- macOS 创建 shell 时，只有在 `LC_ALL`、`LC_CTYPE`、`LANG` 全部缺失或为空时才补充 `LC_CTYPE=en_US.UTF-8`。新增用例覆盖显式指定的三种变量。最终 Rust 回归 101 项通过，fmt、Clippy、架构检查和 release 打包通过。
+- 从系统启动服务以三个变量均为空的环境运行同一验收程序，zsh 回显和文件名均正确，字符集为 UTF-8。首轮中文检查通过，其后的 PDF 首屏等待超时（`work/chinese/after/gui/result.json`）。同一应用在新证据目录复验时，中文、两页 PDF、Neovim 公式、分屏 Yazi 与退出清理均通过。截图为 `work/cjk-recheck/gui/chinese-shell.png` 和 `work/cjk-recheck/gui/chinese-editor.png`，报告为 `work/cjk-recheck/gui/result.json`。中文输入法的物理键盘交互仍待人工验收。
+- 已更新本地 `dist/Lumen.app` 并复核签名。主程序 SHA-256 为 `3c83182098b2d629e88869bf863ac720e5319ddadd0392f70c487b4a4d9f2098`，此前的应用保存在 `work/chinese/Lumen-before-utf8.app`。
+
+## E12 — macOS 正常启动 Neovim 的 PDF 与 Markdown 预览
+
+- 2026-11-04，本机正常交互式 zsh 在读取个人配置后，`whence -p nvim` 返回 `/opt/homebrew/bin/nvim`。用户在出现问题的窗口确认实际运行 Homebrew Neovim 0.12.2，`exists(':LumenRefresh')` 为 0。此前窗口验收启动了跳过用户配置的 zsh，漏掉了这条路径。
+- 新的 zsh 启动入口恢复原有 ZDOTDIR、加载个人启动文件，并在首次交互提示符处恢复包内 bin 的优先级。验收使用会把另一个 nvim 排在前面的独立 .zshrc，分别输入 `nvim preview.pdf`、退出、`nvim inline.md`。实际窗口截图确认两页 PDF 和 Markdown 公式。结果和截图见 `work/preview-repair/gui-acceptance/gui/`，检查程序退出 0。
+- 将新包放到 `dist/Lumen.app` 后，另用正常窗口（未使用 self-test）、本机 zsh 配置和独立的临时编辑器状态目录复验。两个独立 Neovim 进程的 `v:progpath` 均位于该应用内部，`exists(':LumenRefresh')` 均为 2；PDF 页数为 2，Markdown 有公式标记及 6 个缓存资源。结果见 `work/preview-repair/regular shell/`。
+- 三组全新状态目录又分别冷启动 PDF 和 Markdown，六次渲染检查全部通过，E11 的偶发首屏超时本轮未复现。详见 `work/preview-repair/cold starts/`。101 项 Rust 测试、fmt、Clippy 和架构检查通过。
+- 当前主程序 SHA-256 为 `98661d68e240c71d825d80e4c082ffd07d6140ffa6cc5f913a7367d8d3ceb363`。替换后已再次验证签名。源码修改保留在本地工作树。
+
+## E13 — macOS PDF 正文缩在页面中央
+
+- 旧解码器把 600 × 450 pt 的测试页传给 Quartz，目标位图为 2048 × 1536 px。页内 540 × 390 pt 的色块却只绘制为 540 × 390 px，左上角位于 (754, 573)。此前只统计页面颜色和像素总数，漏掉了内容实际占用的页面比例。新增的页内坐标检查和带偏移的旋转标记检查均在修复前失败（`work/pdf-scale/test-before.log`）。
+- 位图绘图上下文现在显式将旋转后的 PDF 点数换算为像素，Quartz 在原页面单位内处理裁切框与方向。修复后该色块为 1844 × 1332 px，左上角 (102, 102)，与 Poppler 在同样裁切框和输出尺寸下的结果一致。
+- 101 项 Rust 测试、fmt、Clippy、架构、release 和签名检查通过。GUI 验证两页 PDF、翻页、公式和 Yazi，运行记录在 `work/pdf-scale/verified/`。同一测试页在相同窗口下的前后对照见 `work/pdf-scale/compare-window.png`（左旧右新）。
+- 当前 `dist/Lumen.app` 内 `bin/lumen-media` 的 SHA-256 为 `9aa116f4e96f4ca8196ae30e54b4386a9e0e1904a2dda87198e46253311127c5`。已打开的 Neovim 可用 `:LumenRefresh` 重新解码当前页。
+
 # EVIDENCE — GitHub 源码备份与 Mac 交接
 
 2026-12-01，Asia/Shanghai；Windows x64，本次没有 Mac 执行环境。M 系列是本轮核验；下方 K/I 等为历史，除明确写明重算哈希外未重新运行。

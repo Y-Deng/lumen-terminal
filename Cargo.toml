@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["apps/lumen-desktop", "crates/lumen-core", "crates/lumen-media", "crates/lumen-platform", "crates/lumen-protocol"]
-default-members = ["apps/lumen-desktop", "crates/lumen-media", "crates/lumen-platform"]
-exclude = ["legacy/tauri/src-tauri"]
+default-members = ["crates/lumen-core", "crates/lumen-media", "crates/lumen-platform", "crates/lumen-protocol"]
+# The primary UI and its pinned upstream use Rust 1.99.1 in their own workspaces.
+exclude = ["apps/lumen-rune", "runtime", "legacy/tauri/src-tauri"]
 
 [workspace.package]
 version = "0.9.0-dev.22"

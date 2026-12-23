@@ -98,7 +98,7 @@ fn gif_without_loop_extension_plays_once_and_frame_limits_reject() {
     assert!(decode(&path, 1).err().unwrap().contains("120 frames"));
 }
 #[test]
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn isolated_helper_renders_pdf_pages_and_rejects_bad_pages() {
     let dir = tempfile::tempdir().unwrap();
     lumen_media::fixtures::prepare(dir.path()).unwrap();
@@ -122,14 +122,21 @@ fn isolated_helper_renders_pdf_pages_and_rejects_bad_pages() {
             (decoded.info.source_width, decoded.info.source_height),
             (800, 600)
         );
-        assert_eq!(decoded.info.frames[0].width, 2048);
-        assert!(
-            decoded.pixels[0]
-                .chunks_exact(4)
-                .filter(|p| p[channel] > 180 && p[2] < 100)
-                .count()
-                > 100000
-        );
+        let frame = &decoded.info.frames[0];
+        assert_eq!((frame.width, frame.height), (2048, 1536));
+        // The fixture paints (30, 30)..(570, 420) on a 600 x 450 pt page.
+        // Check page-relative positions, so a tiny centered page cannot pass.
+        for (x, y) in [
+            (frame.width / 12, frame.height / 10),
+            (frame.width * 11 / 12, frame.height * 9 / 10),
+        ] {
+            let offset = ((y * frame.width + x) * 4) as usize;
+            let pixel = &decoded.pixels[0][offset..offset + 4];
+            assert!(
+                pixel[channel] > 180 && pixel[2] < 100,
+                "page {page} rectangle missing at ({x}, {y}): {pixel:?}"
+            );
+        }
     }
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_lumen-media"))
         .arg(dir.path().join("preview.pdf"))
@@ -141,14 +148,17 @@ fn isolated_helper_renders_pdf_pages_and_rejects_bad_pages() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
-fn linux_pdf_rotation_preserves_source_dimensions() {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn pdf_rotation_preserves_source_dimensions() {
     let dir = tempfile::tempdir().unwrap();
+    // Bottom-left in PDF coordinates maps to top-left after clockwise rotation.
+    let marks = "1 0 0 rg 20 30 60 45 re f\n0 0 1 rg 560 435 60 45 re f\n";
+    let stream = format!("<< /Length {} >>\nstream\n{marks}endstream", marks.len());
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 450] /Rotate 90 /Resources << >> /Contents 4 0 R >>",
-        "<< /Length 0 >>\nstream\nendstream",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [20 30 620 480] /Rotate 90 /Resources << >> /Contents 4 0 R >>",
+        &stream,
     ];
     let mut pdf = String::from("%PDF-1.4\n");
     let mut offsets = vec![0];
@@ -175,4 +185,12 @@ fn linux_pdf_rotation_preserves_source_dimensions() {
         (media.info.frames[0].width, media.info.frames[0].height),
         (1536, 2048)
     );
+    for (x, y, channel) in [(76, 102, 0), (1459, 1945, 2)] {
+        let offset = (y * 1536 + x) * 4;
+        let pixel = &media.pixels[0][offset..offset + 4];
+        assert!(
+            pixel[channel] > 180 && pixel[1] < 100,
+            "rotated marker missing at ({x}, {y}): {pixel:?}"
+        );
+    }
 }

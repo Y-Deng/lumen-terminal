@@ -5,6 +5,7 @@ pub struct Limit;
 pub fn memory_limit() -> Result<Limit, String> {
     // Inherited by Poppler. Decoder lifetime is also capped by the watchdog above.
     for (resource, soft, hard) in [
+        #[cfg(target_os = "linux")]
         (libc::RLIMIT_AS, 768 * 1024 * 1024, 768 * 1024 * 1024),
         (libc::RLIMIT_FSIZE, 80 * 1024 * 1024, 80 * 1024 * 1024),
         (libc::RLIMIT_CPU, 18, 20),
@@ -22,5 +23,7 @@ pub fn memory_limit() -> Result<Limit, String> {
             ));
         }
     }
+    #[cfg(target_os = "macos")]
+    crate::macos::watch_decoder_memory()?;
     Ok(Limit)
 }

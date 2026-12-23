@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const app = dirname(fileURLToPath(import.meta.url));
-const rune = resolve(app, '../../../lumen-rune-src-521264d');
+const rune = resolve(app, '../../runtime/lumen-rune-src-521264d');
 const sha = data => createHash('sha256').update(data).digest('hex');
 const [iced, exe, out, cli] = process.argv.slice(2).map(p => resolve(p));
 if (!cli || existsSync(join(out, 'manifest.json')) || existsSync(join(out,'Lumen-Iced.exe')))

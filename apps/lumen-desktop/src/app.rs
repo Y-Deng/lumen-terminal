@@ -261,6 +261,10 @@ mod tests {
         app.remove(2);
         assert!(app.workspaces.is_empty() && app.panes.is_empty());
         assert!(app.focus().is_none());
+        // Real PTYs can still be shutting down when the last tab disappears.
+        for pending in app.cleanup.drain(..) {
+            pending.join().unwrap();
+        }
         // The event loop must request process exit, not leave an empty tab.
         assert!(app.update(Message::Tick).units() > 0);
         let (done, waiting) = std::sync::mpsc::channel();
@@ -708,7 +712,7 @@ pub enum Message {
     Save,
     CloseWindow,
     RequestCloseWindow,
-    #[cfg_attr(not(windows), allow(dead_code))] // constructed by the Windows acceptance runner
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Screenshot(PathBuf, iced::window::Screenshot),
     #[cfg_attr(not(windows), allow(dead_code))]
     AcceptanceError(String),
@@ -1007,7 +1011,7 @@ impl App {
         self.cleanup.retain(|task| !task.is_finished());
         // Iced can deliver queued pointer/key events before the exit task runs.
         if !(!self.workspaces.is_empty()
-            || matches!(message, Message::NewTab)
+            || matches!(message, Message::NewTab | Message::CloseWindow)
             || (matches!(message, Message::Tick) && self.smoke.is_some()))
         {
             return self.exit_when_clean();
@@ -1370,8 +1374,11 @@ impl App {
                 Err(e) => self.status = e,
             },
             Message::CloseWindow => {
-                self.panes.clear();
-                return iced::exit();
+                self.smoke = None;
+                for id in self.panes.keys().copied().collect::<Vec<_>>() {
+                    self.remove(id);
+                }
+                return self.exit_when_clean();
             }
             Message::AcceptanceError(error) => {
                 if let Some(smoke) = &mut self.smoke {
@@ -1523,33 +1530,40 @@ impl App {
             .focus()
             .and_then(|id| self.panes.get(&id))
             .is_some_and(|p| p.core.presentation.capture_keys);
-        if !(self.locked ^ application_keys) {
-            if modifiers.control() && !modifiers.alt() {
-                match c.as_str() {
-                    "+" | "=" => return self.update(Message::DisplayZoom(1)),
-                    "-" | "_" => return self.update(Message::DisplayZoom(-1)),
-                    "0" => return self.update(Message::DisplayZoom(0)),
-                    "," => return self.update(Message::Settings),
-                    _ => {}
-                }
+        let shortcuts = self.locked == application_keys;
+        if shortcuts && modifiers.control() && !modifiers.alt() {
+            match c.as_str() {
+                "+" | "=" => return self.update(Message::DisplayZoom(1)),
+                "-" | "_" => return self.update(Message::DisplayZoom(-1)),
+                "0" => return self.update(Message::DisplayZoom(0)),
+                "," => return self.update(Message::Settings),
+                _ => {}
             }
-            if modifiers.control() && modifiers.shift() {
-                match c.as_str() {
-                    "c" => {
-                        if let Some(value) = self
-                            .focus()
-                            .and_then(|id| self.panes.get(&id))
-                            .and_then(|p| p.core.term.selection_to_string())
-                        {
-                            return iced::clipboard::write(value);
-                        }
-                        return Task::none();
+        }
+        let mac_command = cfg!(target_os = "macos") && modifiers.logo();
+        if (shortcuts && modifiers.control() && modifiers.shift())
+            || (mac_command && modifiers == keyboard::Modifiers::LOGO)
+        {
+            match c.as_str() {
+                "c" => {
+                    if let Some(value) = self
+                        .focus()
+                        .and_then(|id| self.panes.get(&id))
+                        .and_then(|p| p.core.term.selection_to_string())
+                    {
+                        return iced::clipboard::write(value);
                     }
-                    "v" => return iced::clipboard::read().map(Message::Paste),
-                    "s" => return self.update(Message::Save),
-                    _ => {}
+                    return Task::none();
                 }
+                "v" => return iced::clipboard::read().map(Message::Paste),
+                "s" => return self.update(Message::Save),
+                _ => {}
             }
+        }
+        if mac_command {
+            return Task::none();
+        }
+        if shortcuts {
             if modifiers.control() {
                 if let Some(mode) = match c.as_str() {
                     "p" => Some('p'),
@@ -1680,6 +1694,10 @@ impl App {
     }
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![self.wake.subscription()];
+        #[cfg(target_os = "macos")]
+        if self.smoke.is_some() {
+            subscriptions.push(iced::time::every(Duration::from_millis(20)).map(|_| Message::Tick));
+        }
         #[cfg(windows)]
         if let Some(smoke) = &self.smoke {
             if smoke.benchmark_frames() {

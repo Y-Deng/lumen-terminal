@@ -384,7 +384,7 @@ end
 -- Add a whole-line alternative only for unambiguous prose. Never turn a code
 -- fence, a macro, or an interactive link into an uneditable paragraph.
 local rune_prose = vim.env.LUMEN_HOME and not vim.env.LUMEN_RASTER_ONLY
-  and vim.uv.fs_stat(vim.fs.joinpath(vim.env.LUMEN_HOME,"Lumen-Rune.exe")) ~= nil
+  and vim.fn.executable(vim.fs.joinpath(vim.env.LUMEN_HOME,"bin",vim.fn.has("win32")==1 and "lumen-preview.exe" or "lumen-preview")) == 1
 local function prose_enabled(buf)
   local enabled=vim.b[buf].lumen_prose
   if enabled==nil then enabled=vim.g.lumen_prose end

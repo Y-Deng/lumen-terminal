@@ -118,7 +118,7 @@ fn header(s: &State, w: f32) -> El {
             .items_center()
             .fill(c(if selected { 0x242d36 } else { BASE }))
             .child(glyph(&TERM, ink))
-            .child(label("PowerShell", if selected { TXT } else { MID }, 12.5))
+            .child(label(SHELL_LABEL, if selected { TXT } else { MID }, 12.5))
             .child(spacer())
             .child(label(format!("{:02}", i + 1), ink, 11.));
         bar = bar.child(interactive(tab).on_press(move |s: &mut State| {
@@ -312,7 +312,7 @@ fn cascade(w: f32, h: f32, count: usize) -> Vec<Rect> {
 fn float_name(p: &Terminal) -> String {
     let title = p.core.title.trim();
     if title.is_empty() {
-        return "PowerShell".into();
+        return SHELL_LABEL.into();
     }
     let mut chars = title.chars().filter(|ch| !ch.is_control());
     let mut name: String = chars.by_ref().take(26).collect();

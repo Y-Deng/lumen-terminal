@@ -125,8 +125,8 @@ end})
 
 local function warm() return channel~=nil end
 local function prime(mode,owner)
-  if channel or leaving or vim.fn.has("win32")==0 or not vim.env.LUMEN_MEDIA_DIR or not vim.env.LUMEN_HOME then return channel end
-  local path=vim.fs.joinpath(vim.env.LUMEN_HOME,"bin","lumen-preview.exe")
+  if channel or leaving or not vim.env.LUMEN_MEDIA_DIR or not vim.env.LUMEN_HOME then return channel end
+  local path=vim.fs.joinpath(vim.env.LUMEN_HOME,"bin",vim.fn.has("win32")==1 and "lumen-preview.exe" or "lumen-preview")
   if vim.fn.executable(path)==1 then return launch(path,mode,owner or "") end
 end
 local function run(argv,opts,callback)

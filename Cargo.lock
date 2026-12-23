@@ -2433,6 +2433,8 @@ dependencies = [
  "image",
  "libc",
  "lumen-protocol",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "portable-pty",
  "serde_json",
  "tempfile",

@@ -1,14 +1,15 @@
-# Shared workspace architecture
+# Lumen Rune and the shared terminal
 
-The development workspace starts at Windows `iced-v0.8.1`, with selected OS
-adapters imported from Linux commit `94e28369c5f63d67c2d2d75aa54665433ac21538`.
-Version `0.9.0-dev.10` continues that shared workspace; it is a development
-refactor, not a replacement for the preserved Windows stable releases.
+Rune is the primary frontend on `main`. Root npm scripts prepare the pinned Rune
+source and use the independent Rust 1.99.1 workspace in `apps/lumen-rune`.
+The root Rust 1.91.1 workspace builds shared crates by default. Both frontends
+use the same local crate paths. Run `npm run check` to verify these boundaries.
 
 ## Source ownership
 
 ```text
-Cargo.toml / Cargo.lock          one workspace, one dependency lock
+Cargo.toml / Cargo.lock          shared crates and Iced compatibility lock
+apps/lumen-rune/                 primary GUI, vector previews, lumen-preview, Cargo.lock
 apps/lumen-desktop/              Iced events, windows, widgets, GPU image cache
 crates/lumen-protocol/           lightweight display/control contracts (no OS/GPU)
 crates/lumen-core/               VT grid, Kitty/SIXEL, animation, anchors, layout
@@ -16,9 +17,9 @@ crates/lumen-media/              math rasterization, images/GIF, cache, decoder
 crates/lumen-platform/           OS boundary and bundled tool launchers
   src/windows/                  ConPTY, Job Objects, Windows PDF, process probes
   src/linux/                    Linux session ownership/pidfd and Poppler PDF
-  src/macos/                    macOS state/probes and Poppler lookup
-  src/poppler.rs                Linux/macOS shared PDF raster pipeline
-  src/unix/                     POSIX shell and resource limits shared by Unix
+  src/poppler.rs                Linux PDF raster pipeline
+  src/macos/                    Darwin session signaling, Quartz PDF and decoder memory monitoring
+  src/unix/                     POSIX shell, session leader ownership and resource limits
 integrations/nvim/              one Lua preview implementation for all systems
 integrations/display-metrics.json single logical-cell/baseline/raster-density source
 integrations/opencode/          pinned upstream TUI rich-block adapter
@@ -54,9 +55,12 @@ as they were archived at the handoff checkpoint.
 
 ```mermaid
 flowchart TD
-  Desktop[apps/lumen-desktop: Iced] --> Core[lumen-core]
-  Desktop --> Media[lumen-media]
-  Desktop --> Platform[lumen-platform]
+  Rune[apps/lumen-rune] --> Core[lumen-core]
+  Rune --> Media[lumen-media]
+  Rune --> Platform[lumen-platform]
+  Desktop[apps/lumen-desktop: Iced] --> Core
+  Desktop --> Media
+  Desktop --> Platform
   Core --> Media
   Media --> Platform
   Platform --> Windows[windows]
@@ -72,7 +76,7 @@ flowchart TD
 bytes, image buffers, PTY events and errors. `lumen-media` converts OS PDF pages
 to the bounded cache format; it owns Typst/MiTeX and the disposable decoder.
 `lumen-core` implements protocol/model logic once and can be tested without
-Iced, wgpu, a window, Neovim or a live PTY. It may call the shared media service;
+Rune, Iced, wgpu, a window, Neovim or a live PTY. It may call the shared media service;
 its normal dependency graph has no GUI or GPU crates.
 
 Shared images contain immutable RGBA bytes and a stable identity, not an Iced
@@ -139,6 +143,7 @@ and `bin/lumen-media[.exe]`, so Lua does not need separate platform forks.
 | Neovim inline placement/line height | `integrations/nvim` and shared Lua tests |
 | Formula rasterization/cache serialization | `crates/lumen-media` |
 | Shell startup, OS process cleanup, PDF API | `crates/lumen-platform/src/<os>` |
+| Rune input, vector drawing, layout and macOS probe | `apps/lumen-rune/src` |
 | Iced input, pane/tab interaction and drawing | `apps/lumen-desktop` |
 | Runtime downloads, bundle layout, installer/signing | `platforms/<os>` |
 
@@ -153,14 +158,16 @@ Start new platform features on short-lived branches from `origin/main`.
 The Windows release tags and historical Linux branch provide recovery points
 and document the origins of the platform adapters.
 
-`.github/workflows/ci.yml` defines build/unit/Clippy jobs on Windows, Linux and
+`.github/workflows/ci.yml` defines Rune build/test and shared build/test/Clippy jobs on Windows, Linux and
 macOS. A defined job is not a completed run, and unit tests are not GUI evidence.
-The current latest GUI acceptance runner is explicitly Windows-only; running
-`--self-test` elsewhere fails clearly until its platform scenarios are migrated.
-See root STATUS/EVIDENCE for this checkout's actual results.
+Windows has the full GUI suite. macOS has a packaged-app smoke test using its
+own shell commands, two PDF screenshots, Neovim formulas and a split Yazi pane.
+Linux still needs desktop automation. See STATUS/EVIDENCE for actual results.
 
-macOS still needs a PDF backend, robust descendant-process cleanup, runtime
-assembly, `.app` signing/notarization and actual desktop validation. Linux has
+The macOS bundle keeps its GUI under Contents/MacOS and isolated tools under
+Contents/Resources/lumen. The PTY guard keeps the session leader waitable during
+cleanup. Darwin signals session members using Mach task audit tokens. Developer
+ID signing, notarization, Intel and physical IME validation remain open. Linux has
 imported PTY/PDF/package code, but its historical WSL results do not validate
 this combination with the newer Windows core.
 

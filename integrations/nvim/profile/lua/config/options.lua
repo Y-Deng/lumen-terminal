@@ -25,6 +25,11 @@ if vim.fn.has("win32") == 1 then
   return
 end
 
+-- Neovim's macOS provider uses the system pbcopy/pbpaste tools.
+if vim.fn.has("macunix") == 1 then
+  return
+end
+
 -- WSL 剪贴板：让 "+ 寄存器走 Windows 剪贴板（UTF-8，避免中文乱码）
 -- 复制使用 usr_tools/wsl-clip，粘贴使用 powershell Get-Clipboard
 local wsl_clip = vim.fn.stdpath("config") .. "/usr_tools/wsl-clip"

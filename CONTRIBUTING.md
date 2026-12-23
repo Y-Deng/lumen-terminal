@@ -1,36 +1,35 @@
 # Development workflow
 
 Read [architecture](docs/ARCHITECTURE.md) and [STATUS](STATUS.md) first.
-Work in the root Cargo workspace. `legacy/tauri` is an archive, not a dependency.
-Keep user configurations, generated runtime files and old releases unchanged.
-
-For the 2026-12-01 Mac handoff, start from `origin/feature/macos-dev` (fixed
-checkpoint `macos-dev-base-2026-12-01`). It includes Windows dev.15 fixes not yet
-merged into `main`. Keep using the shared core: this is a source checkpoint, not
-a permanent platform fork. Once integrated, start from the updated `origin/main`.
+Start new work from `origin/main`. Rune owns new desktop features in
+`apps/lumen-rune`. Keep shared changes in `crates/` and `integrations/`.
+Iced is a compatibility frontend. Preserve user configurations, generated
+runtimes and older releases. The Tauri code under `legacy/` is historical.
 
 ```sh
 git fetch origin
-git switch -c feature/macos-pdf origin/feature/macos-dev
-# For a Linux task use a different short-lived branch, e.g. feature/linux-runtime.
-```
-
-```sh
-cargo build --workspace --locked
-cargo test --workspace --locked
+git switch -c feature/rune-preview origin/main
+rustup toolchain install 1.99.1 1.91.1 --component rustfmt --component clippy
+npm run build
+npm run check
+npm test
+npm run lint
+cargo +1.99.1 fmt --manifest-path apps/lumen-rune/Cargo.toml --check
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-node tools/check-architecture.mjs
+cargo test --workspace --locked
+node --test tools/opencode/patches.test.mjs
 ```
 
-Rust is pinned by `rust-toolchain.toml`. Node 22+ runs repository tooling only;
-there is no Node/WebView requirement in the application. Avoid updating unrelated
-locked dependency versions while changing a single platform.
+Node 22+ and Git prepare the pinned Rune checkout and patched export under
+`runtime/`. These are disposable build inputs. Edit the tracked patches and
+sources under `apps/lumen-rune` and regenerate the export in a fresh directory.
+Rune has its own Cargo.lock and Rust 1.99.1 toolchain. The root workspace uses
+Rust 1.91.1 and defaults to shared crates. Use `--workspace` to include Iced.
+Keep both lockfiles consistent with shared changes. For platform packaging see
+[macOS](platforms/macos/README.md) and [Windows](apps/lumen-rune/README.md).
 
 For model-only work use `cargo test -p lumen-core --locked`. For platform changes
-run that platform's real PTY/decoder tests as well as the shared suite. Windows
-package/GUI evidence commands are in `platforms/windows/README.md`; Linux and
-macOS instructions explicitly list what remains unverified.
+run that platform's real PTY/decoder tests as well as the shared suite. Check [STATUS](STATUS.md) for platform-specific limits.
 
 Use one commit series for a shared change, not copied fixes on each OS branch.
 Record a failing reproduction before claiming a regression is fixed. Formula

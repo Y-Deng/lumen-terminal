@@ -81,6 +81,10 @@ impl Terminal {
             closed: false,
         }
     }
+    #[cfg(target_os = "macos")]
+    pub fn shell_pid(&self) -> Option<u32> {
+        self.session.as_ref()?.pid
+    }
     pub fn vector_counts(&self) -> (usize, usize) {
         (
             self.surface.vectors.preview_count,
@@ -116,7 +120,7 @@ impl Terminal {
             }
             Err(message) => {
                 self.core
-                    .feed(format!("\x1b[31mPowerShell failed: {message}\x1b[0m\r\n").as_bytes());
+                    .feed(format!("\x1b[31mShell failed: {message}\x1b[0m\r\n").as_bytes());
             }
         }
         self.invalidate();

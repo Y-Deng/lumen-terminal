@@ -1,3 +1,7 @@
+# Rune mainline
+
+Start new branches from `origin/main`. [Rune](../apps/lumen-rune/) is the primary desktop frontend. The following records describe earlier checkpoints and their upload status at the time.
+
 # Neovim / Lcode context checkpoint — 2026-12-01 (local only)
 
 Branch `feature/nvim-lcode-context`, source commit `65c634d92028699a06ce07e167e7bbcadcfa7b38`, annotated tag `iced-v0.9.0-dev.12`. This feature has **not been pushed**. The source/history backup has been restored independently and checked with `git fsck`; see [EVIDENCE N6](../EVIDENCE.md). The Windows ZIP is separately hash-verified; old 0.8.1/dev.11 packages remain unchanged. Final documentation commit, backup and clean-state identity: `../../work/context-final-identity.json` relative to the repository root.
@@ -17,7 +21,7 @@ The Windows 0.8.1 release is tagged `iced-v0.8.1` and its maintenance branch is
 [architecture](ARCHITECTURE.md) for new paths. `native/` references below are historical. New source-only checkpoints
 use `node tools/backup-source.mjs HEAD`; runtime release backups remain separate.
 
-## Current mainline: Iced
+## Historical Iced mainline
 
 2026-11-02 GitHub backup follow-up: Windows 0.7.9, 0.8.0 and 0.8.1 branches
 and immutable annotated tags have now been pushed and read back from the private

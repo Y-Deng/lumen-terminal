@@ -16,7 +16,9 @@ mod widget;
 #[cfg(all(test, windows))]
 #[path = "acceptance/yazi_probe.rs"]
 mod yazi_probe;
-use lumen_core::{core, formula, layout};
+#[cfg(any(windows, test))]
+use lumen_core::formula;
+use lumen_core::{core, layout};
 use lumen_platform::session as backend;
 
 fn main() -> iced::Result {
@@ -65,9 +67,9 @@ fn main() -> iced::Result {
     root = std::path::absolute(root).expect("Absolute runtime path");
     cwd = std::path::absolute(cwd).expect("Absolute working directory");
     state = std::path::absolute(state).expect("Absolute state path");
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let cjk_font = std::fs::read(root.join("fonts/NotoSansCJKsc-Regular.otf")).ok();
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let symbols_font = std::fs::read(root.join("fonts/SymbolsNerdFontMono-Regular.ttf")).ok();
     let application = iced::application(
         move || {
@@ -89,12 +91,12 @@ fn main() -> iced::Result {
     .scale_factor(|app: &app::App| app.display_scale as f32)
     .window_size((1440., 920.))
     .exit_on_close_request(false);
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let application = match cjk_font {
         Some(font) => application.font(font),
         None => application,
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let application = match symbols_font {
         Some(font) => application.font(font),
         None => application,

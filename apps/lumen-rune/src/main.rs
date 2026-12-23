@@ -2,6 +2,7 @@
 mod ime;
 mod paths;
 mod preferences;
+#[cfg_attr(target_os = "macos", path = "macos_probe.rs")]
 mod probe;
 #[cfg(test)]
 mod properties;
@@ -18,6 +19,8 @@ use rune_kit::math;
 use std::{cell::RefCell, collections::BTreeMap, path::PathBuf};
 use terminal::Terminal;
 
+const SHELL_LABEL: &str = if cfg!(windows) { "PowerShell" } else { "Shell" };
+
 struct Config {
     root: PathBuf,
     cwd: PathBuf,
@@ -27,11 +30,8 @@ struct Config {
 }
 impl Config {
     fn read() -> Self {
-        let root = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_owned();
+        let root = lumen_platform::paths::runtime_root(&std::env::current_exe().unwrap())
+            .expect("Runtime path");
         let cwd = lumen_platform::paths::home().unwrap_or_else(|| std::env::current_dir().unwrap());
         let mut c = Self {
             root,
@@ -244,7 +244,7 @@ impl State {
         if tab || self.tabs.is_empty() {
             self.current = self.tabs.len();
             self.tabs
-                .push(Tab::from(Workspace::new("PowerShell".into(), id)));
+                .push(Tab::from(Workspace::new(SHELL_LABEL.into(), id)));
         } else {
             let t = &mut self.tabs[self.current];
             t.zoom = false;
@@ -615,7 +615,10 @@ fn main() {
         on_key: Some(on_key),
         min_size: Some((480., 320.)),
         fonts: &[include_bytes!("../fonts/SymbolsNerdFontMono-Regular.ttf")],
+        #[cfg(windows)]
         families: ("Segoe UI, Microsoft YaHei UI", "Consolas"),
+        #[cfg(target_os = "macos")]
+        families: ("Helvetica Neue, PingFang SC", "Menlo"),
         ..AppSpec::new("Lumen  /  Rune", (1440., 920.), State::new, ui::view)
     });
     // Drain PTY notifications on the event loop even when the next DXGI

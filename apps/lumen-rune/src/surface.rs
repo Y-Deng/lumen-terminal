@@ -16,7 +16,12 @@ use std::rc::Rc;
 pub const CW: f32 = 9.;
 pub const CH: f32 = 20.;
 pub const BG: u32 = 0x14181b;
+#[cfg(windows)]
 pub const DEFAULT_FONT: &str = "Microsoft YaHei UI";
+#[cfg(target_os = "macos")]
+pub const DEFAULT_FONT: &str = "PingFang SC";
+#[cfg(target_os = "linux")]
+pub const DEFAULT_FONT: &str = "Noto Sans CJK SC";
 const SYMBOLS: &str = "Symbols Nerd Font Mono";
 pub(crate) fn is_private(ch: char) -> bool {
     matches!(ch, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}')
@@ -78,8 +83,9 @@ fn shape(
     block: Option<usize>,
     family: &'static str,
 ) -> Row {
-    // Consolas has a 1126/2048 em advance. Keep its ASCII advance on the PTY grid.
-    let style = TextStyle::new(CW * scale * 2048. / 1126., 400.)
+    // Match the native monospace font's advance to the PTY grid.
+    let advance = if cfg!(windows) { 1126. } else { 1233. };
+    let style = TextStyle::new(CW * scale * 2048. / advance, 400.)
         .mono()
         .lh(CH * scale)
         .features("'liga' 0, 'calt' 0, 'kern' 0");
@@ -258,6 +264,16 @@ mod tests {
                     core.feed(format!("行内公式 {step} e\u{301} 光标\r\n").as_bytes());
                 }
             }
+            use alacritty_terminal::grid::Dimensions;
+            let grid = core.term.grid();
+            assert!(
+                grid.display_offset() <= grid.history_size(),
+                "step {step} op {} offset {} history {} rows {}",
+                state % 19,
+                grid.display_offset(),
+                grid.history_size(),
+                core.rows
+            );
             if state % 19 != 1 {
                 surface.invalidate();
             }

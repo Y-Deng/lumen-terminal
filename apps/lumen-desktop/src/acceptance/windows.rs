@@ -209,7 +209,7 @@ impl Smoke {
             serde_json::to_vec_pretty(&report).unwrap(),
         )
         .unwrap();
-        app.update(Message::CloseWindow)
+        Task::done(Message::CloseWindow)
     }
     pub fn step(&mut self, app: &mut App) -> Task<Message> {
         if self.finished {

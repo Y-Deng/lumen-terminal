@@ -1,7 +1,7 @@
 use portable_pty::CommandBuilder;
 pub fn command(shell: &str, testing: bool) -> Result<CommandBuilder, String> {
     let program = if testing {
-        std::path::PathBuf::from("/bin/bash")
+        std::path::PathBuf::from(crate::POSIX_SHELL)
     } else if shell == "default" {
         std::env::var_os("SHELL")
             .map(std::path::PathBuf::from)
@@ -15,7 +15,12 @@ pub fn command(shell: &str, testing: bool) -> Result<CommandBuilder, String> {
         p
     };
     let mut cmd = CommandBuilder::new(program);
+    #[cfg(target_os = "macos")]
+    crate::macos::set_default_ctype(&mut cmd);
     if testing {
+        #[cfg(target_os = "macos")]
+        cmd.args(["-d", "+o", "checkjobs"]); // Session supplies an isolated ZDOTDIR.
+        #[cfg(not(target_os = "macos"))]
         cmd.args(["--noprofile", "--norc"]);
         cmd.env("PS1", "LUMEN$ ");
         cmd.env("HISTFILE", "/dev/null");

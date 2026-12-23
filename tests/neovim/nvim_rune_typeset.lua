@@ -23,7 +23,8 @@ local function render()
     {source=[[\int_0^1 x\,dx=\frac{1}{2}\tag{7}]],foreground="#ffffff"},
     {format="table",source=vim.json.encode({align={"l","r"},rows={{"A","B"},{"积分","$1/2$"}}}),foreground="#ffffff"},
     {source=[[\input{forbidden}]],foreground="#ffffff"}}
-  run({vim.fs.joinpath(home,"bin/lumen-media.exe"),"--math"},{stdin=vim.json.encode(batch),env={LUMEN_MATH_OWNER="123456789abcdef0"}},function(r)response=r end)
+  local helper=vim.fs.joinpath(home,"bin",vim.fn.has("win32")==1 and "lumen-media.exe" or "lumen-media")
+  run({helper,"--math"},{stdin=vim.json.encode(batch),env={LUMEN_MATH_OWNER="123456789abcdef0"}},function(r)response=r end)
   assert(vim.wait(10000,function()return response~=nil end,10))
   local results=assert(vim.json.decode(response.stdout).results,response.stdout)
   for i=1,3 do

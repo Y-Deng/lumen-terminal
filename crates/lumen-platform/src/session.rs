@@ -1,5 +1,7 @@
 //! GUI-independent PTY ownership. All blocking pipe I/O lives off the UI thread.
-use portable_pty::{native_pty_system, ChildKiller, PtySize};
+#[cfg(windows)]
+use portable_pty::ChildKiller;
+use portable_pty::{native_pty_system, PtySize};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -45,14 +47,15 @@ pub struct Session<T = Vec<u8>> {
     pub media_dir: Arc<tempfile::TempDir>,
     #[cfg(windows)]
     _job: crate::windows::process_job::ProcessJob,
-    #[cfg(target_os = "linux")]
-    process_session: Arc<crate::linux::process_session::ProcessSession>,
+    #[cfg(unix)]
+    process_session: Arc<crate::unix::process_session::ProcessSession>,
     pub pid: Option<u32>,
     pub output: mpsc::Receiver<Output<T>>,
     // Normal exit must not queue behind PTY bytes or wait for ConPTY EOF.
     pub closed: mpsc::Receiver<()>,
     input: Option<Arc<mpsc::SyncSender<Input>>>,
     pending_size: Arc<PendingSize>,
+    #[cfg(windows)]
     killer: Arc<Mutex<Box<dyn ChildKiller + Send + Sync>>>,
 }
 impl Session {
@@ -112,12 +115,16 @@ impl<T: Send + 'static> Session<T> {
         cmd.env("LUMEN_EDITOR_SCOPE", std::process::id().to_string());
         cmd.cwd(cwd);
         if testing {
+            #[cfg(target_os = "macos")]
+            cmd.env("ZDOTDIR", cwd.join("zsh"));
             cmd.env("TEMP", cwd.join("temp"));
             cmd.env("TMP", cwd.join("temp"));
             cmd.env("TMPDIR", cwd.join("temp"));
             cmd.env("LUMEN_NVIM_STATE", cwd.join("editor-state"));
             cmd.env("LUMEN_YAZI_STATE", cwd.join("yazi-state"));
         }
+        #[cfg(target_os = "macos")]
+        crate::macos::configure_zsh(&mut cmd, root);
         let mut paths = vec![root.join("bin")];
         if let Some(path) = std::env::var_os("PATH") {
             paths.extend(std::env::split_paths(&path));
@@ -153,11 +160,11 @@ impl<T: Send + 'static> Session<T> {
         };
         drop(pair.slave);
         let pid = child.process_id();
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let process_session = match pid
             .ok_or_else(|| "PTY child PID unavailable".to_string())
             .and_then(|pid| {
-                crate::linux::process_session::ProcessSession::new(pid).map_err(|e| e.to_string())
+                crate::unix::process_session::ProcessSession::new(pid).map_err(|e| e.to_string())
             }) {
             Ok(session) => Arc::new(session),
             Err(error) => {
@@ -175,6 +182,7 @@ impl<T: Send + 'static> Session<T> {
                     .ok()
             })
             .flatten();
+        #[cfg(windows)]
         let killer = Arc::new(Mutex::new(child.clone_killer()));
         // Bounded output provides backpressure and preserves raw bytes across UTF-8/APC splits.
         let (output_tx, output) = mpsc::sync_channel(16);
@@ -262,12 +270,12 @@ impl<T: Send + 'static> Session<T> {
             drop(writer);
             drop(pair.master);
         });
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let wait_session = process_session.clone();
         thread::spawn(move || {
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             let code = wait_session.wait(child.as_mut());
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(windows)]
             let code = child.wait().ok().map(|s| s.exit_code());
             report_exit(code, drained_rx, error_tx, closed_tx);
             wake();
@@ -276,13 +284,14 @@ impl<T: Send + 'static> Session<T> {
             media_dir,
             #[cfg(windows)]
             _job: job,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             process_session,
             pid,
             output,
             closed,
             input: Some(input),
             pending_size,
+            #[cfg(windows)]
             killer,
         })
     }
@@ -324,22 +333,19 @@ fn report_exit<T>(
 impl<T> Drop for Session<T> {
     fn drop(&mut self) {
         self.input.take();
-        #[cfg(target_os = "linux")]
-        let process_session = self.process_session.clone();
-        let killer = self.killer.clone();
-        thread::spawn(move || {
-            #[cfg(target_os = "linux")]
-            {
-                process_session.stop();
-                // The session guard owns signaling through reap; a numeric
-                // portable-pty killer could now refer to a reused PID.
-                drop(killer);
-            }
-            #[cfg(not(target_os = "linux"))]
-            if let Ok(mut k) = killer.lock() {
-                let _ = k.kill();
-            }
-        });
+        // Pane removal drops Session on its cleanup thread. Finish signaling
+        // here so the application's exit barrier also covers Unix jobs.
+        #[cfg(unix)]
+        self.process_session.stop();
+        #[cfg(windows)]
+        {
+            let killer = self.killer.clone();
+            thread::spawn(move || {
+                if let Ok(mut k) = killer.lock() {
+                    let _ = k.kill();
+                }
+            });
+        }
     }
 }
 fn size(cols: u16, rows: u16) -> PtySize {
@@ -419,8 +425,8 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    fn linux_fixture() -> (tempfile::TempDir, Session) {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn unix_fixture() -> (tempfile::TempDir, Session) {
         let dir = tempfile::tempdir().unwrap();
         for name in ["bin/nvim", "bin/yazi", "integrations/nvim/bootstrap.lua"] {
             let path = dir.path().join(name);
@@ -433,7 +439,7 @@ mod tests {
         (dir, session)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn wait_output(session: &Session, marker: &str) -> Vec<u8> {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let mut bytes = Vec::new();
@@ -455,9 +461,9 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
-    fn linux_pty_resize_unicode_protocol_and_interrupt() {
-        let (_dir, session) = linux_fixture();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn unix_pty_resize_unicode_protocol_and_interrupt() {
+        let (_dir, session) = unix_fixture();
         session.resize(100, 37).unwrap();
         session.write(b"stty size\r".to_vec()).unwrap();
         wait_output(&session, "37 100");
@@ -474,29 +480,24 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         session.write(vec![3]).unwrap();
         wait_output(&session, "LUMEN$ ");
-        assert!(crate::linux::process_session::running(session.pid.unwrap()));
+        assert!(crate::process_running(session.pid.unwrap()));
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
-    fn linux_close_and_normal_exit_remove_background_jobs_and_private_cache() {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn unix_close_and_normal_exit_remove_background_jobs_and_private_cache() {
         for normal in [false, true] {
-            let (dir, session) = linux_fixture();
+            let (dir, session) = unix_fixture();
             session
-                .write(b"sleep 120 & printf '%s' \"$!\" > child.pid\r".to_vec())
+                .write(b"(trap '' HUP; exec sleep 120) & echo -n $! > child.pid\r".to_vec())
                 .unwrap();
+            wait_output(&session, test_prompt());
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            let pid = loop {
-                if let Some(pid) = std::fs::read_to_string(dir.path().join("child.pid"))
-                    .ok()
-                    .and_then(|s| s.parse::<u32>().ok())
-                {
-                    break pid;
-                }
-                assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(10));
-            };
-            assert!(crate::linux::process_session::running(pid));
+            let pid: u32 = std::fs::read_to_string(dir.path().join("child.pid"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(crate::process_running(pid));
             let mut unrelated = std::process::Command::new("/bin/sleep")
                 .arg("120")
                 .spawn()
@@ -507,10 +508,10 @@ mod tests {
                 session
                     .closed
                     .recv_timeout(Duration::from_millis(750))
-                    .unwrap();
+                    .expect("Successful shell exit was not reported");
             }
             drop(session);
-            while crate::linux::process_session::running(pid) || cache.exists() {
+            while crate::process_running(pid) || cache.exists() {
                 assert!(
                     std::time::Instant::now() < deadline,
                     "Owned job or cache survived close"

@@ -1,6 +1,7 @@
 use crate::graphics::{Graphics, Stream, Token};
 use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
+    grid::{Dimensions, Scroll},
     term::{test::TermSize, Config, Term, TermMode},
     vte::ansi::{self, Color, Rgb},
 };
@@ -88,6 +89,12 @@ impl Core {
             },
             data,
         );
+        // Alacritty 0.25 can advance an already scrolled viewport when CSI M
+        // moves only part of the screen, without adding any history rows.
+        let grid = self.term.grid();
+        if grid.display_offset() > grid.history_size() {
+            self.term.scroll_display(Scroll::Top);
+        }
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
@@ -468,6 +475,16 @@ mod tests {
         c.term
             .scroll_display(alacritty_terminal::grid::Scroll::Delta(3));
         assert_eq!(c.term.grid().display_offset(), 3);
+    }
+    #[test]
+    fn deleting_rows_below_the_top_keeps_scrollback_in_bounds() {
+        let mut c = Core::new(20, 6);
+        c.feed(b"first\r\nsecond\r\n3\r\n4\r\n5\r\n6\r\n7");
+        c.term.scroll_display(Scroll::Top);
+        assert_eq!(c.term.grid().display_offset(), 1);
+        c.feed(b"\x1b[3;1H\x1b[2M");
+        assert_eq!(c.term.grid().display_offset(), 1);
+        assert!(c.plain_text().starts_with("first"));
     }
     #[test]
     fn scroll_margins_split_and_clip_without_rescaling() {

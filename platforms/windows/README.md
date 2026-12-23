@@ -1,5 +1,7 @@
 # Windows development and acceptance
 
+For the primary [Rune desktop](../../README.md), see the root development commands. The Iced procedures below cover compatibility builds.
+
 Shared code builds from the root workspace. Platform code is under
 `crates/lumen-platform/src/windows`; this directory holds Windows tooling.
 The tested 0.8.1 distribution and tags remain unchanged.

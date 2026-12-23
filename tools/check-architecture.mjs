@@ -11,21 +11,37 @@ const allowed={
   'lumen-core':['lumen-media','lumen-protocol'], 'lumen-iced':['lumen-core','lumen-media','lumen-platform','lumen-protocol'],
 };
 assert.equal(metadata.workspace_members.length,5);
+assert.deepEqual(metadata.packages.filter(p=>metadata.workspace_default_members.includes(p.id))
+  .map(p=>p.name).sort(), ['lumen-core','lumen-media','lumen-platform','lumen-protocol']);
+if(process.argv.includes('--rune')){
+  const rune=JSON.parse(cargo('+1.99.1','metadata','--locked','--no-deps','--format-version','1',
+    '--manifest-path','apps/lumen-rune/Cargo.toml'));
+  assert.equal(rune.packages.length,1);
+  const [app]=rune.packages;
+  assert.equal(app.default_run,'lumen-rune');
+  assert.deepEqual(app.dependencies.filter(d=>d.path).map(d=>d.name).sort(),
+    ['lumen-core','lumen-media','lumen-platform','rune','rune-kit']);
+  for(const dep of app.dependencies.filter(d=>d.name.startsWith('lumen-'))){
+    assert.equal(join(dep.path,'Cargo.toml'),metadata.packages.find(p=>p.name===dep.name).manifest_path);
+  }
+  console.log('PASS: Rune uses the same core, media and platform crates as the root workspace');
+}
 for(const pkg of metadata.packages){
   assert.ok(pkg.name in allowed,'Unexpected workspace member '+pkg.name);
   assert.deepEqual(pkg.dependencies.filter(d=>d.path).map(d=>d.name).sort(),allowed[pkg.name].sort());
   assert.ok(!pkg.manifest_path.includes('legacy'));
 }
 const tree=cargo('tree','--locked','-p','lumen-core','-e','normal','--prefix','none');
-assert.ok(!/^(iced(?:_\w+)?|wgpu(?:-\w+)?|tauri(?:-\w+)?) v/m.test(tree),'Shared core depends on a GUI/GPU');
+assert.ok(!/^(rune(?:-\w+)*|iced(?:_\w+)?|wgpu(?:-\w+)?|tauri(?:-\w+)?) v/m.test(tree),'Shared core depends on a GUI/GPU');
 const protocolTree=cargo('tree','--locked','-p','lumen-protocol','-e','normal','--prefix','none');
 assert.ok(!/^(lumen-(?:core|media|platform)|iced|wgpu|typst|portable-pty) v/m.test(protocolTree),'Display contract acquired runtime dependencies');
 const core=await readFile(join(root,'crates/lumen-core/src/core.rs'),'utf8');
 assert.ok(!/opencode|lcode|if self\.presentation\.capture_keys.*cell_/i.test(core.split('#[cfg(test)]')[0]),'Application identity leaked into VT processing');
 const geometry=await readFile(join(root,'crates/lumen-core/src/preview_layout.rs'),'utf8');
-assert.ok(!/iced::|wgpu::/.test(geometry),'Preview geometry depends on a frontend');
+assert.ok(!/rune::|iced::|wgpu::/.test(geometry),'Preview geometry depends on a frontend');
 async function check(dir){
   for(const e of await readdir(dir,{withFileTypes:true})){
+    if(e.name==='target')continue;
     const p=join(dir,e.name);
     if(e.isDirectory())await check(p);
     else if(e.name.endsWith('.rs'))assert.ok(!/(src-tauri|legacy\/|lumen_iced::)/.test(await readFile(p,'utf8')),`Legacy/circular source reference in ${p}`);

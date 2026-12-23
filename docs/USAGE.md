@@ -1,5 +1,7 @@
 # Lumen Iced — 原生版使用说明
 
+本页适用于 Iced 兼容版。主线使用 [Lumen Rune](../README.md)。
+
 ## 0.9.0-dev.22 · Neovim 长文档预览缓存
 
 默认每个终端的预览文件上限为 256 MiB。在 Neovim 里输入 `:LumenCache` 可查看上限及本编辑器的公式、标题和表格缓存用量。输入 `:LumenCache 512` 可为当前 Neovim 设置 512 MiB 并刷新预览。若要给后续会话设置默认值，可在 PowerShell 启动 Neovim 前设置 `$env:LUMEN_PREVIEW_CACHE_MIB = '512'`。接受 16 到 2048 的整数，环境变量无效时采用 256。

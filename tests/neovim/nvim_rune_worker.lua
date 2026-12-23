@@ -1,5 +1,5 @@
--- Run with the staged Windows Rune Neovim, LUMEN_HOME set to its runtime root.
-local helper = vim.fs.joinpath(assert(vim.env.LUMEN_HOME), "bin", "lumen-media.exe")
+-- Run with the staged Rune Neovim, LUMEN_HOME set to its runtime root.
+local helper = vim.fs.joinpath(assert(vim.env.LUMEN_HOME), "bin", vim.fn.has("win32")==1 and "lumen-media.exe" or "lumen-media")
 local dir = vim.fn.tempname()
 vim.fn.mkdir(dir, "p")
 vim.env.LUMEN_MEDIA_DIR = dir

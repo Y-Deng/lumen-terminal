@@ -18,7 +18,7 @@ fn save(
     media: &crate::media::Media,
     owner: &str,
 ) -> Result<serde_json::Value, String> {
-    use crate::media::{CacheWrite, store_preview};
+    use crate::media::{store_preview, CacheWrite};
     Ok(match store_preview(root, media, owner)? {
         CacheWrite::Stored { id, bytes } => serde_json::json!({"id":id,"bytes":bytes}),
         CacheWrite::Full { required, deficit } => serde_json::json!({
