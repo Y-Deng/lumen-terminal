@@ -3,7 +3,15 @@
 从 `origin/main` 开始新的平台工作，先阅读 README、ARCHITECTURE、TASK、STATUS、
 EVIDENCE。这是 Windows 0.8.1 之后的共享架构开发版本，不要从旧 Linux 分支复制整个核心。
 
-## 下一步顺序
+## macOS 开发交接（2026-11-04）
+
+本地分支 `feature/macos-runtime` 基于 `6f9a1e6`。开发包为 `dist/Lumen.app`。
+[macOS 指南](platforms/macos/README.md) 提供构建与复验命令。首版验收见 E10。当前包包含 Finder 启动时的 UTF-8 修复，中文输入验收见 E11。E12 记录当前包内 zsh 的工具路径修复及 PDF 和 Markdown 独立冷启动验证。当前版本修复 Quartz 把正文缩在页面中央的问题；复现、参考图和窗口截图见 E13。
+下一步在 Intel Mac 和旧系统上构建运行，并人工验证中文输入法、快捷键和不同缩放屏幕。面向其他用户分发时还需 Developer ID 签名及公证。
+
+## 历史共享架构交接（2026-11-02）
+
+### 当时的下一步顺序
 
 1. 查看本分支最终验证记录与 Git 状态；运行结构检查和共享单测。
 2. 在实际 Linux 环境构建新 workspace，迁移最新 GUI 自测的 shell 交互，验收

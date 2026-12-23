@@ -1,5 +1,11 @@
 # TASK — 共享核心与三平台仓库结构
 
+## 本轮 macOS 开发（2026-11-04）
+
+从 `origin/main` 的 `6f9a1e6` 开始，在 `feature/macos-runtime` 完成原生 PDF、PTY 会话清理和可双击的离线开发包。验收以 Apple Silicon 上的 [E10](EVIDENCE.md#e10--macos-apple-silicon) 为准。后续修复从 Finder 启动时新窗格无 UTF-8 默认值导致的中文乱码，复现和回归见 E11。E12 记录个人 zsh 配置抢先选中 Homebrew Neovim 的修复以及两种预览的正常启动回归。E13 补充 Quartz 栅格缩放修复和页面布局回归。
+
+## 历史共享工作区任务
+
 日期：2026-11-02。工作分支：`refactor/shared-platform-workspace`。
 
 ## 目标与范围

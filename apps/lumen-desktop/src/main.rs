@@ -59,9 +59,9 @@ fn main() -> iced::Result {
     root = std::path::absolute(root).expect("Absolute runtime path");
     cwd = std::path::absolute(cwd).expect("Absolute working directory");
     state = std::path::absolute(state).expect("Absolute state path");
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let cjk_font = std::fs::read(root.join("fonts/NotoSansCJKsc-Regular.otf")).ok();
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let symbols_font = std::fs::read(root.join("fonts/SymbolsNerdFontMono-Regular.ttf")).ok();
     let application = iced::application(
         move || {
@@ -82,12 +82,12 @@ fn main() -> iced::Result {
     .subscription(app::App::subscription)
     .window_size((1440., 920.))
     .exit_on_close_request(false);
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let application = match cjk_font {
         Some(font) => application.font(font),
         None => application,
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let application = match symbols_font {
         Some(font) => application.font(font),
         None => application,

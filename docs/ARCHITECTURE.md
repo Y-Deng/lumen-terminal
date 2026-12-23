@@ -14,8 +14,8 @@ crates/lumen-media/              math rasterization, images/GIF, cache, decoder
 crates/lumen-platform/           OS boundary and bundled tool launchers
   src/windows/                  ConPTY, Job Objects, Windows PDF, process probes
   src/linux/                    Linux session ownership/pidfd and Poppler PDF
-  src/macos/                    macOS state/probes; explicit PDF limitation
-  src/unix/                     POSIX shell and resource limits shared by Unix
+  src/macos/                    Darwin session signaling, Quartz PDF and decoder memory monitoring
+  src/unix/                     POSIX shell, session leader ownership and resource limits
 integrations/nvim/              one Lua preview implementation for all systems
 integrations/yazi/              shared Yazi configuration with OS opener rules
 tests/neovim/                   shared editor regression fixtures
@@ -100,12 +100,14 @@ and document the origins of the platform adapters.
 
 `.github/workflows/ci.yml` defines build/unit/Clippy jobs on Windows, Linux and
 macOS. A defined job is not a completed run, and unit tests are not GUI evidence.
-The current latest GUI acceptance runner is explicitly Windows-only; running
-`--self-test` elsewhere fails clearly until its platform scenarios are migrated.
-See root STATUS/EVIDENCE for this checkout's actual results.
+Windows has the full GUI suite. macOS has a packaged-app smoke test using its
+own shell commands, two PDF screenshots, Neovim formulas and a split Yazi pane.
+Linux still needs desktop automation. See STATUS/EVIDENCE for actual results.
 
-macOS still needs a PDF backend, robust descendant-process cleanup, runtime
-assembly, `.app` signing/notarization and actual desktop validation. Linux has
+The macOS bundle keeps its GUI under Contents/MacOS and isolated tools under
+Contents/Resources/lumen. The PTY guard keeps the session leader waitable during
+cleanup. Darwin signals session members using Mach task audit tokens. Developer
+ID signing, notarization, Intel and physical IME validation remain open. Linux has
 imported PTY/PDF/package code, but its historical WSL results do not validate
 this combination with the newer Windows core.
 

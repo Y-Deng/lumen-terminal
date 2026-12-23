@@ -1,35 +1,36 @@
-# macOS port entry point
+# Lumen for macOS
 
-Reuse the root workspace, shared Iced application, terminal/media crates and Lua
-integration. Do not copy the Windows or Linux application into another tree.
-OS implementation belongs in `crates/lumen-platform/src/macos`.
+在 Finder 中双击 `Lumen.app` 即可启动。每个窗格运行独立的交互式 shell。默认使用 `$SHELL`，未指定时使用 `/bin/zsh`。在窗格中输入 `nvim` 或 `yazi` 可启动随包工具，输入 `nvim 文件.pdf` 可阅读 PDF。用 PgDn/PgUp 或 n/p 翻页。⌘C 复制选区，⌘V 粘贴，⌘S 保存布局。Ctrl+C 发送终端中断。[更多快捷键](../../docs/USAGE.md)
+
+在 Finder 启动时，如果没有指定 `LC_ALL`、`LC_CTYPE` 或 `LANG`，Lumen 会为新窗格设置 UTF-8 字符编码。可用 `locale charmap` 查看当前编码。若旧窗口的中文文件名显示为问号，运行 `export LC_CTYPE=en_US.UTF-8`，或保存工作后退出并重新打开新版应用。
+
+在 Lumen 的 zsh 窗格里，个人启动配置加载完成后，应用会在首次提示符出现时把随包工具目录放回 PATH 首位。若 PDF 和 Markdown 公式都没有预览，可在 Neovim 中运行 `:echo v:progpath exists(':LumenRefresh')`。随包版本的路径位于 `Lumen.app/Contents/Resources/lumen/nvim/bin/`，命令检查结果为 `2`。已打开的旧 shell 可以用 `"$LUMEN_HOME/bin/nvim" 文件名` 直接启动带预览的编辑器。
+
+## 从源码构建
+
+在 Mac 上安装 Xcode Command Line Tools、rustup 和 Python 3.12 或更新版本。从仓库根目录执行以下命令。首次构建需要联网。
 
 ```sh
-cargo check --workspace --all-targets --locked
-cargo test --workspace --locked
-cargo build --workspace --release --locked
-node tools/check-architecture.mjs
+python3.12 platforms/macos/package.py
+open dist/Lumen.app
 ```
 
-The macOS 26 arm64 CI runner passed the workspace compile check and Rust tests.
-Release packaging and interactive desktop validation still require a Mac
-desktop session. See the [PR checks](https://github.com/Y-Deng/lumen-terminal/pull/2/checks).
+打包器使用锁定的 Rust 工具链，按当前机器架构构建 release，校验 Neovim 0.12.6、Yazi 26.9.1、34 个 Neovim 插件、字体和 Yazi MIME 插件的 SHA-256，然后生成本地 ad-hoc 签名。产物位于 `dist/Lumen.app`，可整体移动。指定新的输出路径可保留不同构建，例如 `python3.12 platforms/macos/package.py work/build-2/Lumen.app`。打包器要求目标路径不存在。
 
-Implemented foundation: portable PTY shell selection, extensionless tool paths,
-isolated application state under `~/Library/Application Support/LumenIced`,
-shared Neovim/Yazi launchers and renderer-neutral pixels. PDF currently returns
-an explicit unsupported error. Process cleanup currently uses portable-pty's
-child killer; robust ownership of descendant/background jobs is still required.
+GUI 位于 `Contents/MacOS/lumen-iced`。编辑器、文件管理器、解码器、插件、字体和第三方声明位于 `Contents/Resources/lumen`。可单独运行 `python3.12 platforms/macos/prepare-macos.py` 准备资源。下载缓存在 `runtime/downloads/`。编辑器配置和布局的默认存储位置是 `~/Library/Application Support/LumenIced/`。
 
-Next work, in order:
+## 本机验收
 
-1. Compile/test on actual Apple Silicon, then Intel if supported.
-2. Implement macOS PDF rendering and robust process-tree lifetime handling.
-3. Prepare pinned Neovim/Yazi, native Lua extensions, fonts and licenses for each
-   architecture; do not reuse Windows/Linux binaries.
-4. Assemble an `.app` with GUI executable in `Contents/MacOS` and the complete
-   tool runtime in `Contents/Resources/lumen`; implement/sign/verify the installer.
-5. Validate Metal, IME/clipboard, Retina/DPI, modifier keys, formulas, images,
-   splits, scrolling and exit cleanup. Migrate the GUI acceptance fixtures.
+```sh
+cargo test --workspace --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+node tools/check-architecture.mjs
+python3.12 platforms/macos/verify.py dist/Lumen.app work/mac-acceptance-1
+```
 
-No macOS runnable package, signing or notarization is claimed by this refactor.
+最后一条命令需要已登录的桌面和新的证据目录。它检查签名、启动器隔离和 LazyVim，随后通过系统启动服务打开应用，用真实 zsh 检查中文命令回显和中文文件名，通过普通 `nvim` 命令分别启动两个 Neovim 进程，验证 PDF 的两个页面及 Markdown 的行内公式，在第二个窗格启动 Yazi，最后关闭窗口并检查两个 shell 已退出。截图和结果在证据目录的 `gui/` 下。窗口测试使用程序输入和隔离的 shell 环境。
+
+PDF 由隔离解码进程中的 Core Graphics 绘制，保留裁切框、页面旋转和 96 DPI 逻辑尺寸，位图最长边为 2048 像素。解码器限制 CPU 时间、输出文件大小和运行时长，并定期检查物理内存用量。关闭窗格时会清理同一 PTY 会话内可控制的前后台作业；主动调用 `setsid` 脱离会话的守护进程独立运行。
+
+当前机器验证范围为 macOS 27.0.1、Apple Silicon。Intel 架构已有下载锁定值，仍需 Intel 真机验证。Developer ID 签名、公证、物理键盘与中文输入法、多显示器缩放仍待验收。[本机验收记录](../../EVIDENCE.md#e10--macos-apple-silicon)

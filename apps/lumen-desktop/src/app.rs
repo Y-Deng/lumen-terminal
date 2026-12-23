@@ -247,7 +247,7 @@ pub enum Message {
     Save,
     CloseWindow,
     RequestCloseWindow,
-    #[cfg_attr(not(windows), allow(dead_code))] // constructed by the Windows acceptance runner
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Screenshot(PathBuf, iced::window::Screenshot),
 }
 pub struct App {
@@ -380,7 +380,7 @@ impl App {
         self.cleanup.retain(|task| !task.is_finished());
         // Iced can deliver queued pointer/key events before the exit task runs.
         if self.workspaces.is_empty()
-            && !matches!(message, Message::NewTab)
+            && !matches!(message, Message::NewTab | Message::CloseWindow)
             && !(matches!(message, Message::Tick) && self.smoke.is_some())
         {
             return self.exit_when_clean();
@@ -659,8 +659,11 @@ impl App {
                 Err(e) => self.status = e,
             },
             Message::CloseWindow => {
-                self.panes.clear();
-                return iced::exit();
+                self.smoke = None;
+                for id in self.panes.keys().copied().collect::<Vec<_>>() {
+                    self.remove(id);
+                }
+                return self.exit_when_clean();
             }
             Message::Screenshot(path, screenshot) => {
                 if let Some(smoke) = &mut self.smoke {
@@ -727,24 +730,30 @@ impl App {
             self.mode = ' ';
             return Task::none();
         }
-        if !self.locked {
-            if modifiers.control() && modifiers.shift() {
-                match c.as_str() {
-                    "c" => {
-                        if let Some(value) = self
-                            .focus()
-                            .and_then(|id| self.panes.get(&id))
-                            .and_then(|p| p.core.term.selection_to_string())
-                        {
-                            return iced::clipboard::write(value);
-                        }
-                        return Task::none();
+        let mac_command = cfg!(target_os = "macos") && modifiers.logo();
+        if (!self.locked && modifiers.control() && modifiers.shift())
+            || (mac_command && modifiers == keyboard::Modifiers::LOGO)
+        {
+            match c.as_str() {
+                "c" => {
+                    if let Some(value) = self
+                        .focus()
+                        .and_then(|id| self.panes.get(&id))
+                        .and_then(|p| p.core.term.selection_to_string())
+                    {
+                        return iced::clipboard::write(value);
                     }
-                    "v" => return iced::clipboard::read().map(Message::Paste),
-                    "s" => return self.update(Message::Save),
-                    _ => {}
+                    return Task::none();
                 }
+                "v" => return iced::clipboard::read().map(Message::Paste),
+                "s" => return self.update(Message::Save),
+                _ => {}
             }
+        }
+        if mac_command {
+            return Task::none();
+        }
+        if !self.locked {
             if modifiers.control() {
                 if let Some(mode) = match c.as_str() {
                     "p" => Some('p'),
