@@ -594,10 +594,30 @@ impl Surface {
             }
         }
         layers.sort_by_key(|p| p.0);
+        // A block cursor is part of the underlying cell grid. At the first
+        // column of a typeset line the preview covers it. Use the six-pixel
+        // margin for a visible caret without covering a proportional glyph.
+        let mut preview_caret = None;
         if offset == 0 {
             for p in core.formulas.placements(&core.term) {
                 if let Some(g) = p.geometry(Point::default(), clip) {
                     for c in g.clips {
+                        if show
+                            && cursor.shape == CursorShape::Block
+                            && p.overlay.item.align_left
+                            && !p.overlay.item.inline
+                            && pos.line.0 == i32::from(p.row)
+                            && (p.col..p.col + i32::from(p.clip_width))
+                                .contains(&(pos.column.0 as i32))
+                            && let Some(visible) = c.intersection(&Rect {
+                                x: p.col as f32 * CW,
+                                y: p.row as f32 * CH,
+                                width: 3.,
+                                height: CH,
+                            })
+                        {
+                            preview_caret = Some(visible);
+                        }
                         layers.push((
                             i32::MAX,
                             Layer {
@@ -670,6 +690,13 @@ impl Surface {
         }
         if show {
             let color = Color::srgb(0xffd572);
+            if let Some(caret) = preview_caret {
+                panel = panel.child(
+                    el().absolute(caret.x * scale, caret.y * scale)
+                        .size(caret.width * scale, caret.height * scale)
+                        .fill(color),
+                );
+            }
             let (x, y) = (
                 pos.column.0 as f32 * CW * scale,
                 pos.line.0 as f32 * CH * scale,

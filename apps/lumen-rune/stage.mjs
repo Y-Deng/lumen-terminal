@@ -100,6 +100,7 @@ await stage('Lumen-Rune.exe',await readFile(exe));
 await stage('bin/lumen-preview.exe',await readFile(join(dirname(exe),'lumen-preview.exe')));
 await stage('integrations/nvim/worker.lua',await readFile(resolve(app,'../../integrations/nvim/worker.lua')));
 await stage('integrations/nvim/reader.lua',await readFile(resolve(app,'../../integrations/nvim/reader.lua')));
+await stage('integrations/nvim/tex_prose.lua',await readFile(resolve(app,'../../integrations/nvim/tex_prose.lua')));
 await stage('sample.md',await readFile(join(app,'sample.md')));
 await stage('third-party/rune-fonts/LICENSE-NerdFonts.txt',await readFile(join(app,'fonts/LICENSE-NerdFonts.txt')));
 const notices=run('git',['ls-files','-z'],rune).split('\0').filter(f=>/license|notice|^ofl\.txt$|^copying/i.test(basename(f)));

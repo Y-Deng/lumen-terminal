@@ -1,10 +1,10 @@
-# Lumen Rune 0.1.0-alpha.8 · Windows x64
+# Lumen Rune 0.1.0-alpha.9 · Windows x64
 
 解压整个目录，双击 **Lumen-Rune.exe** 即可进入 PowerShell。可与 Iced 和旧版 Rune 并存。请保留同目录中的运行文件。
 
 ## 体验新版
 
-解压到新目录，保留原来的 alpha.7 文件夹。在解压目录的 Lumen PowerShell 中输入下列命令。
+将压缩包解压到新目录，双击 Lumen-Rune.exe。在解压目录的 Lumen PowerShell 中可以分别打开下面的示例。
 
 ~~~powershell
 nvim test-evidence/long/long.md
@@ -16,13 +16,19 @@ nvim test-evidence/after/fixture.tex
 - 首次排版会复用内置的 Typst 定义。默认 Windows 字体走固定路径，自选中文字体仍按实际设置加载。
 - 滚动期间先定位已有预览。后台约每 80 毫秒允许为新的视口补充内容，快速经过的未缓存位置可能短暂显示源码。停止后会按最新位置重新检查排版、图像和文件版本。
 - 新增常用物理公式命令及组合的支持。斜线、双线体以及多行环境按 Typst 的近似样式排版，不能保证与特定 LaTeX 宏包的字形、对齐或间距完全相同。单条公式仍限 4096 字节，支持一个顶层编号。
-- 运行包的 test-evidence 目录包含图形界面截图、原始滚动记录、公式样例结果和测试文件。详见《性能与显示对比》。
+- 运行包的 test-evidence 目录包含本版测试用例、窗口截图和测试结果。详见《排版验证》。
+
+## LaTeX 正文与引用
+
+- 在普通模式按 `0` 回到行首，或按 `^` 回到缩进后的首字符。上下浏览时，正文、带引用的句子和行内公式一起排版。左侧金色竖线标记光标位置。光标进入正文、进入公式、选区或插入模式时，当前内容恢复可编辑的源码。按 `Esc` 后再按 `0` 可回到行首预览。若行首本身就是公式，光标进入公式时仍会显示源码。
+- `\section`、`\subsection` 等单行标题可带短标题和行尾的 `\label`。正文支持 `\ref`、`\eqref`、`\pageref`、`\cite` 和 `\citep`。同目录下同名的 .aux 文件若包含可识别的编号，就显示该编号。否则保留引用键。示例中的 `Eq. (9.3)` 来自 fixture.aux。重新编译后可执行 `:LumenRefresh` 刷新。
+- 仅以文本方式读取不超过 2 MiB 的同名常规 .aux 文件，忽略嵌套输入和复杂宏。不会自动运行 TeX。部分文字样式按正文展示。未知命令、注释、图形控制语句和代码区可能保留源码。可用 `:LumenProse` 关闭当前缓冲区的整行排版。
 
 ## 体验 Typst 排版
 
 在 PowerShell 中输入 `nvim sample.md`，把光标移到空白行。也可以直接打开自己的 Markdown 或 TeX 文件。沿用 `$...$`、`\(...\)`、`$$...$$` 和常见的 LaTeX 公式环境，不需要安装 Typst，也不需要把文稿转换为 .typ。
 
-- Neovim 在非编辑行上把普通段落与行内公式一起排版。移回该行后，正文恢复可编辑的终端文字，光标进入公式时显示其源码。标题、独立公式、Markdown 表格和支持的 LaTeX tabular 在原位置显示。用 `:LumenProse` 切换当前文件的整段排版，用 `:LumenToggle` 切换全部预览，`:LumenErrors` 可查看预览诊断。
+- Neovim 在非编辑行上把普通段落与行内公式一起排版。Markdown 保留原来的当前行编辑行为。标题、独立公式、Markdown 表格和支持的 LaTeX tabular 在原位置显示。用 `:LumenToggle` 切换全部预览，`:LumenErrors` 可查看预览诊断。
 - 输入 `lcode`，仍在当前窗格使用 OpenCode 的输入框、命令面板与快捷键。正文、标题、常见行内和独立公式、表格在回复原位置排版。流式生成或改变宽度时先保留可见内容，再替换为已完成的排版。不要在回复中直接输入 Typst 脚本。
 - 用 Ctrl + 加号、减号调整缩放，Ctrl + 0 复原。Ctrl + 逗号打开设置，选择中文字体。文件内容和终端字号设置相互独立。
 - 编辑与预览的换行可能不同。多窗格显示同一个文件时，段落宽度按较窄的可见窗口计算。很长或过宽的段落、代码、交互链接、列表、复杂 TeX 命令保留原来的显示。图片仍按图片显示。当前不支持任意宏包或完整的 TeX 文档编译。
@@ -114,8 +120,9 @@ $oc=(Resolve-Path '../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114'
 node "$app/build-lcode.mjs" $oc lumen-rune-local
 $cli="$oc/packages/cli/lumen-rune-local/cli-windows-x64/bin/opencode.exe"
 node "$app/stage.mjs" $iced $exe $dest $cli
+node "$app/typeset-smoke.mjs" $dest '../rune-editor-gui' --editor-only
 node "$app/typeset-smoke.mjs" $dest '../rune-typst-gui'
-$before='../Lumen-Rune-0.1.0-alpha.7-windows-x64'
+$before='../Lumen-Rune-0.1.0-alpha.8-windows-x64'
 node "$app/measure-typeset.mjs" $before $dest '../rune-typeset-measurements'
 node "$app/measure-typeset.mjs" $before $dest '../rune-typeset-cjk' --cjk
 node "$app/measure-latex.mjs" $before '../rune-latex-before' --baseline

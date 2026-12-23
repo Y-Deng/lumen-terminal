@@ -1,4 +1,28 @@
-# Lumen Rune 0.1.0-alpha.8 · Windows 实测
+# Lumen Rune 0.1.0-alpha.9 · LaTeX 排版验证
+
+2026-12-23 在 Windows x64、RTX 5060 Ti、wgpu DX12 和内置 Neovim 上验证。基线为 alpha.8（d757bd6）。本次使用按问题截图构造的独立样例，未读取或修改论文。解压后在 Lumen 中运行 `nvim test-evidence/after/fixture.tex`，按 `gg0` 查看开头，按 `3G0i` 查看原始引用，再按 `Esc`、`0` 回到排版。
+
+## 实测结果
+
+| 场景 | 观察结果 | 随包证据 |
+|---|---|---|
+| alpha.8，普通模式 | 7 个矢量区域。行首光标、引用、缩进和标题会导致整行使用源码字体 | `test-evidence/before/latex.png` |
+| alpha.9，同一文件 | 12 个矢量区域。正文与行内公式统一排版，标题单独加粗，光标显示在左边距 | `test-evidence/after/latex.png` |
+| 光标进入第三行的插入模式，再回到普通模式行首 | 12 → 11 → 12，仅当前段落切换至源码 | `test-evidence/after/tex-insert.png`、`tex-restored.png` |
+| 左右分屏 | 关闭和开启自动换行都显示 24 个区域，两个窗口各 12 个 | `test-evidence/after/tex-split.png`、`tex-wrapped.png` |
+| 编辑器退出 | 预览清理通过，Markdown 和 TeX 样例内容逐字节未变 | `test-evidence/after/returned.txt`、`test-evidence/gui.txt` |
+
+计数包含段落、标题、公式及表格，按区域统计。截图对比使用相同的 fixture.tex 和 fixture.aux。上述编号来自示例的同名 .aux 文件。若编号缺失、复杂或位于另一个主文件中，仅显示引用键。交叉引用不会触发编译。行内精确定位、选区和输入仍需显示真实源码列。超出预览限制或含不支持命令的内容可能回到源码。
+
+## 复测范围
+
+- 在仓库根目录使用 Rust 1.99.1 运行 `cargo test --release --offline --locked --manifest-path apps/lumen-rune/Cargo.toml -- --include-ignored` 和 `cargo test --release --offline --locked --lib -p lumen-media -p lumen-core -- --include-ignored`。共通过 129 项。
+- 使用本版 Neovim 运行 7 组脚本，覆盖 TeX 解析和原文、预览进程、插件加载、滚动、布局、行高和定位。见 `test-evidence/tests.txt`。单独运行 measure-latex.mjs，50 个公式正例返回矢量结果，8 个反例均被拒绝。详见 `test-evidence/latex.json`。
+- 使用 `node apps/lumen-rune/typeset-smoke.mjs <解压目录> <新的测试输出目录> --editor-only` 运行图形测试。首轮发现窄分屏中源代码行末不可见导致段落丢失，另有一次 Markdown 截图早于预览就绪。修复定位并增加等待条件后通过。旧版对照在完成编辑器截图后因本地回环连接被拒（EACCES）停在 Lcode 启动阶段。本版只验证了编辑器，未复测 Lcode 对话、其他操作系统或实际论文工程。
+
+---
+
+# 历史记录 · Lumen Rune 0.1.0-alpha.8 · Windows 实测
 
 2026-12-21，Windows x64，NVIDIA GeForce RTX 5060 Ti，wgpu DX12，Rust 1.99.1，Typst 0.14.2。对照版本为 Rune alpha.7（13958e46），各自使用对应的宿主、Neovim 集成和排版程序。下文路径相对于解压目录，测试脚本在源码的 `apps/lumen-rune` 下。运行包对应的提交和文件哈希在 manifest.json。
 

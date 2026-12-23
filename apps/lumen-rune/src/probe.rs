@@ -184,7 +184,7 @@ impl Probe {
         }
         // Capturing during a swapchain resize can drop a request. Wait for
         // an actual file before sending the next key, with a bounded retry.
-        if ms > 3500 && ms / 3500 > self.frame as u128 && (80..=101).contains(&self.stage) {
+        if ms > 3500 && ms / 3500 > self.frame as u128 && (80..=109).contains(&self.stage) {
             let file = match self.stage {
                 82 => Some("preview.png"),
                 84 => Some("editing.png"),
@@ -194,6 +194,10 @@ impl Probe {
                 95 => Some("menu.png"),
                 99 => Some("returned.png"),
                 101 => Some("latex.png"),
+                103 => Some("tex-insert.png"),
+                105 => Some("tex-restored.png"),
+                107 => Some("tex-split.png"),
+                109 => Some("tex-wrapped.png"),
                 _ => None,
             };
             if let Some(file) = file
@@ -214,7 +218,10 @@ impl Probe {
                 t.send(b"nvim +2 fixture.md\r".to_vec());
                 self.next();
             }
-            81 if ms > 3300 && t.alt_screen() => {
+            81 if ms > 3300
+                && t.alt_screen()
+                && (t.core.formulas.overlays.len() >= 5 || ms > 9500) =>
+            {
                 t.invalidate();
                 fs::write(d.join("nvim-layout.json"),json!({"overlays":t.core.formulas.overlays.len(),"vectors":t.vector_counts().0}).to_string()).unwrap();
                 capture(tx, "preview.png");
@@ -247,13 +254,53 @@ impl Probe {
                 self.stage = 99;
                 self.next();
             }
-            100 if ms > 2000 && t.alt_screen() => {
+            100 if ms > 2000 && t.alt_screen() && (t.vector_counts().0 == 12 || ms > 8000) => {
                 fs::write(d.join("latex-layout.json"),json!({"overlays":t.core.formulas.overlays.len(),"vectors":t.vector_counts().0}).to_string()).unwrap();
                 t.invalidate();
                 capture(tx, "latex.png");
                 self.next();
             }
             101 if d.join("latex.png").exists() => {
+                t.send(b"3G0i".to_vec());
+                self.next();
+            }
+            102 if ms > 650 => {
+                fs::write(d.join("tex-insert.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-insert.png");
+                self.next();
+            }
+            103 if d.join("tex-insert.png").exists() => {
+                t.send(b"\x1b0".to_vec());
+                self.next();
+            }
+            104 if ms > 650 => {
+                fs::write(d.join("tex-restored.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-restored.png");
+                self.next();
+            }
+            105 if d.join("tex-restored.png").exists() => {
+                t.send(b"\x1b:vsplit\r7G0".to_vec());
+                self.next();
+            }
+            106 if ms > 1350 => {
+                fs::write(d.join("tex-split.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-split.png");
+                self.next();
+            }
+            107 if d.join("tex-split.png").exists() => {
+                t.send(b":windo setlocal wrap linebreak\r9G^".to_vec());
+                self.next();
+            }
+            108 if ms > 1100 => {
+                fs::write(d.join("tex-wrapped.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-wrapped.png");
+                self.next();
+            }
+            109 if d.join("tex-wrapped.png").exists() => {
                 t.send(b"\x1b:qa!\r".to_vec());
                 self.stage = 86;
                 self.next();
@@ -263,6 +310,15 @@ impl Probe {
                 && t.core.formulas.overlays.is_empty()
                 && t.vector_counts() == (0, 0) =>
             {
+                if std::env::var_os("LUMEN_RUNE_EDITOR_ONLY").is_some() {
+                    fs::write(
+                        d.join("returned.txt"),
+                        "Neovim exited and no vector placement remains",
+                    )
+                    .unwrap();
+                    tx.quit();
+                    return false;
+                }
                 t.send(b"lcode --standalone\r".to_vec());
                 self.next();
             }
