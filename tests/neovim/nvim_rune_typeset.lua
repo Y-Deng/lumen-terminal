@@ -45,6 +45,37 @@ local lines={
 vim.api.nvim_buf_set_lines(buf,0,-1,false,lines)
 local originals=plugin.scan_lines(lines,'tex')
 local snapshot=vim.deepcopy(originals)
+for _,kind in ipairs({"tex","plaintex","markdown"}) do
+  local mixed=[[  中文 before $a$ and \(b^2\) after]]
+  local spans=plugin.preview_blocks({"Only ordinary text.","只有正文，没有公式。",mixed},kind,buf)
+  assert(#spans==2 and spans[1].inline and spans[2].inline,vim.inspect(spans))
+  for n,expected in ipairs({"$a$",[[\(b^2\)]]}) do
+    local b=spans[n]
+    assert(b.first==3 and b.last==3 and mixed:sub(b.start_col,b.end_col)==expected)
+  end
+end
+local local_blocks=plugin.preview_blocks(lines,'tex',buf)
+local labels,headings={},0
+for _,block in ipairs(local_blocks) do
+  assert(block.format~="paragraph","Default preview replaced prose")
+  if block.format=="heading" then headings=headings+1 end
+  if block.label then labels[block.first]=block.label end
+end
+assert(headings==2 and vim.deep_equal(labels,{[2]=" II",[3]=" (11b)",[5]=" 6"}),vim.inspect(labels))
+local refs=plugin.preview_blocks({
+  [=[中文 $\ref{sec:2}$ 和 \eqref{eq:9.3} 以及 $a$、\citep{key}。% \ref{sec:2}]=],
+  [[Literal \\ref{sec:2}, \ref{pending}, \cite{key,missing} and \verb|\ref{sec:2}|]],
+  [[\subsection{Keep the comment visible} % important]],
+  [[\begin{verbatim}]], [[\ref{sec:2}]], [[\end{verbatim}]],
+},'tex',buf)
+assert(#refs==4 and refs[1].source==[[\ref{sec:2}]] and refs[2].label=="(11b)"
+  and refs[3].source=="a" and refs[4].label=="[15]",vim.inspect(refs))
+vim.g.lumen_prose=1
+assert(plugin.preview_blocks(lines,'tex',buf)[1].format=="paragraph")
+vim.b[buf].lumen_prose=false
+assert(vim.deep_equal(plugin.preview_blocks(lines,'tex',buf),local_blocks))
+vim.g.lumen_prose=nil
+vim.b[buf].lumen_prose=nil
 local rendered=plugin.prose_blocks(lines,'tex',originals,buf)
 local rows={}
 for _,b in ipairs(rendered) do
@@ -62,6 +93,37 @@ assert(vim.json.decode(rows[7].source).text=="An example")
 assert(rows[23].starts_in_math and rows[23].source==[[\(x\) in **bold**, 10% and $\frac{a}{b}$.]])
 assert(rows[28].source=="OK")
 assert(vim.tbl_count(rows)==9,vim.inspect(rows))
+-- References are text extmarks, with no vector worker or whole-line overlay.
+-- Inspect in the real editor to check byte positions after a Chinese prefix.
+local api=vim.api
+local sentence=[[参见~\eqref{eq:9.3} 和~\cite{key}。]]
+vim.env.TERM_PROGRAM="LumenIced"
+vim.bo[buf].buftype=""
+vim.bo[buf].filetype="tex"
+api.nvim_set_current_buf(buf)
+api.nvim_buf_set_lines(buf,0,-1,false,{"普通文本",sentence})
+local send=api.nvim_ui_send
+local emitted=0
+api.nvim_ui_send=function(data)
+  local payload=data:match("777;lumen;(.-)\7")
+  if payload then emitted=emitted+#vim.json.decode(vim.base64.decode(payload)).items end
+end
+plugin.setup()
+local ns=api.nvim_get_namespaces()["lumen.rich"]
+local function marks(n)
+  local function get() return api.nvim_buf_get_extmarks(buf,ns,0,-1,{details=true}) end
+  assert(vim.wait(2000,function() return #get()==n end,10),vim.inspect(get()))
+  return get()
+end
+local initial=marks(2)
+assert(initial[1][3]==#"参见" and initial[1][4].virt_text[1][1]==" (11b)")
+api.nvim_win_set_cursor(0,{2,#"参见~"});plugin.refresh()
+assert(vim.deep_equal(marks(1)[1],initial[2]),"Unrelated citation was rebuilt")
+api.nvim_win_set_cursor(0,{2,0});plugin.refresh()
+assert(marks(2)[1][4].virt_text[1][1]==" (11b)" and emitted==0)
+assert(api.nvim_buf_get_lines(buf,1,2,false)[1]==sentence)
+plugin.disable()
+api.nvim_ui_send=send
 vim.api.nvim_buf_delete(buf,{force=true})
 vim.fn.delete(aux)
 local run=dofile(vim.fs.joinpath(home,"integrations/nvim/worker.lua"))

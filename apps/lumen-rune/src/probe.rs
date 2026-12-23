@@ -184,7 +184,7 @@ impl Probe {
         }
         // Capturing during a swapchain resize can drop a request. Wait for
         // an actual file before sending the next key, with a bounded retry.
-        if ms > 3500 && ms / 3500 > self.frame as u128 && (80..=109).contains(&self.stage) {
+        if ms > 3500 && ms / 3500 > self.frame as u128 && (80..=113).contains(&self.stage) {
             let file = match self.stage {
                 82 => Some("preview.png"),
                 84 => Some("editing.png"),
@@ -198,6 +198,8 @@ impl Probe {
                 105 => Some("tex-restored.png"),
                 107 => Some("tex-split.png"),
                 109 => Some("tex-wrapped.png"),
+                111 => Some("tex-mixed.png"),
+                113 => Some("tex-formula.png"),
                 _ => None,
             };
             if let Some(file) = file
@@ -232,6 +234,7 @@ impl Probe {
                 self.next();
             }
             83 if ms > 600 => {
+                fs::write(d.join("md-mixed.txt"), t.vector_counts().0.to_string()).unwrap();
                 t.invalidate();
                 capture(tx, "editing.png");
                 self.next();
@@ -254,14 +257,16 @@ impl Probe {
                 self.stage = 99;
                 self.next();
             }
-            100 if ms > 2000 && t.alt_screen() && (t.vector_counts().0 == 12 || ms > 8000) => {
+            100 if ms > 2000 && t.alt_screen() && (t.vector_counts().0 == 8 || ms > 8000) => {
                 fs::write(d.join("latex-layout.json"),json!({"overlays":t.core.formulas.overlays.len(),"vectors":t.vector_counts().0}).to_string()).unwrap();
                 t.invalidate();
                 capture(tx, "latex.png");
                 self.next();
             }
             101 if d.join("latex.png").exists() => {
-                t.send(b"3G0i".to_vec());
+                // Insert on a plain line, then move beside and into the first
+                // of two inline formulas. Only the targeted one should open.
+                t.send(b"4G08li".to_vec());
                 self.next();
             }
             102 if ms > 650 => {
@@ -271,7 +276,30 @@ impl Probe {
                 self.next();
             }
             103 if d.join("tex-insert.png").exists() => {
-                t.send(b"\x1b0".to_vec());
+                t.send(b"\x1b2G08l".to_vec());
+                self.stage = 109;
+                self.next();
+            }
+            110 if ms > 650 => {
+                fs::write(d.join("tex-mixed.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-mixed.png");
+                self.next();
+            }
+            111 if d.join("tex-mixed.png").exists() => {
+                // Avoid the user's 'f' mapping and its temporary search tint.
+                t.send(b":call cursor(2,match(getline(2),'J=1')+1)\r".to_vec());
+                self.next();
+            }
+            112 if ms > 650 => {
+                fs::write(d.join("tex-formula.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-formula.png");
+                self.next();
+            }
+            113 if d.join("tex-formula.png").exists() => {
+                t.send(b"0".to_vec());
+                self.stage = 103;
                 self.next();
             }
             104 if ms > 650 => {
@@ -281,7 +309,7 @@ impl Probe {
                 self.next();
             }
             105 if d.join("tex-restored.png").exists() => {
-                t.send(b"\x1b:vsplit\r7G0".to_vec());
+                t.send(b"\x1b:vsplit\r4G0".to_vec());
                 self.next();
             }
             106 if ms > 1350 => {

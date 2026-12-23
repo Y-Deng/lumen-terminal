@@ -47,7 +47,7 @@ async function stage(rel, data, hash=sha(data)) {
   await mkdir(dirname(dest),{recursive:true});
   await writeFile(dest,data,{flag:'wx'});
 }
-const overrides=['lumen.lua','math.lua','media.lua','bootstrap.lua'].map(f=>'integrations/nvim/'+f);
+const overrides=['lumen.lua','math.lua','media.lua','bootstrap.lua','lineheight.lua'].map(f=>'integrations/nvim/'+f);
 // One sequential read for cold-start Lua modules. Keep original files for
 // tooling, licenses and local changes. Never include the user's profile.
 const modules = [], offsets = {};

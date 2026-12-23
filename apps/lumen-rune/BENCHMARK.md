@@ -1,4 +1,26 @@
-# Lumen Rune 0.1.0-alpha.9 · LaTeX 排版验证
+# Lumen Rune 0.1.0-alpha.10 · Neovim 局部预览验证
+
+2026-12-23 在 Windows x64、RTX 5060 Ti、wgpu DX12 和内置 Neovim 上验证。使用与 alpha.9 相同的独立样例，不涉及用户的论文。可用 `nvim test-evidence/after/fixture.tex` 打开样例。把光标从第一行移到第二行的文字，再移入 `$J=1$`，观察同一行的另一处公式。
+
+| 操作 | 实测 | 随包记录 |
+|---|---|---|
+| 对照 alpha.9 的同一 TeX 文件 | 旧版整段排版有 12 个矢量区域。新版只绘制 5 个行内公式、1 个标题、1 个独立公式和 1 个表格。引用用 Neovim 原生文字显示 | `test-evidence/before/latex.png` 和 `test-evidence/after/latex.png` |
+| 在普通行进入插入模式，再移到含公式句子的正文中 | 两步均保留全部 8 个矢量区域 | `test-evidence/after/tex-insert.png` 和 `test-evidence/after/tex-mixed.png` |
+| 进入第一个行内公式，再移出 | 8 → 7 → 8，仅该公式展开为源码 | `test-evidence/after/tex-formula.png` 和 `test-evidence/after/tex-restored.png` |
+| 左右分屏，关闭和开启自动换行 | 两个窗口各 8 个区域 | `test-evidence/after/tex-split.png` 和 `test-evidence/after/tex-wrapped.png` |
+| Markdown 光标从空行移到混排行正文 | 5 个区域不变。退出编辑器后预览清空。两份样例源码均逐字节未变 | `test-evidence/gui.txt` |
+
+运行 `node apps/lumen-rune/typeset-smoke.mjs <运行目录> <新测试目录> --editor-only` 复测 GUI。alpha.9 的对照截图来自原包，本次未重跑旧版。计数用于确认哪些区域受影响，不代表帧率或耗时。公式展开后宽度不同仍会触发正常换行。未测试实际论文、Lcode 对话及其他系统。
+
+Rust 1.99.1 离线 release 测试共通过 129 项，执行命令与下文 alpha.9 相同。Neovim 的 7 组测试通过，包括 `:LumenProse` 切换、反向滚动、源码保护和清理。新增的引用标记测试最初发现首次移动光标会重建其他引用。在首帧记录窗口宽度后，连续 6 次复测通过。日志见 `test-evidence/tests.txt`。用 measure-latex.mjs 复核了 50 个公式正例和 8 个反例，见 `test-evidence/latex.json`。
+
+长文档检查使用内置 Neovim 的无界面模式、实际预览进程和 2,402 行的 long.md。共识别 1,200 处公式和 240 个图片引用。往返跳转后在第 3、1803、2393、703、3 行开头的各组核对两处行内公式、一处独立公式及一张图片的预览消息。全篇未出现整段排版对象，原文不变。脚本与记录见 `test-evidence/long-test.lua` 和 `test-evidence/long-check.txt`。此项不测 GPU 绘制时间。
+
+---
+
+以下是历史验证记录，测试与证据路径均对应各自版本的运行包。
+
+# 历史记录 · Lumen Rune 0.1.0-alpha.9 · LaTeX 排版验证
 
 2026-12-23 在 Windows x64、RTX 5060 Ti、wgpu DX12 和内置 Neovim 上验证。基线为 alpha.8（d757bd6）。本次使用按问题截图构造的独立样例，未读取或修改论文。解压后在 Lumen 中运行 `nvim test-evidence/after/fixture.tex`，按 `gg0` 查看开头，按 `3G0i` 查看原始引用，再按 `Esc`、`0` 回到排版。
 

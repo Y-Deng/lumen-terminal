@@ -100,12 +100,17 @@ try {
   const c=JSON.parse(await readFile(join(evidence,'latex-layout.json')));
   console.log({a,c});
   if(!env.LUMEN_RASTER_ONLY && !host) {
-    const [insert,restored,split,wrapped]=await Promise.all(['insert','restored','split','wrapped'].map(async name=>
-      Number(await readFile(join(evidence,'tex-'+name+'.txt'),'utf8'))));
-    console.log({insert,restored,split,wrapped});
-    if(a.vectors<5 || c.vectors!==12 || insert!==c.vectors-1 || restored!==c.vectors ||
+    const mdMixed=Number(await readFile(join(evidence,'md-mixed.txt'),'utf8'));
+    const [insert,mixed,formula,restored,split,wrapped]=await Promise.all(
+      ['insert','mixed','formula','restored','split','wrapped'].map(async name=>
+        Number(await readFile(join(evidence,'tex-'+name+'.txt'),'utf8'))));
+    console.log({mdMixed,insert,mixed,formula,restored,split,wrapped});
+    // Each file has a heading, display formula and table. Only the 2/5
+    // inline formulas should add vectors. References use native text marks.
+    if(a.vectors!==5 || mdMixed!==a.vectors || c.vectors!==8 || insert!==c.vectors ||
+        mixed!==c.vectors || formula!==c.vectors-1 || restored!==c.vectors ||
         split!==2*restored || wrapped!==2*restored)
-      throw Error('Expected TeX prose, heading, edit recovery and both split views');
+      throw Error('Expected stable text and independent math previews across edits and splits');
   }
   if (provider) {
     const b=JSON.parse(await readFile(join(evidence,'lcode-layout.json')));

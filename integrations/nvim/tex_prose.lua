@@ -53,20 +53,23 @@ local function numbers(buf)
   return item.data
 end
 
-local function reference(buf,cmd,key)
+local function reference(buf,cmd,key,resolved_only)
   if #key>512 or not key:match('^[%w:.,_/%-+ ]+$') then return end
   local index=numbers(buf)
   if cmd=='cite' or cmd=='citep' then
     local items={}
     for id in key:gmatch('[^,]+') do
       id=vim.trim(id)
-      items[#items+1]=index and index.cite[id] or id
+      local number=index and index.cite[id]
+      if resolved_only and not number then return end
+      items[#items+1]=number or id
     end
     if #items>0 then return '['..table.concat(items,', ')..']' end
     return
   end
   if key:find('[, ]') then return end
   local num=index and index[cmd=='pageref' and 'pageref' or 'ref'][key]
+  if resolved_only and not num then return end
   if cmd=='eqref' then return '('..(num or key)..')' end
   return num or '['..key..']'
 end
@@ -145,5 +148,37 @@ function M.line(line,row,raw,j,buf)
   end
   return {first=row,last=row,kind='math',format='paragraph',tex_prose=true,indent=indent,
     starts_in_math=raw[j] and raw[j].first==row and raw[j].inline and raw[j].start_col==start or false,source=text}
+end
+
+-- Called only for non-environment lines, after the inline math scan. Leave
+-- prose in the grid. Even a resolved reference needs just a native text mark.
+function M.modules(line,row,raw,first,buf,has_comment)
+  if #line>4096 or not line:find('\\',1,true) then return end
+  if headings[line:match('^%s*\\(%a+)')] then
+    if has_comment then return end -- a title overlay would cover the comment
+    local title=M.line(line,row,raw,first,buf)
+    if title then table.insert(raw,first,title) end
+    return
+  end
+  if not buf or line:find('\\verb%f[^%a]') then return end
+  local j=first
+  for start,cmd,key,after in line:gmatch('()\\(%a+)%s*{([^{}]+)}()') do
+    if refs[cmd] and line:sub(start-1,start-1)~='\\' then
+      while raw[j] and raw[j].end_col<start do j=j+1 end
+      if not raw[j] or raw[j].start_col>=after then
+        local text=reference(buf,cmd,key,true)
+        if text then
+          local col=start
+          if col>1 and line:sub(col-1,col-1)=='~' and line:sub(col-2,col-2)~='\\' then
+            col=col-1
+            text=' '..text
+          end
+          table.insert(raw,j,{kind='reference',inline=true,first=row,last=row,
+            start_col=col,end_col=after-1,label=text})
+          j=j+1
+        end
+      end
+    end
+  end
 end
 return M
