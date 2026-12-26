@@ -50,3 +50,9 @@ foreach ($step in 'test','build') {
     cargo "+$Toolchain" $step @flags
     if ($LASTEXITCODE) { throw "cargo $step failed" }
 }
+# Keep the fallback renderer on the same TeX implementation as the vector worker.
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PSScriptRoot 'target' }
+$media = @('--release','--locked','--manifest-path',"$repo/Cargo.toml",'-p','lumen-media','--bin','lumen-media','--target-dir',$target)
+if ($Offline) { $media+='--offline' }
+cargo "+$Toolchain" build @media
+if ($LASTEXITCODE) { throw 'lumen-media build failed' }

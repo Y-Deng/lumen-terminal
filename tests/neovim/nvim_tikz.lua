@@ -28,7 +28,12 @@ end
 local tick = vim.api.nvim_buf_get_changedtick(buf)
 vim.wait(250)
 count(0)
-assert(vim.uv.fs_scandir_next(assert(vim.uv.fs_scandir(vim.env.LUMEN_MEDIA_DIR))) == nil)
+-- The Rune reader reserves an empty IPC directory before the first preview.
+-- No TikZ or decoder files may exist before this buffer opts in.
+for name,kind in vim.fs.dir(vim.env.LUMEN_MEDIA_DIR) do
+  assert(name=="rune-reader" and kind=="directory",name)
+  assert(vim.uv.fs_scandir_next(assert(vim.uv.fs_scandir(vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR,name))))==nil)
+end
 vim.cmd.LumenTikzEnable()
 count(1)
 assert(vim.uv.fs_stat(vim.fs.joinpath(vim.env.LUMEN_MEDIA_DIR, frames[#frames].images[images()[1].image + 1])))

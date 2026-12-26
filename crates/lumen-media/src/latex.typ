@@ -77,8 +77,7 @@
 #let boxed(body) = context box(inset:0.2em,stroke:0.04em + text.fill,math.equation(block:false,body))
 #let pmod(body) = $quad (upright("mod") space #body)$
 #let literal(body) = if type(body)==str {body} else if body.has("text") {body.text} else if body.has("children") {body.children.map(literal).join()} else {""}
-#let colortext(..args) = {
-  let a=args.pos()
-  let colors=(red:rgb("#ff0000"),green:rgb("#00ff00"),blue:rgb("#0000ff"),cyan:rgb("#00ffff"),magenta:rgb("#ff00ff"),yellow:rgb("#ffff00"),black:rgb("#000000"),white:rgb("#ffffff"))
-  text(fill:colors.at(literal(a.at(-2))),a.at(-1))
-}
+// The converter accepts only validated six-digit RGB values here. MiTeX
+// supplies the body up to the end of the enclosing group for a declaration.
+#let colortext(ink, body) = text(fill:rgb(literal(ink)),body)
+#let mitexcolor = colortext

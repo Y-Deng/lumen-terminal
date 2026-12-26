@@ -2,13 +2,13 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use typst::LibraryExt;
 use typst::{
+    Library, World,
     diag::{FileError, FileResult},
     foundations::{Bytes, Datetime},
     layout::PagedDocument,
     syntax::{FileId, Source},
     text::{Font, FontBook},
     utils::LazyHash,
-    Library, World,
 };
 
 struct Assets {
@@ -164,6 +164,104 @@ fn color(s: &str) -> Option<[u8; 3]> {
         u8::from_str_radix(&s[5..7], 16).ok()?,
     ])
 }
+
+// Accept data only. In particular, never pass a color name or a user-provided
+// '#' through to Typst. The editor reads the same palette for text spans.
+fn tex_color(model: &str, value: &str) -> Option<String> {
+    let value = value.trim();
+    if model.is_empty() {
+        static PALETTE: OnceLock<std::collections::HashMap<String, String>> = OnceLock::new();
+        let palette = PALETTE.get_or_init(|| {
+            serde_json::from_str(include_str!("../../../assets/tex-colors.json"))
+                .expect("bundled TeX palette")
+        });
+        if let Some(rgb) = palette.get(&value.to_ascii_lowercase()) {
+            return Some(rgb.clone());
+        }
+    }
+    match model {
+        "" | "HTML" | "html" => {
+            let hex = value.strip_prefix('#').unwrap_or(value);
+            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            match hex.len() {
+                6 => Some(hex.to_ascii_lowercase()),
+                3 => Some(
+                    hex.chars()
+                        .flat_map(|ch| [ch, ch])
+                        .collect::<String>()
+                        .to_ascii_lowercase(),
+                ),
+                _ => None,
+            }
+        }
+        "RGB" | "rgb" => {
+            let mut channels = value.split(',').map(str::trim);
+            let mut rgb = [0; 3];
+            for channel in &mut rgb {
+                let raw = channels.next()?;
+                if model == "RGB" {
+                    *channel = raw.parse::<u8>().ok()?;
+                } else {
+                    let value = raw.parse::<f64>().ok()?;
+                    if !(0.0..=1.0).contains(&value) {
+                        return None;
+                    }
+                    *channel = (value * 255.0).round() as u8;
+                }
+            }
+            channels
+                .next()
+                .is_none()
+                .then(|| format!("{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]))
+        }
+        _ => None,
+    }
+}
+
+fn normalize_colors(source: &str) -> Result<std::borrow::Cow<'_, str>, String> {
+    use std::borrow::Cow;
+    if !source.contains(r"\color") && !source.contains(r"\textcolor") {
+        return Ok(Cow::Borrowed(source));
+    }
+    let mut output = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some((before, tail)) = rest.split_once('\\') {
+        output.push_str(before);
+        output.push('\\');
+        let end = tail.bytes().take_while(u8::is_ascii_alphabetic).count();
+        let (word, arg) = tail.split_at(end);
+        output.push_str(word);
+        rest = arg;
+        if word.is_empty() {
+            if let Some(c) = arg.chars().next() {
+                output.push(c);
+                rest = &arg[c.len_utf8()..];
+            }
+            continue;
+        }
+        if !matches!(word, "color" | "textcolor") {
+            continue;
+        }
+        let (model, arg) = match arg.trim_start().strip_prefix('[') {
+            Some(s) => s.split_once(']').ok_or("Missing color model delimiter")?,
+            None => ("", arg),
+        };
+        let (value, tail) = arg
+            .trim_start()
+            .strip_prefix('{')
+            .and_then(|s| s.split_once('}'))
+            .ok_or("Missing color argument")?;
+        let rgb = tex_color(model.trim(), value).ok_or("Unsupported color name or RGB value")?;
+        output.push('{');
+        output.push_str(&rgb);
+        output.push('}');
+        rest = tail;
+    }
+    output.push_str(rest);
+    Ok(Cow::Owned(output))
+}
 // Extract only a top-level explicit equation tag. Never rewrite the editor buffer.
 // A small balanced scanner avoids regex truncation of tags such as \tag{\text{A.1}}.
 fn equation_tag(source: &str) -> Result<(String, Option<(String, bool)>), String> {
@@ -312,6 +410,8 @@ pub(crate) fn convert(source: &str) -> Result<String, String> {
     if source.is_empty() || source.len() > 4096 {
         return Err("Math input limit".into());
     }
+    let normalized = normalize_colors(source)?;
+    let source = normalized.as_ref();
     // Macro expansion is disabled. Disallow code escapes and resource/execution commands
     // before conversion; World additionally denies ALL external file/package access.
     if source.contains(['#', '$', '\0']) {
@@ -420,7 +520,9 @@ pub fn render_document(
     } else {
         format!("$ {converted} $")
     };
-    Ok(format!("#set page(width: auto, height: auto, margin: {margin}pt, fill: none)\n#set text(size: 18pt, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n{math}"))
+    Ok(format!(
+        "#set page(width: auto, height: auto, margin: {margin}pt, fill: none)\n#set text(size: 18pt, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n{math}"
+    ))
 }
 
 pub struct MeasuredMath {
@@ -575,7 +677,10 @@ pub fn table_document(
     } else {
         "5pt"
     };
-    Ok(format!("#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text({style}, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n#table(columns: {}, align: ({align},), inset: {inset}, stroke: 0.5pt + rgb(\"{foreground}\"), {cells})",table.align.len()))
+    Ok(format!(
+        "#set page(width: auto, height: auto, margin: 5pt, fill: none)\n#set text({style}, fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n#table(columns: {}, align: ({align},), inset: {inset}, stroke: 0.5pt + rgb(\"{foreground}\"), {cells})",
+        table.align.len()
+    ))
 }
 
 pub fn render_heading(source: &str, foreground: &str) -> Result<image::RgbaImage, String> {
@@ -608,7 +713,10 @@ pub fn heading_document(
     }
     let size = [24, 21, 18, 16, 15, 14][h.level - 1];
     let text = inline_content(&h.text)?;
-    Ok(format!("#set page(width: auto, height: auto, margin: 3pt, fill: none)\n#set text(font: {}, size: {size}pt, weight: \"bold\", fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n{text}", text_fonts(font)))
+    Ok(format!(
+        "#set page(width: auto, height: auto, margin: 3pt, fill: none)\n#set text(font: {}, size: {size}pt, weight: \"bold\", fill: rgb(\"{foreground}\"))\n#let aligned(body) = body\n{text}",
+        text_fonts(font)
+    ))
 }
 
 pub fn text_fonts(font: Option<&str>) -> String {

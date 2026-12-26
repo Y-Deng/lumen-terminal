@@ -4,8 +4,9 @@ import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
-const editorOnly=process.argv.includes('--editor-only');
-const [runtime,evidence,host]=process.argv.slice(2).filter(p=>p!=='--editor-only').map(p=>resolve(p));
+const focus=process.argv.includes('--focus');
+const editorOnly=focus || process.argv.includes('--editor-only');
+const [runtime,evidence,host]=process.argv.slice(2).filter(p=>p!=='--editor-only' && p!=='--focus').map(p=>resolve(p));
 if(!evidence)throw Error('Pass runtime directory, new results directory and optional test host');
 const exe=join(host??runtime,"Lumen-Rune.exe");
 await mkdir(evidence);
@@ -13,7 +14,24 @@ const service=join(evidence,"offline");
 await mkdir(join(service,'config/opencode'),{recursive:true});
 for(const name of ['data','cache','state','temp'])await mkdir(join(service,name));
 const reply=join(evidence,'fixture.md');
-const tex=String.raw`Integrating over the spectator phase space gives the on-shell delta function.
+const tex=focus?String.raw`Plain text stays on the original grid. 普通正文保留原样。
+The terms $J=1$ and \textcolor[HTML]{67DAFC}{a blue $z^2$} appear on the same line.
+\textbf{Bold} and \textit{Italic} and \emph{Emphasis} with Eq.~\eqref{eq:9.3}.
+\textcolor{orange}{Orange text} and \textit{Italic} and {\color[HTML]{60CDFF}Blue text}.
+中文示例，\textbf{粗体}、\textit{斜体}和\textcolor[RGB]{255,168,86}{橙色文字}。
+
+\subsection{Source and preview}
+Move the cursor between adjacent commands, including the delimiters.
+  行内公式 $\color{orange}x^2$，$\textcolor[rgb]{0.5,0.8,1}{y^2}$，还有 $z^2$。
+
+\begin{equation}
+   a^2 + {\color{orange}b^2} = \textcolor[HTML]{60CDFF}{c^2}
+\end{equation}
+\begin{tabular}{lr}
+Term & Amount \\
+One & 1 \\
+\end{tabular}
+`:String.raw`Integrating over the spectator phase space gives the on-shell delta function.
 Consider a color-octet, $J=1$ pair fragmenting into a $\phi$ meson and a spectator.
 With color indices suppressed, the Fourier convention of Sec.~\ref{sec:2} gives
 The two matrix elements share the same spectator momentum and polarization.
@@ -44,7 +62,22 @@ await writeFile(join(evidence,'fixture.aux'),String.raw`\newlabel{sec:2}{{2}{3}{
 \newlabel{fig:demo}{{4}{22}}
 \bibcite{paper}{12}
 `);
-await writeFile(reply,String.raw`# Typst · 矢量排版  $E=mc^2$
+await writeFile(reply,focus?[
+  '# 局部预览 · Markdown',
+  '把光标移入下面的标记，再移回普通文字。',
+  '',
+  '**Bold 粗体** and *Italic 斜体* and ~~Strike~~ and `inline code` and [Link](fixture.tex) with $x^2$.',
+  '',
+  '__Strong__ and _Emphasis_ with <span style="color:#ff8266">珊瑚红</span> and <font color="#68cbff">浅蓝色</font>.',
+  '',
+  '嵌套标记 **外层粗体 *内层斜体* 继续粗体**，普通文字不受影响。',
+  '',
+  String.raw`同一行的 $a^2+{\color{orange}b^2}$ 和 $y=\textcolor[HTML]{40C8F0}{2x}$ 可独立编辑。`,
+  '',
+  '$$x^2+y^2=z^2$$',
+  '',
+  '| Name | Value |','|---|---|','| Item | 7 |',
+].join('\n')+'\n':String.raw`# Typst · 矢量排版  $E=mc^2$
 
 一段中文正文，包含 English words 和标点。保留 LaTeX 输入习惯。
 行内公式 $f_b=c_b+a_b\ell+b_b S+d_b X$，分式 $\frac{a+b}{1+z^2}$ 与正文共享基线。
@@ -105,9 +138,10 @@ try {
       ['insert','mixed','formula','restored','split','wrapped'].map(async name=>
         Number(await readFile(join(evidence,'tex-'+name+'.txt'),'utf8'))));
     console.log({mdMixed,insert,mixed,formula,restored,split,wrapped});
-    // Each file has a heading, display formula and table. Only the 2/5
-    // inline formulas should add vectors. References use native text marks.
-    if(a.vectors!==5 || mdMixed!==a.vectors || c.vectors!==8 || insert!==c.vectors ||
+    // Each file has one heading, display equation and table. Focus adds
+    // a third Markdown inline formula next to bold text. TeX has five.
+    const markdownVectors=3+(focus?3:2);
+    if(a.vectors!==markdownVectors || mdMixed!==a.vectors || c.vectors!==8 || insert!==c.vectors ||
         mixed!==c.vectors || formula!==c.vectors-1 || restored!==c.vectors ||
         split!==2*restored || wrapped!==2*restored)
       throw Error('Expected stable text and independent math previews across edits and splits');

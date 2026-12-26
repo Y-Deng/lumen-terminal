@@ -1,4 +1,4 @@
-# Lumen Rune 0.1.0-alpha.10 · Windows x64
+# Lumen Rune 0.1.0-alpha.11 · Windows x64
 
 解压整个目录，双击 **Lumen-Rune.exe** 即可进入 PowerShell。可与 Iced 和旧版 Rune 并存。请保留同目录中的运行文件。
 
@@ -7,11 +7,13 @@
 将压缩包解压到新目录，双击 Lumen-Rune.exe。在解压目录的 Lumen PowerShell 中可以分别打开下面的示例。
 
 ~~~powershell
+nvim test-evidence/focus/fixture.md
+nvim test-evidence/focus/fixture.tex
 nvim test-evidence/long/long.md
 nvim test-evidence/after/fixture.tex
 ~~~
 
-每次打开一个文件，用 :q 退出。第一份有 2,402 行，含 1,200 处公式和 240 个图片引用。用滚轮快速向下，再立即回滚。按 1803Gzt 可直接检查远处的正文、积分和直方图。第二份演示狄拉克记号、带斜线的动量、算子、范数、公式编号和表格。
+每次打开一个文件，用 `:q` 退出。前两个样例都可以用 `4G` 跳到第 4 行，再按 `l` 向右移动。观察粗体或颜色命令如何单独展开，以及离开后如何恢复。第三份有 2,402 行，含 1,200 处公式和 240 个图片引用。按 `1803Gzt` 可检查远处的正文、积分和直方图。最后一份演示物理公式、编号、引用和表格。
 
 - 首次排版会复用内置的 Typst 定义。默认 Windows 字体走固定路径，自选中文字体仍按实际设置加载。
 - 滚动期间先定位已有预览。后台约每 80 毫秒允许为新的视口补充内容，快速经过的未缓存位置可能短暂显示源码。停止后会按最新位置重新检查排版、图像和文件版本。
@@ -21,10 +23,25 @@ nvim test-evidence/after/fixture.tex
 ## Neovim 局部预览
 
 - Markdown 和 LaTeX 默认保留 Neovim 的正文字体、间距和换行。光标移入普通文字时，只有编辑器自身的光标、当前行高亮等提示会变化。直接在正文里输入即可。
+- 普通模式和插入模式遵循同一规则。光标移入起止标记或正文，只显示当前元素的源码。移出后自动恢复预览。嵌套样式优先展开光标所在的内层，标题、表格、独立公式、代码块和插图各按完整块处理。图片文件本身仍使用独立查看器。
+- Markdown 支持粗体、斜体、删除线、行内代码和链接。TeX 正文支持 `\textbf`、`\textit`、`\emph`、`\underline` 和 `\sout` 等单行标记。代码示例、注释和不完整的命令保留源码。TeX 插图的图注可以独立编辑。
 - 同一行有多个行内公式时，光标进入某个公式的定界符或内容，只展开这一处源码。移出后恢复预览。源码和预览宽度不同时，后面的内容会随之移动。
 - Markdown 标题、`\section`、`\subsection` 等显式标题仍作为完整标题排版。行内引用 `\ref`、`\eqref`、`\pageref`、`\cite` 和 `\citep` 在有可靠编号时只显示局部编号。光标移入引用即可查看原命令。无编号或仅部分编号可用时保留原命令。
 - 只读取同目录、同名、不超过 2 MiB 的常规 .aux 文件，不执行 TeX。示例中的 `Eq. (9.3)` 来自 fixture.aux。重新编译后可运行 `:LumenRefresh`。
 - `:LumenProse` 对当前缓冲区切换整段排版。再次执行恢复局部预览。同一缓冲区的分屏共用此选项。
+
+### 文字和公式颜色
+
+在普通正文和公式里可以试用以下写法。第一行只给分组内的 `x` 上色。第二行用 0 到 255 的整数，第三行用 0 到 1 的小数。
+
+~~~tex
+$a+{\color{orange}x}+b$
+\textcolor[RGB]{255,160,80}{彩色文字}
+$\textcolor[rgb]{0.5,0.8,1}{y^2}$
+\textcolor[HTML]{60CDFF}{文字和 $z^2$}
+~~~
+
+还支持 `#RGB`、`#RRGGBB` 和运行目录 `integrations/nvim/tex-colors.json` 中的颜色名。Markdown 可写 `<span style="color:#68cbff">浅蓝</span>` 或 `<font color="orange">橙色</font>`。这些写法由本地预览器解析。正文颜色只在单行内处理，建议用花括号限定范围。自定义宏、跨行颜色作用域与完整的 xcolor 混色表达式不在本次支持范围。无法解析的颜色会保留源码，公式报错可用 `:LumenErrors` 查看。
 
 ## 体验 Typst 排版
 
@@ -108,7 +125,7 @@ Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 
 
 - 使用 Windows x64、MSVC C++ 工具链、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Cargo 使用独立工作区及锁文件，Iced 的工作区与锁文件保持原样。
 - 在仓库根目录执行下列命令。build.ps1 在仓库同级目录准备 Rune 的干净检出，固定到 521264d37095fc50112d955e08dfcfebd3f56433。随后将其导出到单独的 lumen-rune-src-521264d-input 目录，应用 win32-wheel.patch 和 win32-ime.patch，并复制 src/win32_ime.rs。离线已有依赖可加 -Offline。已有目录与预期版本不符时不会覆盖。
-- stage.mjs 需要已解压的 Iced 0.9.0-dev.22 运行包，用其 manifest.json 校验要复用的运行文件。在命令中把 $iced 和 $dest 设置为本机路径。若设置了 CARGO_TARGET_DIR，须把 $exe 指向该位置的 release 目录。请将同次编译的 lumen-preview.exe 留在 lumen-rune.exe 旁边。不要覆盖 Iced 的目录。stage.mjs 会把随包插件的 Lua 模块另外集中写入 nvim-sources.pack，用于减少启动时的文件打开次数。个人配置及另行添加的插件不进入此文件。文件大小或修改时间不匹配时会读取原插件文件。
+- stage.mjs 需要已解压的 Iced 0.9.0-dev.22 运行包，用其 manifest.json 校验要复用的运行文件。在命令中把 $iced 和 $dest 设置为本机路径。若设置了 CARGO_TARGET_DIR，须把 $exe 指向该位置的 release 目录。请将同次编译的 lumen-preview.exe、lumen-media.exe 留在 lumen-rune.exe 旁边。不要覆盖 Iced 的目录。stage.mjs 会把随包插件的 Lua 模块另外集中写入 nvim-sources.pack，用于减少启动时的文件打开次数。个人配置及另行添加的插件不进入此文件。文件大小或修改时间不匹配时会读取原插件文件。
 
 ~~~powershell
 $env:RUSTUP_TOOLCHAIN='1.99.1'
@@ -122,6 +139,8 @@ $oc=(Resolve-Path '../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114'
 node "$app/build-lcode.mjs" $oc lumen-rune-local
 $cli="$oc/packages/cli/lumen-rune-local/cli-windows-x64/bin/opencode.exe"
 node "$app/stage.mjs" $iced $exe $dest $cli
+node "$app/test-focus.mjs" $dest '../rune-focus-test'
+node "$app/typeset-smoke.mjs" $dest '../rune-focus-gui' --focus
 node "$app/typeset-smoke.mjs" $dest '../rune-editor-gui' --editor-only
 node "$app/typeset-smoke.mjs" $dest '../rune-typst-gui'
 $before='../Lumen-Rune-0.1.0-alpha.8-windows-x64'

@@ -1,4 +1,38 @@
-# Lumen Rune 0.1.0-alpha.10 · Neovim 局部预览验证
+# Lumen Rune 0.1.0-alpha.11 · Neovim 逐元素预览验证
+
+2026-12-26 在 Windows x64、RTX 5060 Ti、wgpu DX12 和内置 Neovim 0.12.6 上测试。所有操作都使用独立样例。打开 `test-evidence/focus/fixture.md` 或 `fixture.tex` 后按 `4G`，再用 `h`、`l` 移动，便可复现截图里的操作。
+
+| 范围 | 结果 | 随包记录 |
+|---|---|---|
+| Rune 实际窗口，Markdown 第 4 行 | 进入粗体时只显示这对星号。斜体、删除线、代码、链接和行内公式保持预览。6 个矢量区域不变 | `test-evidence/focus/preview.png`、`editing.png` |
+| Rune 实际窗口，TeX 第 4 行 | 插入模式展开橙色命令，同行斜体和蓝色文字保持预览。下一行中文保留样式。嵌入蓝色文字的公式继承颜色 | `test-evidence/focus/tex-insert.png`、`tex-restored.png` |
+| 两套实际窗口样例 | TeX 的矢量区域数在进入公式和移出时为 8 → 7 → 8，左右分屏和换行后共 16 个。退出 Neovim 后无残留。两个样例目录的源文件均未变化 | `test-evidence/gui.txt`、`focus/`、`after/` |
+| 内置 LazyVim，读取实际单元格与预览消息 | 共 132 次屏幕检查。无公式 Markdown 32 次，混合 Markdown 69 次，TeX 31 次。覆盖起止标记、同一行、嵌套、代码块、引用、图注、移动、输入、撤销与重新启用。未手工强制重绘，三个文件内容保持不变 | `test-evidence/checks/` |
+| 支持的公式和非法输入 | 55 个正例全部生成有效矢量文件，12 个反例均被拒绝。另由 Rust 单测直接比较图层 RGBA，检查颜色切换与分组恢复 | `test-evidence/latex.json`、`tests.txt` |
+| Rust 和 Neovim 回归 | Rust release 131 项通过。另有 16 组 Neovim 脚本和 1 组长文档脚本通过，涵盖分屏、反向滚动、密集公式、PNG、GIF、PDF、TikZ、弹窗及缓存清理 | `test-evidence/tests.txt`、`long-check.txt` |
+
+长文档使用内置 Neovim、真实预览进程和无界面传输，检查了 2,402 行、1,200 处公式、240 个图片引用。依次跳转至第 3、1803、2393、703、3 行，分别核对相邻公式和图片。普通正文没有生成整段预览。计数用于验证显示内容，本次没有评估输入延迟、帧率、其他系统或真实 Lcode 会话。
+
+开发过程中发现并修正了 Markdown 解析器加载过早、`\verb` 后的字节偏移和代码块收起后正文偏移一行。回归脚本曾漏计常驻进程的解码请求，把阅读器的空目录误判为 TikZ 缓存，还把补全建议当成原文。已分别检查解码请求、目录内容及缓冲区实际字节。原有 64 条请求上限保持不变，公式批测分批发送。新增混排样例比常规样例多一处行内公式，两者分别校验 6 和 5 个 Markdown 区域。
+
+从仓库根目录设置好 `$app` 与 `$dest` 后，用以下命令复测。各输出目录须为新目录。
+
+~~~powershell
+node "$app/test-focus.mjs" $dest ../focus-check
+node "$app/typeset-smoke.mjs" $dest ../focus-gui --focus
+node "$app/typeset-smoke.mjs" $dest ../editor-gui --editor-only
+node "$app/measure-latex.mjs" $dest ../latex-check
+cargo test --release --offline --locked --manifest-path "$app/Cargo.toml" -- --include-ignored
+cargo test --release --offline --locked --lib -p lumen-media -p lumen-core -- --include-ignored
+~~~
+
+运行包复用了已校验的 alpha.10 压缩包中的未改动依赖。主程序、矢量排版进程和备用媒体组件均由本次源码重新编译。没有从空白环境重装所有第三方工具。完整文件清单及本地源码提交见 `manifest.json`。
+
+---
+
+以下是历史记录，测试与证据路径对应各自版本的运行包。
+
+# 历史记录 · Lumen Rune 0.1.0-alpha.10 · Neovim 局部预览验证
 
 2026-12-23 在 Windows x64、RTX 5060 Ti、wgpu DX12 和内置 Neovim 上验证。使用与 alpha.9 相同的独立样例，不涉及用户的论文。可用 `nvim test-evidence/after/fixture.tex` 打开样例。把光标从第一行移到第二行的文字，再移入 `$J=1$`，观察同一行的另一处公式。
 
