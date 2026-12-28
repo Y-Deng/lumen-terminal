@@ -21,10 +21,12 @@ macro_rules! glyph{
     ($name:ident,$d:literal)=>{static $name:Icon=Icon{name:stringify!($name),view:24.,
         body:concat!(r#"<path fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d=""#,$d,r#""/>"#)};};
 }
-glyph!(
-    LOGO,
-    "M12 1v6m0 10v6M1 12h6m10 0h6M4.5 4.5l4 4m7 7 4 4m0-15-4 4m-7 7-4 4M12 7l5 5-5 5-5-5z"
-);
+// The prompt and star of the launcher, tinted with the user's accent.
+static LOGO: Icon = Icon {
+    name: "LOGO",
+    view: 24.,
+    body: r#"<path fill="none" stroke="currentColor" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" d="M3 5.5 10 12 3 18.5M13 18.5h8"/><path fill="currentColor" d="M17.5 1.5C18.4 6 19 6.6 23.5 7.5 19 8.4 18.4 9 17.5 13.5 16.6 9 16 8.4 11.5 7.5 16 6.6 16.6 6 17.5 1.5Z"/>"#,
+};
 glyph!(TERM, "M4 6l6 6-6 6m8 0h8");
 glyph!(PLUS, "M5 12h14M12 5v14");
 glyph!(SPLIT, "M3 4h18v16H3zM12 4v16");

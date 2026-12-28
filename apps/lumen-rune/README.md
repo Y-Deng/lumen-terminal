@@ -1,6 +1,8 @@
-# Lumen Rune 0.1.0-alpha.11 · Windows x64
+# Lumen Rune 0.1.0-alpha.12 · Windows x64
 
 解压整个目录，双击 **Lumen-Rune.exe** 即可进入 PowerShell。可与 Iced 和旧版 Rune 并存。请保留同目录中的运行文件。
+
+本版为 EXE、窗口标题栏、任务栏和 Alt+Tab 切换器加入了薄荷绿提示符与金色星芒图标。图标已内嵌，无需另外安装。若任务栏上的快捷方式仍指向旧版，请取消固定旧图标，再从本目录启动并固定新版本。
 
 ## 体验新版
 
@@ -18,7 +20,7 @@ nvim test-evidence/after/fixture.tex
 - 首次排版会复用内置的 Typst 定义。默认 Windows 字体走固定路径，自选中文字体仍按实际设置加载。
 - 滚动期间先定位已有预览。后台约每 80 毫秒允许为新的视口补充内容，快速经过的未缓存位置可能短暂显示源码。停止后会按最新位置重新检查排版、图像和文件版本。
 - 新增常用物理公式命令及组合的支持。斜线、双线体以及多行环境按 Typst 的近似样式排版，不能保证与特定 LaTeX 宏包的字形、对齐或间距完全相同。单条公式仍限 4096 字节，支持一个顶层编号。
-- 运行包的 test-evidence 目录包含本版测试用例、窗口截图和测试结果。详见《排版验证》。
+- `test-evidence/icons.json` 记录本版的 Windows 图标检查结果。随包的《排版验证》、排版样例和旧截图来自 alpha.11。
 
 ## Neovim 局部预览
 
@@ -123,7 +125,8 @@ Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 
 
 以下步骤用于源码仓库。体验包直接运行即可。
 
-- 使用 Windows x64、MSVC C++ 工具链、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Cargo 使用独立工作区及锁文件，Iced 的工作区与锁文件保持原样。
+- 使用 Windows x64、MSVC C++ 工具链、Windows SDK、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Cargo 使用独立工作区及锁文件，Iced 的工作区与锁文件保持原样。
+- `build.rs` 将 `icons/lumen-small.svg`（16–32 px）和 `icons/lumen.svg`（40–256 px）生成多尺寸图标。构建时自动查找 Windows SDK 的 `rc.exe`，也可用环境变量 `RC` 指定路径。资源仅链接到主程序。
 - 在仓库根目录执行下列命令。build.ps1 在仓库同级目录准备 Rune 的干净检出，固定到 521264d37095fc50112d955e08dfcfebd3f56433。随后将其导出到单独的 lumen-rune-src-521264d-input 目录，应用 win32-wheel.patch 和 win32-ime.patch，并复制 src/win32_ime.rs。离线已有依赖可加 -Offline。已有目录与预期版本不符时不会覆盖。
 - stage.mjs 需要已解压的 Iced 0.9.0-dev.22 运行包，用其 manifest.json 校验要复用的运行文件。在命令中把 $iced 和 $dest 设置为本机路径。若设置了 CARGO_TARGET_DIR，须把 $exe 指向该位置的 release 目录。请将同次编译的 lumen-preview.exe、lumen-media.exe 留在 lumen-rune.exe 旁边。不要覆盖 Iced 的目录。stage.mjs 会把随包插件的 Lua 模块另外集中写入 nvim-sources.pack，用于减少启动时的文件打开次数。个人配置及另行添加的插件不进入此文件。文件大小或修改时间不匹配时会读取原插件文件。
 
@@ -139,6 +142,7 @@ $oc=(Resolve-Path '../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114'
 node "$app/build-lcode.mjs" $oc lumen-rune-local
 $cli="$oc/packages/cli/lumen-rune-local/cli-windows-x64/bin/opencode.exe"
 node "$app/stage.mjs" $iced $exe $dest $cli
+& "$app/test-icon.ps1" -RuneDir $dest -Results '../rune-icon-test'
 node "$app/test-focus.mjs" $dest '../rune-focus-test'
 node "$app/typeset-smoke.mjs" $dest '../rune-focus-gui' --focus
 node "$app/typeset-smoke.mjs" $dest '../rune-editor-gui' --editor-only

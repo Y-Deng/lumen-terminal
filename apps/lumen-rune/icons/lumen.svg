@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="rim" x2=".27" y2="1">
+      <stop stop-color="#7795a5"/><stop offset=".42" stop-color="#324e5b"/><stop offset="1" stop-color="#111524"/>
+    </linearGradient>
+    <linearGradient id="slate" x1=".2" y1="0" x2=".72" y2="1">
+      <stop stop-color="#283c4b"/><stop offset=".63" stop-color="#111e30"/><stop offset="1" stop-color="#0d1222"/>
+    </linearGradient>
+    <radialGradient id="aurora" cx=".73" cy=".30" r=".64">
+      <stop stop-color="#3fe3bd" stop-opacity=".26"/><stop offset="1" stop-color="#0e827d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lake" cx=".22" cy=".78" r=".49">
+      <stop stop-color="#2598e9" stop-opacity=".23"/><stop offset="1" stop-color="#3468dc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mint" x1="0" y1=".12" x2=".93" y2=".84">
+      <stop stop-color="#c1fff1"/><stop offset=".48" stop-color="#72f3d2"/><stop offset="1" stop-color="#30dcbf"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".17" y1="1" x2=".66" y2=".19">
+      <stop stop-color="#78deff"/><stop offset=".55" stop-color="#3ab7ed"/><stop offset="1" stop-color="#167b9c"/>
+    </linearGradient>
+    <linearGradient id="cursor" x1="0" y1="1" x2="1" y2=".25">
+      <stop stop-color="#54d3ed"/><stop offset="1" stop-color="#94ffcf"/>
+    </linearGradient>
+    <linearGradient id="light" x1=".2" y1=".08" x2=".74" y2=".94">
+      <stop stop-color="#fffde5"/><stop offset=".56" stop-color="#ffdf91"/><stop offset="1" stop-color="#ffa95f"/>
+    </linearGradient>
+  </defs>
+  <!-- Continuous corners and a narrow, lit upper rim. -->
+  <rect x="4" y="4" width="248" height="248" rx="60" fill="url(#rim)"/>
+  <rect x="6" y="6" width="244" height="242" rx="58" fill="url(#slate)"/>
+  <rect x="6" y="6" width="244" height="242" rx="58" fill="url(#aurora)"/>
+  <rect x="6" y="6" width="244" height="242" rx="58" fill="url(#lake)"/>
+  <!-- A folded command prompt and its cursor. -->
+  <g transform="translate(0 4)" fill="#051120" fill-opacity=".5">
+    <path d="M52 91A17 17 0 0 1 75 66L131 116Q143 128 131 140L75 190A17 17 0 0 1 52 165L93 128Z"/>
+    <rect x="122" y="166" width="88" height="30" rx="15"/>
+  </g>
+  <path d="M93 128 52 165A17 17 0 0 0 75 190L131 140Q143 128 131 116L117 106Z" fill="url(#fold)"/>
+  <path d="M52 91A17 17 0 0 1 75 66L131 116Q143 128 131 140L117 153Z" fill="url(#mint)"/>
+  <path d="M49 87Q42 72 56 65Q65 60 75 68L131 118Q137 124 137 130Q138 123 131 116L75 66A17 17 0 0 0 49 87Z" fill="white" opacity=".48"/>
+  <rect x="122" y="166" width="88" height="30" rx="15" fill="url(#cursor)"/>
+  <path d="M125 175Q129 166 137 166H195Q207 166 210 179Q206 168 195 168H137Q130 168 125 175" fill="white" opacity=".37"/>
+  <!-- Four-point light, with a cut-glass facet on the lower half. -->
+  <path d="M175 44Q178 34 181 44C186 69 190 73 215 79Q225 82 215 85C190 91 186 95 181 120Q178 130 175 120C170 95 166 91 141 85Q131 82 141 79C166 73 170 69 175 44Z" fill="url(#light)"/>
+  <path d="M178 82 217 82Q222 83 215 85C190 91 186 95 181 120Q179 126 178 124Z" fill="#ffb467" opacity=".6"/>
+  <path d="M178 82 139 82Q134 81 141 79C166 73 170 69 175 44Q177 38 178 40Z" fill="#fffdea" opacity=".78"/>
+</svg>

@@ -3,7 +3,7 @@ resolver = "3"
 
 [package]
 name = "lumen-rune"
-version = "0.1.0-alpha.11"
+version = "0.1.0-alpha.12"
 edition = "2024"
 publish = false
 default-run = "lumen-rune"
@@ -25,6 +25,10 @@ serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(all(windows, target_env = "msvc"))'.build-dependencies]
+find-msvc-tools = "0.1.14"
+resvg = { version = "0.45.1", default-features = false }
 
 [profile.release]
 opt-level = 2

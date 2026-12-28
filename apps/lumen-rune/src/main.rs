@@ -607,6 +607,9 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn main() {
+    // Use the executable's icon group for both title bar and task switcher.
+    #[cfg(all(windows, target_env = "msvc"))]
+    rune::set_app_icon_resource(1);
     let mut state = State::new();
     let low_latency = state.prefs.initial_latency;
     let app = rune::App::new(AppSpec::<State> {
