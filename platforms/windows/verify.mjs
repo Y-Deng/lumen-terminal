@@ -18,7 +18,10 @@ const run=(command,args,env={})=>{
   if(p.error||p.status!==0)throw Error(`${command} failed: ${p.error??''}\n${p.stdout}\n${p.stderr}`);
   return p.stdout+'\n'+p.stderr;
 };
-const unit=run('cargo',['test','--locked','--workspace','-j','4']);
+// This historical GUI harness is only used for explicit Iced comparisons.
+const iced=['--manifest-path','apps/lumen-desktop/Cargo.toml'];
+const unit=run('cargo',['test','--locked','--workspace','-j','4'])+
+  run('cargo',['test','--locked',...iced,'-j','4']);
 const count=[...unit.matchAll(/test result: ok\. (\d+) passed; 0 failed/g)].reduce((n,m)=>n+Number(m[1]),0);
 if(count<87)throw Error('Native unit test count missing');
 if(!report.passed.some(s=>s.includes('48-column split'))||!report.passed.some(s=>s.includes('prose baseline')))throw Error('Baseline/wrap GUI verification missing');
@@ -43,11 +46,12 @@ for(const mode of ['normal','zen','split']){
 }
 if(!report.passed.some(s=>s.includes('At least 12 real ConPTY terminals'))||!report.passed.some(s=>s.includes('Expanded-capacity terminal exits')))throw Error('Expanded-capacity PTY verification missing');
 if(!['Native which-key normal','Native which-key zen','removes its tab','request native application shutdown'].every(s=>report.passed.some(p=>p.includes(s))))throw Error('0.7.8 popup/workspace verification missing');
-const clippy=run('cargo',['clippy','--locked','--workspace','--all-targets','-j','4','--','-D','warnings']);
-const exitLatency=run('cargo',['test','--locked','--offline','--workspace','-j','4','real_shell_exit_latency','--','--ignored','--nocapture','--test-threads=1'],{
+const clippy=run('cargo',['clippy','--locked','--workspace','--all-targets','-j','4','--','-D','warnings'])+
+  run('cargo',['clippy','--locked',...iced,'--all-targets','-j','4','--','-D','warnings']);
+const exitLatency=run('cargo',['test','--locked','--offline',...iced,'-j','4','real_shell_exit_latency','--','--ignored','--nocapture','--test-threads=1'],{
   LUMEN_EXIT_TEST_RUNTIME:runtime,LUMEN_EXIT_TEST_REPORT:join(evidence,'exit-latency.json')});
 const timings=JSON.parse(await readFile(join(evidence,'exit-latency.json'),'utf8'));
-const startup=run('cargo',['test','--locked','--offline','-p','lumen-iced','real_shell_startup_input_stress','--','--ignored','--nocapture'],{
+const startup=run('cargo',['test','--locked','--offline',...iced,'real_shell_startup_input_stress','--','--ignored','--nocapture'],{
   LUMEN_EXIT_TEST_RUNTIME:runtime,LUMEN_STARTUP_TEST_DIR:join(evidence,'startup-stress')});
 if((startup.match(/PASS: twelve-shell first command and cleanup/g)??[]).length!==5)throw Error('Startup handshake stress missing');
 await writeFile(join(evidence,'startup-stress.log'),startup);
@@ -89,7 +93,7 @@ const lazy=run(join(runtime,'bin/nvim.exe'),['--headless','-i','NONE','-c',"lua 
 const lazyReport=JSON.parse(await readFile(join(evidence,'lazyvim.json'),'utf8'));
 if(!lazyReport.passed)throw Error('Isolated LazyVim verification failed: '+lazyReport.error);
 if(sourceSha256!==await sourceFingerprint())throw Error('Source changed during verification');
-const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked','--offline','--workspace','-j','4','isolated_opencode_input','--','--ignored','--nocapture'],{LUMEN_PROBE_RUNTIME:runtime,LUMEN_PROBE_DIR:join(evidence,'opencode')}) : '';
+const opencode=process.env.LUMEN_PROBE_OPENCODE ? run('cargo',['test','--locked','--offline',...iced,'-j','4','isolated_opencode_input','--','--ignored','--nocapture'],{LUMEN_PROBE_RUNTIME:runtime,LUMEN_PROBE_DIR:join(evidence,'opencode')}) : '';
 if(process.env.LUMEN_OPENCODE_TEST_SESSION||process.env.LUMEN_NATIVE_TEST_DIR)
   throw Error('Retired OpenCode API client tests are in macos-dev-base-2026-12-01:legacy/opencode-api; use Lcode TUI acceptance');
 const summary={unitTests:count,clippy:true,exitLatency:true,nativeLua:true,nativeLayout:true,nativeDense:true,nativeImages:true,nativeRich:true,nativePdf:true,nativeImageOnly:true,nativeMathSize:true,inlineLineHeight:true,sparseLineHeight:true,errorRecovery:true,cursorReflow:true,popupStability:true,floatingKeyboard:true,lazyvim:true,idleGeometry:true,expandedCapacity:true,pdfReload:true,whichKeyOcclusion:true,workspaceExit:true,opencodeTui:!!opencode,sourceSha256,executableSha256};

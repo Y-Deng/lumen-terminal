@@ -12,7 +12,6 @@
     "test:rune": "npm run rune:prepare && cargo +1.99.1 test --locked --manifest-path apps/lumen-rune/Cargo.toml",
     "test:shared": "cargo test --locked",
     "lint": "npm run rune:prepare && cargo +1.99.1 clippy --locked --manifest-path apps/lumen-rune/Cargo.toml --all-targets --no-deps && cargo clippy --workspace --all-targets --locked -- -D warnings",
-    "build:iced": "cargo build --workspace --locked",
-    "test:iced": "cargo test --locked -p lumen-iced"
+    "test:iced": "cargo +1.91.1 test --locked --manifest-path apps/lumen-desktop/Cargo.toml"
   }
 }

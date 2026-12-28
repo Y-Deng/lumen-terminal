@@ -1,9 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["apps/lumen-desktop", "crates/lumen-core", "crates/lumen-media", "crates/lumen-platform", "crates/lumen-protocol"]
-default-members = ["crates/lumen-core", "crates/lumen-media", "crates/lumen-platform", "crates/lumen-protocol"]
-# The primary UI and its pinned upstream use Rust 1.99.1 in their own workspaces.
-exclude = ["apps/lumen-rune", "runtime", "legacy/tauri/src-tauri"]
+members = ["crates/lumen-core", "crates/lumen-media", "crates/lumen-platform", "crates/lumen-protocol"]
+# Rune has a separately pinned toolchain. Archived UIs never enter shared builds.
+exclude = ["apps/lumen-rune", "apps/lumen-desktop", "runtime", "legacy/tauri/src-tauri"]
 
 [workspace.package]
 version = "0.9.0-dev.22"
@@ -16,9 +15,6 @@ lumen-protocol = { path = "crates/lumen-protocol" }
 lumen-core = { path = "crates/lumen-core" }
 lumen-media = { path = "crates/lumen-media" }
 lumen-platform = { path = "crates/lumen-platform" }
-# Keep Iced's default UI color blending and pixel snapping. Dropping these while
-# disabling unrelated defaults makes light glyph edges glow on dark backgrounds.
-iced = { version = "=0.14.0", default-features = false, features = ["wgpu", "tokio", "advanced", "image-without-codecs", "crisp", "web-colors"] }
 alacritty_terminal = "=0.25.1"
 portable-pty = "=0.9.0"
 serde = { version = "1", features = ["derive"] }

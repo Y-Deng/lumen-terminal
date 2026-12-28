@@ -30,7 +30,7 @@ export async function fileHashes(base, paths=['.']){
   return hashes;
 }
 
-export async function sourceFingerprint(){
+export async function sourceFingerprint({runeOnly=false}={}){
   const hash=createHash('sha256');
   async function walk(dir){
     for(const e of (await readdir(dir,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name,'en'))){
@@ -43,6 +43,6 @@ export async function sourceFingerprint(){
   for(const file of sourceFiles){
     hash.update(file+'\0');hash.update(await readFile(join(root,file)));hash.update('\0');
   }
-  for(const dir of sourceDirectories)await walk(join(root,dir));
+  for(const dir of sourceDirectories)await walk(join(root,runeOnly && dir==='apps'?'apps/lumen-rune':dir));
   return hash.digest('hex');
 }

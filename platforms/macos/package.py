@@ -43,19 +43,15 @@ def cargo_notices(runtime, metadata, name_dir="cargo"):
     (runtime / "third-party" / (name_dir + ".json")).write_text(json.dumps(inventory, indent=2))
 
 
-def build(triple, rune):
+def build(triple):
     def metadata(*cargo):
         return json.loads(subprocess.check_output(
             ["cargo", *cargo, "metadata", "--format-version", "1", "--locked",
              "--filter-platform", triple], cwd=ROOT))
 
-    # Both frontends need the native tool launchers and the disposable PDF decoder.
-    targets = ["-p", "lumen-media", "-p", "lumen-platform"] if rune else ["--workspace"]
-    run("cargo", "build", "--release", "--locked", *targets)
+    run("cargo", "build", "--release", "--locked", "-p", "lumen-media", "-p", "lumen-platform")
     shared = metadata()
     tools = Path(shared["target_directory"]) / "release"
-    if not rune:
-        return shared, shared, tools, tools
     run("node", "apps/lumen-rune/prepare.mjs")
     manifest = "apps/lumen-rune/Cargo.toml"
     run("cargo", "+1.99.1", "build", "--release", "--locked", "--manifest-path", manifest)
@@ -83,17 +79,15 @@ def main():
         raise SystemExit("Run on macOS with Python 3.12+")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, nargs="?")
-    parser.add_argument("--iced", action="store_true", help="build the compatibility frontend")
     args = parser.parse_args()
-    rune = not args.iced
-    binary = "lumen-rune" if rune else "lumen-iced"
-    title = "Lumen Rune" if rune else "Lumen Iced"
+    binary = "lumen-rune"
+    title = "Lumen Rune"
     dest = (args.destination or ROOT / "dist" / (title + ".app")).absolute()
     if dest.suffix != ".app" or os.path.lexists(dest):
         raise SystemExit("Choose a new .app destination")
     arch = os.uname().machine
     triple = {"arm64": "aarch64", "x86_64": "x86_64"}[arch] + "-apple-darwin"
-    shared, app_meta, tools, gui = build(triple, rune)
+    shared, app_meta, tools, gui = build(triple)
     version = next(p["version"] for p in app_meta["packages"] if p["name"] == binary)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".lumen-package-", dir=dest.parent) as tmp:
@@ -109,8 +103,7 @@ def main():
         for name, alias in [("lumen-media", "lumen-media"), ("lumen", "lumen"),
                             ("lumen-rich", "lumen-rich"), ("lumen-nvim", "nvim"), ("lumen-yazi", "yazi")]:
             programs.append((tools / name, runtime / "bin" / alias))
-        if rune:
-            programs.append((gui / "lumen-preview", runtime / "bin/lumen-preview"))
+        programs.append((gui / "lumen-preview", runtime / "bin/lumen-preview"))
         for source, target in programs:
             shutil.copy2(source, target)
             run("lipo", "-verify_arch", arch, target)
@@ -120,12 +113,11 @@ def main():
         for name in ["yazi", "ya"]:
             run("lipo", "-verify_arch", arch, runtime / "yazi" / name)
         cargo_notices(runtime, shared)
-        if rune:
-            rune_notices(runtime, app_meta)
+        rune_notices(runtime, app_meta)
         run("sips", "-s", "format", "icns", ROOT / "assets/icons/lumen.png", "--out", resources / "Lumen.icns")
         with (contents / "Info.plist").open("wb") as plist:
             plistlib.dump({
-                "CFBundleIdentifier": "io.github.y-deng.lumen-terminal" + (".rune" if rune else ""),
+                "CFBundleIdentifier": "io.github.y-deng.lumen-terminal.rune",
                 "CFBundleName": title, "CFBundleExecutable": binary,
                 "CFBundlePackageType": "APPL", "CFBundleIconFile": "Lumen.icns",
                 "CFBundleShortVersionString": version.partition("-")[0],

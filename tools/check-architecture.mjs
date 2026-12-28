@@ -8,18 +8,27 @@ const cargo=(...args)=>execFileSync('cargo',args,{cwd:root,encoding:'utf8',windo
 const metadata=JSON.parse(cargo('metadata','--locked','--no-deps','--format-version','1'));
 const allowed={
   'lumen-protocol':[], 'lumen-platform':['lumen-protocol'], 'lumen-media':['lumen-platform','lumen-protocol'],
-  'lumen-core':['lumen-media','lumen-protocol'], 'lumen-iced':['lumen-core','lumen-media','lumen-platform','lumen-protocol'],
+  'lumen-core':['lumen-media','lumen-protocol'],
 };
-assert.equal(metadata.workspace_members.length,5);
+assert.equal(metadata.workspace_members.length,Object.keys(allowed).length);
 assert.deepEqual(metadata.packages.filter(p=>metadata.workspace_default_members.includes(p.id))
-  .map(p=>p.name).sort(), ['lumen-core','lumen-media','lumen-platform','lumen-protocol']);
+  .map(p=>p.name).sort(),Object.keys(allowed).sort());
+// Cover target-specific and transitive dependencies even on a different host.
+for(const file of ['Cargo.lock','apps/lumen-rune/Cargo.lock']){
+  assert.doesNotMatch(await readFile(join(root,file),'utf8'),/^name = "(?:lumen-iced|iced(?:_\w+)?)"/m,
+    file+' must not depend on the retired Iced frontend or toolkit');
+}
+const workspaceTools=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
+for(const [name,script] of Object.entries(workspaceTools.scripts)){
+  if(name!=='test:iced')assert.doesNotMatch(name+' '+script,/iced|lumen-desktop/i,
+    'Only the explicit test:iced command may use Iced');
+}
 if(process.argv.includes('--rune')){
   const rune=JSON.parse(cargo('+1.99.1','metadata','--locked','--no-deps','--format-version','1',
     '--manifest-path','apps/lumen-rune/Cargo.toml'));
   assert.equal(rune.packages.length,1);
   const [app]=rune.packages;
   assert.equal(app.default_run,'lumen-rune');
-  const workspaceTools=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
   assert.equal(app.version,workspaceTools.version,'Rune and workspace build identifiers disagree');
   assert.deepEqual(app.dependencies.filter(d=>d.path).map(d=>d.name).sort(),
     ['lumen-core','lumen-media','lumen-platform','rune','rune-kit']);
@@ -49,5 +58,5 @@ async function check(dir){
     else if(e.name.endsWith('.rs'))assert.ok(!/(src-tauri|legacy\/|lumen_iced::)/.test(await readFile(p,'utf8')),`Legacy/circular source reference in ${p}`);
   }
 }
-await check(join(root,'apps'));await check(join(root,'crates'));
-console.log('PASS: five workspace packages; lightweight shared display contract; app-neutral VT core; GUI-independent preview geometry; no legacy source imports');
+await check(join(root,'apps/lumen-rune'));await check(join(root,'crates'));
+console.log('PASS: four shared crates, Rune-only development, GUI-independent core and no archived frontend imports');
