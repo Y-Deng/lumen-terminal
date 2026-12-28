@@ -8,6 +8,7 @@ end
 local dir = vim.fn.tempname(); vim.fn.mkdir(dir, "p")
 vim.env.LUMEN_MEDIA_DIR = dir; vim.env.TERM_PROGRAM = "LumenIced"
 vim.o.columns=80; vim.o.lines=30; vim.o.laststatus=0
+vim.bo.filetype='tex'
 vim.wo.number=false; vim.wo.signcolumn="no"; vim.wo.conceallevel=0; vim.wo.concealcursor="i"; vim.wo.linebreak=true
 local lines={"heading", "", "fragment into a $\\pi^+\\pi^-$ pair.", "中文 $\\alpha$ 和 $\\beta$ end", "last line"}
 vim.api.nvim_buf_set_lines(0,0,-1,false,lines); vim.api.nvim_win_set_cursor(0,{1,0})
@@ -23,10 +24,12 @@ local width=vim.fn.strdisplaywidth(marks[1][4].virt_text[1][1])
 assert(width>0 and width<13, "Source width was not compacted")
 local last=#frames
 for _=1,10 do
-  vim.api.nvim_win_set_cursor(0,{2,0}); plugin.refresh(); vim.wait(40)
-  vim.api.nvim_win_set_cursor(0,{1,0}); plugin.refresh(); vim.wait(40)
+  vim.api.nvim_win_set_cursor(0,{3,4}); plugin.refresh(); vim.wait(40)
+  vim.api.nvim_win_set_cursor(0,{1,2}); plugin.refresh(); vim.wait(40)
 end
 assert(#frames==last, "Cursor movement resent identical frames")
+assert(vim.deep_equal(marks,vim.api.nvim_buf_get_extmarks(0,ns,0,-1,{details=true})),
+  "Cursor in plain or mixed prose rebuilt inline marks")
 assert(vim.api.nvim_buf_get_changedtick(0)==tick and vim.deep_equal(lines,vim.api.nvim_buf_get_lines(0,0,-1,false)))
 local before=vim.api.nvim_buf_get_extmarks(0,ns,0,-1,{details=true})
 vim.api.nvim_buf_set_text(0,0,#lines[1],0,#lines[1],{"!"});lines[1]=lines[1].."!"

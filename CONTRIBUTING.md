@@ -1,13 +1,14 @@
 # Development workflow
 
 Read [architecture](docs/ARCHITECTURE.md) and [STATUS](STATUS.md) first.
-Start new work from `origin/main`. Rune owns new desktop features in
-`apps/lumen-rune`. Keep shared changes in `crates/` and `integrations/`.
-Iced is a compatibility frontend. Preserve user configurations, generated
+Rune is the only maintained frontend. Put desktop work in `apps/lumen-rune`
+and shared changes in `crates/` and `integrations/`. Start work for all three
+platforms on short-lived `feature/*` or `fix/*` branches from the latest `origin/main`.
+[Iced](apps/lumen-desktop/README.md) is deprecated. Preserve user configurations, generated
 runtimes and older releases. The Tauri code under `legacy/` is historical.
 
 ```sh
-git fetch origin
+git fetch origin main
 git switch -c feature/rune-preview origin/main
 rustup toolchain install 1.99.1 1.91.1 --component rustfmt --component clippy
 npm run build
@@ -24,9 +25,22 @@ Node 22+ and Git prepare the pinned Rune checkout and patched export under
 `runtime/`. These are disposable build inputs. Edit the tracked patches and
 sources under `apps/lumen-rune` and regenerate the export in a fresh directory.
 Rune has its own Cargo.lock and Rust 1.99.1 toolchain. The root workspace uses
-Rust 1.91.1 and defaults to shared crates. Use `--workspace` to include Iced.
-Keep both lockfiles consistent with shared changes. For platform packaging see
-[macOS](platforms/macos/README.md) and [Windows](apps/lumen-rune/README.md).
+Rust 1.91.1 and contains only the four shared crates, including with `--workspace`.
+Keep the root and Rune lockfiles consistent with shared changes. The archived
+Iced workspace has its own lockfile. Only `npm run test:iced` and the manual
+`iced-manual.yml` workflow run those tests. They are outside the Rune merge checks.
+For packaging see [macOS](platforms/macos/README.md),
+[Linux](platforms/linux/README.md) and [Windows](apps/lumen-rune/README.md).
+
+Keep `experimental/rune` and `refactor/rune-only-20261228` as historical
+references. Target `main` for pull requests.
+CI runs on pull requests and manual dispatch. Push runs cover `main`,
+`feature/**`, `fix/**` and `refactor/**`, except changes confined to Markdown
+or the archived `legacy/**` and `apps/lumen-desktop/**` directories.
+Keep `package.json` and the nested Rune manifest/lock version in sync.
+Root crates have their own version. Confirm with
+`node tools/check-architecture.mjs --rune` after `npm run rune:prepare`.
+The three OS build matrices do not run packaged GUI acceptance tests.
 
 For model-only work use `cargo test -p lumen-core --locked`. For platform changes
 run that platform's real PTY/decoder tests as well as the shared suite. Check [STATUS](STATUS.md) for platform-specific limits.

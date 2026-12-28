@@ -10,7 +10,7 @@ use lumen_core::{
     preview_layout::{Point, Rect},
     raster::{Color as Ink, Image},
 };
-use rune::{Color, El, GridRow, Pixels, Span, el, grid, tok::TextStyle};
+use rune::{Color, El, GridRow, Pixels, Span, TextDecoration, el, grid, tok::TextStyle};
 use std::rc::Rc;
 
 pub const CW: f32 = 9.;
@@ -92,6 +92,7 @@ fn shape(
     let mut line = String::with_capacity(cells.len());
     let mut spans = Vec::new();
     let mut pinned = Vec::new();
+    let mut strikes = Vec::<TextDecoration>::new();
     let mut fills = Vec::<(u16, u16, Ink)>::new();
     let mut current = None;
     let mut slots = Vec::new();
@@ -138,6 +139,21 @@ fn shape(
         }
         let symbol = is_private(c.c);
         let hidden = symbol && core.formulas.hides_cell(c.c, c.fg);
+        // Each grid column is one byte in the line, including the placeholders
+        // for pinned Unicode glyphs. Decorate both cells of a wide character.
+        if c.flags.contains(Flags::STRIKEOUT)
+            && !c.flags.intersects(Flags::HIDDEN | Flags::WIDE_CHAR_SPACER)
+            && !hidden
+        {
+            let end = cells
+                .len()
+                .min(i + 1 + usize::from(c.flags.contains(Flags::WIDE_CHAR)));
+            if let Some(last) = strikes.last_mut().filter(|s| s.end == i as u32) {
+                last.end = end as u32;
+            } else {
+                strikes.push(TextDecoration::strikethrough(i..end));
+            }
+        }
         if symbol {
             slots.push((i, hidden));
         }
@@ -173,6 +189,9 @@ fn shape(
                 .family(rune::Family::Named(family))
                 .lh(CH * scale);
             }
+            if flags.contains(Flags::ITALIC) && !symbol {
+                font = font.italic();
+            }
             pinned.push((x, if wide { 2 } else { 1 }, text, font, ink(fg)));
         }
     }
@@ -183,6 +202,9 @@ fn shape(
     );
     for (x, w, text, font, fg) in pinned {
         layout = layout.cell(x, w, text, font, fg);
+    }
+    if !strikes.is_empty() {
+        layout = layout.text_decorations(strikes);
     }
     for (a, b, color) in fills {
         layout = layout.fill(a, b, ink(color));
@@ -199,6 +221,30 @@ fn shape(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn strike_spans_follow_terminal_columns_and_clear_on_source_reveal() {
+        let mut core = Core::new(40, 8);
+        core.feed("a\x1b[9m中b\x1b[29mc\x1b[9md\x1b[0me".as_bytes());
+        let mut cells = core.term.grid()[Line(0)][Column(0)..Column(7)].to_vec();
+        let row = shape(&core, &cells, 1., None, DEFAULT_FONT);
+        assert_eq!(
+            row.layout.decorations(),
+            &[
+                TextDecoration::strikethrough(1..4),
+                TextDecoration::strikethrough(5..6)
+            ]
+        );
+        for c in &mut cells {
+            c.flags.remove(Flags::STRIKEOUT);
+        }
+        assert!(
+            shape(&core, &cells, 1., None, DEFAULT_FONT)
+                .layout
+                .decorations()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn scroll_reuse_never_masks_intervening_output_or_eviction() {
         use alacritty_terminal::grid::Scroll;
@@ -295,8 +341,10 @@ mod tests {
     fn preview_anchors_are_rechecked_even_if_characters_do_not_change() {
         let core = Core::new(80, 24);
         for c in ['\u{e000}', '\u{f8ff}', '\u{f0000}', '\u{fef80}', 'A', '中'] {
-            let mut cell = Cell::default();
-            cell.c = c;
+            let cell = Cell {
+                c,
+                ..Cell::default()
+            };
             assert_eq!(
                 !shape(&core, &[cell], 1., None, DEFAULT_FONT)
                     .slots
@@ -610,10 +658,30 @@ impl Surface {
             }
         }
         layers.sort_by_key(|p| p.0);
+        // A block cursor is part of the underlying cell grid. At the first
+        // column of a typeset line the preview covers it. Use the six-pixel
+        // margin for a visible caret without covering a proportional glyph.
+        let mut preview_caret = None;
         if offset == 0 {
             for p in core.formulas.placements(&core.term) {
                 if let Some(g) = p.geometry(Point::default(), clip) {
                     for c in g.clips {
+                        if show
+                            && cursor.shape == CursorShape::Block
+                            && p.overlay.item.align_left
+                            && !p.overlay.item.inline
+                            && pos.line.0 == i32::from(p.row)
+                            && (p.col..p.col + i32::from(p.clip_width))
+                                .contains(&(pos.column.0 as i32))
+                            && let Some(visible) = c.intersection(&Rect {
+                                x: p.col as f32 * CW,
+                                y: p.row as f32 * CH,
+                                width: 3.,
+                                height: CH,
+                            })
+                        {
+                            preview_caret = Some(visible);
+                        }
                         layers.push((
                             i32::MAX,
                             Layer {
@@ -686,6 +754,13 @@ impl Surface {
         }
         if show {
             let color = Color::srgb(0xffd572);
+            if let Some(caret) = preview_caret {
+                panel = panel.child(
+                    el().absolute(caret.x * scale, caret.y * scale)
+                        .size(caret.width * scale, caret.height * scale)
+                        .fill(color),
+                );
+            }
             let (x, y) = (
                 pos.column.0 as f32 * CW * scale,
                 pos.line.0 as f32 * CH * scale,

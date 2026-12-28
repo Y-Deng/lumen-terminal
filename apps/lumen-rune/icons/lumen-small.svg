@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Heavier strokes and pixel-aligned cursor for 16–32px shell views. -->
+  <defs>
+    <linearGradient id="slate" x2=".25" y2="1">
+      <stop stop-color="#213f4a"/><stop offset="1" stop-color="#0d1528"/>
+    </linearGradient>
+    <linearGradient id="mint" x2=".85" y2="1">
+      <stop stop-color="#b0ffe8"/><stop offset="1" stop-color="#39e6c9"/>
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="7.5" fill="url(#slate)"/>
+  <path d="M8 9 16 16 8 23" fill="none" stroke="#68cdff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6.36 10.9A2.5 2.5 0 0 1 9.64 7.1L17.64 14.1Q19.6 16 17.64 17.9L16 19.3Z" fill="url(#mint)"/>
+  <rect x="16" y="22" width="12" height="4" rx="2" fill="#82f5db"/>
+  <path d="M22.5 3.5Q23.5 8.5 29 10Q23.5 11.5 22.5 16.5Q21.5 11.5 16 10Q21.5 8.5 22.5 3.5" fill="#ffe1a1"/>
+</svg>

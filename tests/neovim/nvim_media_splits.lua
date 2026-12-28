@@ -27,13 +27,20 @@ vim.cmd.vnew()
 local second, second_tick = document("right", 5, 9)
 vim.cmd.redraw()
 local counts = {}
-local system = vim.system
-vim.system = function(argv, ...)
-  if vim.fs.basename(argv[1]):match("^lumen%-media") then
-    local basename = vim.fs.basename(argv[2])
-    counts[basename] = (counts[basename] or 0) + 1
+-- Count actual requests at the decoder boundary. Rune reuses the preview
+-- process, so intercepting only vim.system misses all of its image requests.
+local load_module = dofile
+dofile = function(filename)
+  if vim.fs.basename(filename)~="worker.lua" then return load_module(filename) end
+  local run,warm,prime,vector_helper=load_module(filename)
+  local function counted(argv,opts,callback)
+    if not opts.stdin then
+      local basename = vim.fs.basename(argv[2])
+      counts[basename] = (counts[basename] or 0) + 1
+    end
+    return run(argv,opts,callback)
   end
-  return system(argv, ...)
+  return counted,warm,prime,vector_helper
 end
 local frames
 vim.api.nvim_ui_send = function(data)
@@ -46,6 +53,7 @@ local function images()
   return vim.tbl_filter(function(item) return item.kind == "image" end, (frames or {}).items or {})
 end
 local plugin = dofile("integrations/nvim/lumen.lua")
+dofile = load_module
 local scans = 0
 local scan = plugin.scan_lines
 plugin.scan_lines = function(...)

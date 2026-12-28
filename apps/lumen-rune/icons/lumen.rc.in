@@ -1,0 +1,26 @@
+// Resource 1 is the primary Explorer icon and the group selected by Rune.
+1 ICON "lumen.ico"
+
+1 VERSIONINFO
+FILEVERSION @NUMERIC@
+PRODUCTVERSION @NUMERIC@
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Lumen Rune\0"
+            VALUE "FileVersion", "@VERSION@\0"
+            VALUE "InternalName", "lumen-rune\0"
+            VALUE "OriginalFilename", "Lumen-Rune.exe\0"
+            VALUE "ProductName", "Lumen\0"
+            VALUE "ProductVersion", "@VERSION@\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

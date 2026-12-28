@@ -58,10 +58,13 @@ end
 local buf=api.nvim_get_current_buf()
 api.nvim_buf_set_lines(buf,0,-1,false,source)
 local plugin=bundled("lumen").setup()
+local whole=false
 local function find(line)
   for _,b in ipairs(frame and frame.items or {}) do
     local obj=b.object
-    if obj and obj.kind=="paragraph" and obj.origin:match(":"..line.."$") and obj.source==source[line] then
+    if obj and obj.origin:match(":"..line.."$") and
+        ((whole and obj.kind=="paragraph" and obj.source==source[line]) or
+        (not whole and obj.kind=="math" and obj.source==source[line]:match("%$(.-)%$"))) then
       return frame.images[b.image+1]
     end
   end
@@ -79,15 +82,25 @@ local function wait_for(line)
 end
 local first=wait_for(2)
 for _,row in ipairs({66,130,126,200,422,260,130,2}) do show(row);vim.wait(8) end
-assert(wait_for(2)==first,"Reverse scroll lost a live cached paragraph")
+assert(wait_for(2)==first,"Reverse scroll lost a live cached formula")
 show(394)
 local old=wait_for(394)
 source[394]=[[Edited at the same anchor: $\abs{x+y}$.]]
 api.nvim_buf_set_lines(buf,393,394,false,{source[394]})
 plugin.refresh()
-assert(wait_for(394)~=old,"Edited paragraph reused stale content")
+assert(wait_for(394)~=old,"Edited formula reused stale content")
 vim.cmd("vsplit")
 show(2)
+wait_for(2)
+wait_for(394)
+-- Both splits share the buffer preference. The paragraph path remains
+-- available for reading, and switching back must recover real math anchors.
+vim.cmd.LumenProse()
+whole=true
+wait_for(2)
+wait_for(394)
+vim.cmd.LumenProse()
+whole=false
 wait_for(2)
 wait_for(394)
 assert(vim.deep_equal(source,api.nvim_buf_get_lines(buf,0,-1,false)))
@@ -96,4 +109,4 @@ api.nvim_exec_autocmds("VimLeavePre",{})
 vim.wait(100)
 assert(#vim.fn.globpath(dir,"asset-*.lmp",false,true)==0,"Leaked previews")
 vim.fn.delete(dir,"d")
-print("PASS: defer warm misses, reuse vectors, quota rollback, reverse across pages, edited metadata, split views and cleanup")
+print("PASS: defer warm misses, reuse vectors, quota rollback, reverse across pages, edited metadata, split views, prose toggle and cleanup")

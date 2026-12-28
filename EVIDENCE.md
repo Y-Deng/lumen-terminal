@@ -1,4 +1,140 @@
-# Rune 主线合并验证
+# Rune 单前端验证 · 2026-12-28
+
+本机 Windows x64、PowerShell 7、Node 24.19.0、Rust 1.91.1 / 1.99.1，离线 Cargo 缓存。下文 W 为 `C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/work/ro1228`。命令名对应 `W/logs/<名称>.log` 和同名 JSON（时间、工作目录、命令、退出码）。运行包、测试目录和日志均在 Git 之外。下文未另列退出码的通过项均为 0。
+
+## RO1 · 分支和边界
+
+- 本地 `refactor/rune-only-20261228` 的父提交 `443b3525c82974b86a26fd12dc6f695a1161ad4a` 属于原整合分支。代码提交 `f56aa4af49b1d8e66d2fabe00c605e96959996e5`，树 `ab950d68a6f13b489a90c4041e176af415aac653`。见 `code-preflight`、`code-commit`。`iced-diff` 对照父提交，`apps/lumen-desktop/src` 两侧树均为 `b98f3245193e21e3a5aec41004be28da650e0e5c`。本地原标签 `rune-v0.1.0-alpha.12` 仍指向 `b8f562eaf434e06b14aafcd1cc57b8b8c516a957`。本轮未查询远程。
+- 在 `W/proof` 排除两个历史前端后，原候选 `cargo +1.91.1 metadata --offline --locked --no-deps --format-version 1` 因缺少 Iced 清单退出 101（`baseline-root`）。新树在 `W/clean` 同命令通过（`clean-root`）。旧锁直接复制到独立 Iced 工作区，初次 `--locked` 退出 101（`lock-iced`），离线解析后通过（`lock-iced-resolved`、`manual-iced`）。`lock-audit` 对照包名、版本和来源，根锁 630 → 416，Iced 独立锁与原 630 个包相同。根锁和 Rune 锁的 Iced 包数均为 0。
+- `proof-prepare` 用本机 Git 克隆固定框架时 MSYS 初始化被拒，退出 128。改用已校验的 `rune-framework-521264d-shallow.git.zip` 恢复到独立目录。`clean-prepare` 核对框架 `521264d37095fc50112d955e08dfcfebd3f56433` 和输入补丁。未修改原框架。
+
+## RO2 · 自动路径与手动回归
+
+- `W/clean` 由 `git archive` 导出树 `41cfbb28a32b9ea466af6096722600ec5a37534c`，排除 `apps/lumen-desktop` 和 `legacy`。与代码提交仅差 CI 的稀疏检出配置（`code-preflight`）。`npm run check`、`npm run build`、`npm test`、`node tools/check-architecture.mjs --rune` 通过（`clean-check`、`clean-build`、`clean-test`、`clean-arch-ci`）。Rune 32 通过 / 1 忽略，共享 120 通过 / 4 忽略。`guard-neg` 在测试副本向 Rune 锁注入 `iced_core`，架构检查按预期退出 1。
+- `W/src` 下 `npm run lint`、两套 `cargo fmt --check`、共享 `cargo check --workspace --all-targets --locked`、`node --test tools/opencode/patches.test.mjs` 通过（`lint`、`fmt-rune`、`fmt-shared`、`check-shared`、`opencode`，后者 2 项）。`pwsh -NoProfile -File apps/lumen-rune/build.ps1 -Offline` 通过（`rune-release`，优化版测试 32 通过 / 1 忽略，第三方 Rune 有编译警告）。
+- `npm run test:iced` 40 通过 / 6 忽略（`manual-iced`），单独指定 `widget::grid_text::tests::ascii_runs_retain_each_glyph_at_fractional_zoom` 和 `--exact` 实际通过 1 项（`iced-glyph`）。独立 Iced Clippy 通过（`clippy-iced`）。仅 Windows。
+- `ci-final` 用 Bun 解析两个 YAML，断言 Iced 仅 `workflow_dispatch`。临时检出验证首次因本地 Git 对象路径多余 CR 退出 128（`sparse.log`），改用 LF，`sparse-final` 用配置中原样的规则和代码树成功检出，确认无历史目录且架构检查通过。未发起 GitHub Actions。
+
+## RO3 · Windows 装配与运行
+
+- `W/clean` 重建共享启动器（`clean-launchers`）。`node platforms/windows/package.mjs <原版 Rune alpha.12 目录> <W/win-target/release/lumen-rune.exe> <W/accepted>` 完成装配，`clean-stage` 报告复用核验文件 8678 个。原始清单 SHA-256 `83d1fffc474ab193e966f87516d0293abc78c5a6353afd320e9ccd50da882500`。`W/accepted/Lumen-Rune.exe` SHA-256 `d116c37fb16d79dd7c425b4bbed5ecb08d915b780ac48d433457b8d6a69bcd1e`。传入无效的自建 Lcode 文件时按预期退出 1，未产生目标目录（`stage-neg`）。未验证自建 Bun 二进制或全新资源下载。
+- 使用装配目录中的 Neovim 执行 `tests/neovim/nvim_rune_*.lua` 的 capabilities、worker、typeset、scroll、sources 五项（`nvim-<名称>`）。`node apps/lumen-rune/test-focus.mjs <W/accepted> <W/focus>` 通过 32 + 69 + 53 项，三份测试文件均未改写（`focus`）。
+- `node apps/lumen-rune/typeset-smoke.mjs <W/accepted> <W/gui-lcode>` 通过（`gui-lcode`）。真实 RTX 5060 Ti / DX12 窗口，TeX 预览 8 → 7 → 8，分屏与换行均 16，离线 Lcode 5 个区域，两端退出后无遗留矢量。仅覆盖本地测试服务。
+
+## RO4 · 其他平台验证边界
+
+`scripts` 检查修改的 Node 脚本，`mac-scripts` 解析三个 Python 文件，`mac-fixture` 模拟 macOS 构建命令和两个目标目录。`linux-fixture` 使用 `W/linux-fixture.mjs`、合成运行资源和替代的 Cargo/strip 命令验证装配、哈希及拒绝覆盖，输出在 `W/linux1/dist`，不可运行。`linux-sh` 执行 Git Bash `-n`，MSYS 初始化报 `0xC0000022`，退出 -1073741502。未在 Linux 或 macOS 编译、安装或运行。此前 Ubuntu 的 Iced 失败见下方历史证据。
+
+---
+
+# 历史证据 · Rune 跨平台整合至 443b352
+
+本轮开发标识 `0.1.0-alpha.12.integration.1`。本机根目录 `Z = C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze`，隔离区 `A = Z/work/ri1228`，命令默认在 `A/src` 执行，日志位于 `A/logs`。下表日志名省略后缀。`.log` 记录原始输出，配套 `.json` 记录命令、目录、时间、秒数及进程退出码。`$area` 指 A，最终 `$rt` 为 `A/accepted`。`$old` 指 `Z/outputs/Lumen-Rune-0.1.0-alpha.12-windows-x64`。全部运行文件及日志留在 Git 之外。只以标明的最终日志判定，临时目录 `rt`、`verified`、`candidate` 为中间构建。
+
+## RI1 现场核对和合并
+
+- `Z/outputs/lumen-terminal` 只有 `experimental/rune` 这一条本地分支。起点 HEAD 与其上游均为 R，初始只有这个工作区，没有修改、未跟踪文件或待处理合并、变基。见 `start-status.txt`、`start-worktrees.txt`、`start-local-refs.txt` 和 `start-op.txt`。
+- `git ls-remote --symref origin HEAD` 和 `git ls-remote --heads --tags origin` 均返回 0。上游 `Y-Deng/lumen-terminal` 默认 `main`，15 个分支、33 个标签。初始 `origin/main` 为 `6f9a1e6b60176057c2a447cf009f857d6695bdb2`，相对远端为 0/47。首次使用无目标的通配 refspec 失败，`fetch` 返回 128。改用 `git -c fetch.prune=false -c fetch.pruneTags=false fetch --no-prune --no-tags --no-write-fetch-head --refmap= origin`，列出其余 13 个远端头取得对象，仅显式映射 main 和 experimental/rune。`fetch-read` 返回 0。只快进了本地跟踪引用 `origin/main`。见 `before-head`、`before-refs`、`fetched-local-refs.txt`。
+- M = `e92568cfe7de93eeafd841face334f029f6fd0ac`，R = `b8f562eaf434e06b14aafcd1cc57b8b8c516a957`。`rune-v0.1.0-alpha.12` 的附注对象 `1fed8077cd093974997a419b8b436a1c7f6681aa` 剥离后为 R。共同祖先 `d757bd67b79487a1f8e0d032fe7f95e38a04cd44`。`git rev-list --left-right --count M...R` 为 2/4。主线独有 `2bb54d9` 和 M，Rune 独有 `d108251`、`b2812d1`、`b801b43` 和 R，完整图见 `fork.txt`。
+- 原始 M 的独立对照位于 `A/main`，处于 detached HEAD。`git merge-tree --write-tree M R` 和在新建 `feature/rune-integration-20261228` 工作区执行的 `git merge --no-ff --no-commit R` 都返回 1，均为同三处内容冲突。见 `merge-tree`、`merge`、`unmerged-initial.txt`、`intersection.txt`。初次准备脚本的 PowerShell 变量大小写冲突在创建工作区前中止，修正后重新核验了提交图。
+- `git commit` 返回 0，双亲提交 `d6d2537f886affee93c71b178e77358d7277a2a1` 的第一父为 M，第二父为 R。`code-m`、`code-r` 的 `git merge-base --is-ancestor` 各返回 0。`staged`、`unstaged`、`unmerged`、`code-check` 全为 0，未合并列表为空。`merge-parents.txt`、`merge-resolved.diff` 和 `resolved-files.txt` 可核对 46 个文件。`code-scan` 返回 0，8 个二进制和 12 份编辑器资源逐项与构建输出或源码一致。原始根锁文件、Iced 桌面及 legacy 无差异。
+
+## RI2 十个共同修改文件
+
+| 路径 | 合并决定与检查位置 |
+| --- | --- |
+| `integrations/nvim/lumen.lua` | 冲突。保留局部焦点、颜色、独立引用和缓冲区级开关。`worker.lua` 在平台实际路径检查两个程序的可执行性，`math.lua` 把该判据提供给编辑器。纯栅格与 Iced 不进入矢量工作队列。 |
+| `tests/neovim/nvim_rune_typeset.lua` | 冲突。保留 7 行新增排版样例与断言，在当前系统检查两个辅助程序及后缀，缺失即报错。 |
+| `apps/lumen-rune/README.md` | 冲突。保留 macOS 入口、Windows SDK、固定源码准备和装配步骤，标明旧标签和本地构建的区别。 |
+| `Cargo.toml`、`Cargo.lock`（以下均在 `apps/lumen-rune`） | 自动合并。主线 `runtime/` 路径、`metal-backend` 和共享 crate 保持。嵌套锁文件相对 M 只变更本包版本及两个已有构建依赖的引用。根 `package.json` 同步，架构检查新增版本断言。 |
+| `build.ps1`、`stage.mjs` | 自动合并后修正未定义的 `$repo`。同次构建平台启动器及媒体工具。装配时按哈希复用精确 alpha.12 资源或接受 dev.22 基线，重新装入源码和二进制。`tools/prepare_runtime.py` 补齐 Unix 色表，macOS plist 记录完整版本。 |
+| `src/main.rs`、`src/surface.rs`、`src/ui.rs` | 自动合并。保留 macOS 运行根目录、原生字体与平台 Shell 文案，保留 Windows 多尺寸图标及预览锚点测试。排版探针隔离外部键盘与 IME，普通交互不受此分支影响。两个测试代码 lint 警告已按原断言修正。 |
+
+## RI3 本机构建与回归
+
+`environment.txt` 记录 Windows x64 10.0.26300，PowerShell 7.7.0，Git 2.56.0，Node 24.19.0，npm 11.18.0，Rust 1.99.1 / 1.91.1，Neovim 0.12.6。Rust 工具链、Cargo、npm 缓存及临时目录均在 A 内。基线、根工作区和 Rune 分别用 `baseline-target`、`iced-target` 和 `target` / `ci`。固定 Rune 依赖 `521264d37095fc50112d955e08dfcfebd3f56433` 从已有备份恢复到新工作区。`git fsck --full --strict --no-dangling` 和 `node apps/lumen-rune/prepare.mjs --offline` 均为 0（`framework-fsck`、`prepare-offline`）。补丁由原准备器导出到独立目录。
+
+| 命令 | 最终结果 | 日志 |
+| --- | --- | --- |
+| `npm run build`、`npm run check` | 0、0 | `accept-build`、`accept-check` |
+| `npm test` | 0，合计 152 通过，5 忽略，覆盖 Rune 和共享库 | `accept-test` |
+| `npm run lint` | 0，依赖仍报告警告 | `accept-lint` |
+| `cargo +1.99.1 fmt --manifest-path apps/lumen-rune/Cargo.toml --check` | 0 | `accept-rune-fmt` |
+| `cargo +1.99.1 test --locked --manifest-path apps/lumen-rune/Cargo.toml`、同参数 `build` | 0、0，32 通过，1 项 CPU 基准忽略 | `accept-ci-test`、`accept-ci-build` |
+| `cargo +1.91.1 fmt --all --check` | 0 | `root-fmt-final` |
+| `node tools/check-architecture.mjs`、带 `--rune` | 0、0，新增 CI 步骤也用 `RUSTUP_TOOLCHAIN=1.99.1` 本地执行 | `arch-latest`、`arch-ci` |
+| `cargo +1.91.1 check --workspace --all-targets --locked` | 0 | `workspace-check-final` |
+| `cargo +1.91.1 test --workspace --locked` | 0，160 通过，10 忽略，含 Iced | `workspace-test-final` |
+| `cargo +1.91.1 clippy --workspace --all-targets --locked -- -D warnings` | 0 | `workspace-lint-final` |
+| `node --test tools/opencode/patches.test.mjs` | 0，2 通过 | `patches-latest` |
+
+以上套件有重叠，不能相加。根工作区忽略项为 2 项性能测试、3 项真实 Shell、3 项 Iced 探针、Poppler 及 Yazi。仅 Yazi 的该项另行执行。初次根格式检查 `root-fmt` 返回 1，修复 `math.rs` 导入顺序。`rune-fmt-2` 和 `pdf-fmt` 各返回 1，调整 Rust 初始化及匹配分支格式后重跑通过。未关闭 CI 或放宽断言。
+
+---
+
+## RI4 Windows 运行证据
+
+`pwsh -NoProfile -File apps/lumen-rune/build.ps1 -Offline` 返回 0，release 测试 32 通过、1 忽略。`node apps/lumen-rune/stage.mjs $old "$area/target/release/lumen-rune.exe" $rt "$old/opencode/opencode.exe"` 返回 0，按原清单复用 8679 份运行文件，重建二进制、插件索引与声明（`accept-windows`、`accept-stage`）。最终 `A/accepted/Lumen-Rune.exe` 的 SHA-256 为 `9ce6c07152aa09e08b5e89f6f126d87ccd7435789865981f28b61e30e1ff684f`。其他哈希见 `accepted-sha256.txt`。下列脚本位于 `apps/lumen-rune`，命令和参数见同名 JSON 及[构建说明](apps/lumen-rune/README.md#源码复现)。
+
+| 检查 | 退出码及实际范围 | 日志或证据 |
+| --- | --- | --- |
+| `test-icon.ps1` | 0，Win32 读取 16–256 px 的 10 个独立资源及 32/128 px 窗口图标。产品版本和构建标识一致 | `accept-icons` |
+| `measure-ime.ps1` | 0，只向新进程发送英文键、WM_CHAR、WM_IME_CHAR，PTY 收到 `a b中文测试人人𠀋c d`。`nativeCompositionSelection=false`，不代表真人选词 | `accept-ime` |
+| `test-focus.mjs` | 0，安装目录的启动器和 LazyVim，32 + 69 + 53 项。`中文 test $u+1$ see~\eqref{eq:n} and $v+2$ end.` 逐个移入移出，重复 `$d^2$` 两处单独展开，普通和 Snacks Zen 分别检查。校验缓冲区变更、颜色及三个磁盘文件原文 | `focus-accept`、`A/accept-focus/*.json` |
+| `typeset-smoke.mjs --focus`、`--editor-only` | 均 0。RTX 5060 Ti，DX12。焦点样例 Markdown 6 处，TeX 8 → 7 → 8，分屏和换行后各 16。退出后清空，源文件核对通过 | `accept-gui-focus`、`accept-gui-editor`，`A/accept-gui-focus/tex-restored.png` |
+| `typeset-smoke.mjs --pdf` | 0，真实 Neovim 在窗口中渲染两页，PageDown、两次 viewer 检查、退出清理。查看了红色第 1 页与绿色第 2 页截图 | `accept-gui-pdf`，`A/accept-gui-pdf/pdf-1.png`、`pdf-2.png` |
+| `typeset-smoke.mjs` | 0，使用隔离的本地服务完成回复，Lcode 5 个矢量区域、1744 个标记，两个 TUI 退出后无残留。未连接个人账户 | `accept-gui-lcode`，`A/accept-gui-lcode/lcode.png` |
+| `cargo +1.91.1 test -p lumen-platform --test yazi_shell --locked q_changes_parent_shell_directory_and_uppercase_q_keeps_it -- --ignored --exact --nocapture` | 0，设置 `LUMEN_TEST_RUNTIME=A/accepted`，实际 1 项。真实 ConPTY 及 Yazi 的 q/Q、中文与特殊字符目录、状态及临时文件清理 | `accept-yazi` |
+
+`LUMEN_HOME=A/accepted`，`LUMEN_IMAGE_FIXTURES=A/fixtures`。在源码根运行 `$rt/nvim/bin/nvim.exe -u NONE -i NONE -n --headless -l tests/neovim/nvim_<名称>.lua`。下列 9 项分别返回 0，日志 `nv-<名称>-accept`，其中 XDG 和预览缓存均隔离。PDF 来自 `crates/lumen-media/tests/preview.pdf.b64`，PNG/GIF 为之前 Windows 自动化样例的独立副本，见 `fixtures.txt`。
+
+- `rune_capabilities`、`rune_worker`、`rune_typeset`、`rune_sources` 检查缺失工具、真实媒体回退、矢量队列取消与复用、排版命中与拒绝、模块索引和本地覆盖优先级。Windows 没有执行 Unix chmod 分支。
+- `rune_scroll`、`layout`、`rich`、`media_splits` 检查反向快速滚动、同缓冲区分屏切换 `:LumenProse` 两次、锚点、侧栏、浮层、九图同时可见、单图更新与清理。
+- `pdf` 检查翻页、快速切页、同大小改写自动刷新、重开缓存、Space 前缀、GIF 和退出后回收。仅改动临时副本。
+
+失败与修正保留原始日志。`nv-media_splits` 返回 1，计数包装器漏传新增的第四个返回值。转发真实 helper 后 `nv-media_splits-2` 与最终测试通过。`focus` 返回 1，Zen 的窗口断言失败，改为直接检查浮窗 ID、相对位置和同缓冲区，`focus-2` 及最终验收通过。`candidate-gui-editor` 返回 1，阶段 81 记录的命令前混入了额外字符。排版探针隔离外部键盘和 IME，保留 Escape，`accept-gui-editor` 及其他三组 GUI 通过。不推断额外字符的具体来源。
+
+## RI5 Linux 失败对照与平台缺口
+
+[Ubuntu 24.04 旧日志](https://github.com/Y-Deng/lumen-terminal/actions/runs/51257498215/job/158331368772) 的 `ci-history.txt` 摘录显示 2026-12-23 在 `grid_text.rs:288` 以 `scale 1` 失败，退出 101。两棵树分别运行以下命令，Windows 同系统同工具链、不同构建目录。`m-iced` 与 `i-iced-final` 均为 0，各 1 通过、0 忽略、45 过滤。
+
+~~~sh
+cargo +1.91.1 test --locked -p lumen-iced --bin lumen-iced widget::grid_text::tests::ascii_runs_retain_each_glyph_at_fractional_zoom -- --exact --nocapture
+~~~
+
+`widget.rs::glyph_font` 对默认单元选平台等宽字体，Windows 请求 Cascadia Mono，Linux 请求 Noto Sans Mono CJK SC。`grid_text.rs::shape` 对 `Lumen 012  xyz` 检查字符与字形数、逐字基线、物理 x/y、cache_key。缩放依次为 1、1.15、1.25、1.5、2。测试通过只说明 Windows 的这些条件满足。未取得失败环境实际字体匹配或首个不同字形，未改动 Iced 或断言。
+
+`wsl.exe --list --verbose` 返回 -1（Wsl/E_ACCESSDENIED，原输出有编码问题），`docker version` 返回 1（引擎管道不存在），现有 `wsl-codex` SSH 返回 255（连接超时）。见 `wsl`、`docker`、`ssh-wsl`。用户要求限现有环境。无 macOS 入口。系统 `python.exe` 别名未能启动，未产生 Python 退出码，改用本机 CPython 3.12.13 解析 `tools/prepare_runtime.py`、`platforms/macos/package.py` 和 `verify.py`，`py-runtime312` 为 0。未实际执行 Apple 打包或 Ubuntu 测试。
+
+## RI6 远端、历史与本地恢复
+
+`git rev-list --left-right --count M...分支` 输出顺序为落后、领先，下表转换成领先、落后。依据 `before-refs`、`branches.json`、GitHub PR 查询 `prs.json` 和代码提交后复核的 `after-code-head`、`after-code-refs`（均 0，内容与起点相同）。横线表示在本次查询中未见对应来源分支的 PR。[#1](https://github.com/Y-Deng/lumen-terminal/pull/1) 为草稿，[#2](https://github.com/Y-Deng/lumen-terminal/pull/2) 已合并。11 个候选只代表提交已可达，清理需另行评估和授权。
+
+| 远端分支 | 远端提交 | 领先 | 落后 | PR | 建议 |
+| --- | --- | ---: | ---: | --- | --- |
+| `deprecated-tauri` | `9a3a172cc64a9f8c9887d676355b9e6095139f1a` | 1 | 67 | — | 保留历史 |
+| `experimental/rune` | `b8f562eaf434e06b14aafcd1cc57b8b8c516a957` | 4 | 2 | — | 保留，合并后冻结功能开发 |
+| `feature/macos-dev` | `c82d9cb3a7538cc6e0ac2eb3d06d7ad92ff0c254` | 0 | 14 | — | 可达，待人工复核 |
+| `feature/macos-runtime` | `2bb54d9c8b1a6d7ed2b14e85005c91ff0f8211a2` | 0 | 46 | — | 可达，待人工复核 |
+| `fix/display-clarity` | `157bdab85634e6ac8fea0bb25123e378d8362fd6` | 0 | 27 | — | 可达，待人工复核 |
+| `fix/lcode-alt-n` | `d7fc35ca87bcfe12d4445338216461c242a6febd` | 0 | 18 | — | 可达，待人工复核 |
+| `iced-linux` | `94e28369c5f63d67c2d2d75aa54665433ac21538` | 8 | 59 | #1 Draft | 保留，不混入本次 |
+| `iced-native` | `c184f22461a493236f8b27b1042d9df60e5bf192` | 0 | 60 | — | 可达，待人工复核 |
+| `main` | `e92568cfe7de93eeafd841face334f029f6fd0ac` | 0 | 0 | — | 保留，默认分支 |
+| `refactor/shared-platform-workspace` | `6b5f2f92a2f5eaee4b8b5d7dedfb7496b4b9cc12` | 0 | 48 | #2 已合并 | 可达，待人工复核 |
+| `windows-0.7.7` | `a5ec0af29280ec3176d47fdd8f88e9cb7468f15a` | 0 | 58 | — | 可达，待人工复核 |
+| `windows-0.7.8` | `b2717312a0a0694cf48ed3e21f3dec5c8ea2464b` | 0 | 57 | — | 可达，待人工复核 |
+| `windows-0.7.9` | `59b5e4c51b844df959a3d432adc2fba425a4f6cc` | 0 | 56 | — | 可达，待人工复核 |
+| `windows-0.8.1` | `c2f41ba857760275aab45c6006bc48031b7b7e50` | 0 | 53 | — | 可达，待人工复核 |
+| `windows-inline-lineheight` | `e7a130490a4abf1577d64b1a3a430605f98876bc` | 0 | 55 | — | 可达，待人工复核 |
+
+原工作区 `after-code-source.txt` 与起点一致。本次仅创建本地候选及基线 worktree。`Z/outputs/backups/lumen-terminal-0.1.0-alpha.12-b8f562e` 中原 bundle 校验为 0，49 个引用，含 M、R 和历史，原清单哈希全部匹配（`backup-bundle`、`archive-check`）。原 alpha.12 ZIP 的 SHA-256 为 `90c6f9bf53aae8127b6cefb64dd87b9e571757ade43967a1544e22e130f5088d`，内部清单与解压目录一致。Git 备份不含运行包、生成依赖、个人设置、未跟踪文件和 GitHub 发行附件。
+
+最终文档提交不自引 SHA。交付时在 A 下以 `receipt.json` 记录最终 HEAD、完整差异、备份和校验哈希。最终命令日志以 `final-` 开头，验收时须核对实际文件，不能用合并提交的检查代替最终检查。
+
+---
+
+# Rune 主线合并验证（历史记录，本轮未重跑旧版 Apple Silicon 验收）
 
 Apple Silicon 本地验收，原始日志位于忽略目录 `work/rune-main/`。以下记录对应 `d757bd6` 和 `2bb54d9` 合并后的源码。后面的日期、分支和发布状态按当时记录保留。
 

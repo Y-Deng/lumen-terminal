@@ -184,7 +184,7 @@ impl Probe {
         }
         // Capturing during a swapchain resize can drop a request. Wait for
         // an actual file before sending the next key, with a bounded retry.
-        if ms > 3500 && ms / 3500 > self.frame as u128 && (80..=101).contains(&self.stage) {
+        if ms > 3500 && ms / 3500 > self.frame as u128 && (80..=117).contains(&self.stage) {
             let file = match self.stage {
                 82 => Some("preview.png"),
                 84 => Some("editing.png"),
@@ -194,6 +194,14 @@ impl Probe {
                 95 => Some("menu.png"),
                 99 => Some("returned.png"),
                 101 => Some("latex.png"),
+                103 => Some("tex-insert.png"),
+                105 => Some("tex-restored.png"),
+                107 => Some("tex-split.png"),
+                109 => Some("tex-wrapped.png"),
+                111 => Some("tex-mixed.png"),
+                113 => Some("tex-formula.png"),
+                115 => Some("pdf-1.png"),
+                117 => Some("pdf-2.png"),
                 _ => None,
             };
             if let Some(file) = file
@@ -214,7 +222,10 @@ impl Probe {
                 t.send(b"nvim +2 fixture.md\r".to_vec());
                 self.next();
             }
-            81 if ms > 3300 && t.alt_screen() => {
+            81 if ms > 3300
+                && t.alt_screen()
+                && (t.core.formulas.overlays.len() >= 5 || ms > 9500) =>
+            {
                 t.invalidate();
                 fs::write(d.join("nvim-layout.json"),json!({"overlays":t.core.formulas.overlays.len(),"vectors":t.vector_counts().0}).to_string()).unwrap();
                 capture(tx, "preview.png");
@@ -225,6 +236,7 @@ impl Probe {
                 self.next();
             }
             83 if ms > 600 => {
+                fs::write(d.join("md-mixed.txt"), t.vector_counts().0.to_string()).unwrap();
                 t.invalidate();
                 capture(tx, "editing.png");
                 self.next();
@@ -247,22 +259,127 @@ impl Probe {
                 self.stage = 99;
                 self.next();
             }
-            100 if ms > 2000 && t.alt_screen() => {
+            100 if ms > 2000 && t.alt_screen() && (t.vector_counts().0 == 8 || ms > 8000) => {
                 fs::write(d.join("latex-layout.json"),json!({"overlays":t.core.formulas.overlays.len(),"vectors":t.vector_counts().0}).to_string()).unwrap();
                 t.invalidate();
                 capture(tx, "latex.png");
                 self.next();
             }
             101 if d.join("latex.png").exists() => {
+                // Insert on a plain line, then move beside and into the first
+                // of two inline formulas. Only the targeted one should open.
+                t.send(b"4G08li".to_vec());
+                self.next();
+            }
+            102 if ms > 650 => {
+                fs::write(d.join("tex-insert.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-insert.png");
+                self.next();
+            }
+            103 if d.join("tex-insert.png").exists() => {
+                t.send(b"\x1b2G08l".to_vec());
+                self.stage = 109;
+                self.next();
+            }
+            110 if ms > 650 => {
+                fs::write(d.join("tex-mixed.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-mixed.png");
+                self.next();
+            }
+            111 if d.join("tex-mixed.png").exists() => {
+                // Avoid the user's 'f' mapping and its temporary search tint.
+                t.send(b":call cursor(2,match(getline(2),'J=1')+1)\r".to_vec());
+                self.next();
+            }
+            112 if ms > 650 => {
+                fs::write(d.join("tex-formula.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-formula.png");
+                self.next();
+            }
+            113 if d.join("tex-formula.png").exists() => {
+                t.send(b"0".to_vec());
+                self.stage = 103;
+                self.next();
+            }
+            104 if ms > 650 => {
+                fs::write(d.join("tex-restored.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-restored.png");
+                self.next();
+            }
+            105 if d.join("tex-restored.png").exists() => {
+                t.send(b"\x1b:vsplit\r4G0".to_vec());
+                self.next();
+            }
+            106 if ms > 1350 => {
+                fs::write(d.join("tex-split.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-split.png");
+                self.next();
+            }
+            107 if d.join("tex-split.png").exists() => {
+                t.send(b":windo setlocal wrap linebreak\r9G^".to_vec());
+                self.next();
+            }
+            108 if ms > 1100 => {
+                fs::write(d.join("tex-wrapped.txt"), t.vector_counts().0.to_string()).unwrap();
+                t.invalidate();
+                capture(tx, "tex-wrapped.png");
+                self.next();
+            }
+            109 if d.join("tex-wrapped.png").exists() => {
                 t.send(b"\x1b:qa!\r".to_vec());
                 self.stage = 86;
                 self.next();
             }
-            87 if ms > 500
-                && !t.alt_screen()
-                && t.core.formulas.overlays.is_empty()
-                && t.vector_counts() == (0, 0) =>
+            114 | 116 if ms > 500 && t.alt_screen() => {
+                let first = self.stage == 114;
+                let text = t.core.plain_text();
+                if text.contains(if first { "Page 1/2" } else { "Page 2/2" })
+                    && !text.contains("Loading...")
+                    && t.core.formulas.overlays.iter().any(|o| o.item.viewer)
+                {
+                    t.invalidate();
+                    capture(tx, if first { "pdf-1.png" } else { "pdf-2.png" });
+                    self.next();
+                } else {
+                    tx.wake_after(Duration::from_millis(50));
+                    return false;
+                }
+            }
+            115 if d.join("pdf-1.png").exists() => {
+                t.send(b"\x1b[6~".to_vec());
+                self.next();
+            }
+            117 if d.join("pdf-2.png").exists() => {
+                t.send(b"\x1b:qa!\r".to_vec());
+                self.next();
+            }
+            87 | 118
+                if ms > 500
+                    && !t.alt_screen()
+                    && t.core.formulas.overlays.is_empty()
+                    && t.vector_counts() == (0, 0) =>
             {
+                if std::env::var_os("LUMEN_RUNE_EDITOR_ONLY").is_some() {
+                    if self.stage == 87 && d.join("preview.pdf").is_file() {
+                        t.send(b"nvim preview.pdf\r".to_vec());
+                        self.stage = 113;
+                        self.next();
+                        tx.wake_after(Duration::from_millis(50));
+                        return true;
+                    }
+                    fs::write(
+                        d.join("returned.txt"),
+                        "Neovim exited and no vector placement remains",
+                    )
+                    .unwrap();
+                    tx.quit();
+                    return false;
+                }
                 t.send(b"lcode --standalone\r".to_vec());
                 self.next();
             }

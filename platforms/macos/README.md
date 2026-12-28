@@ -18,7 +18,7 @@ open "dist/Lumen Rune.app"
 
 打包器使用锁定的 Rust 工具链，按当前机器架构构建 release，校验 Neovim 0.12.6、Yazi 26.9.1、34 个 Neovim 插件、字体和 Yazi MIME 插件的 SHA-256，然后生成本地 ad-hoc 签名。产物位于 `dist/Lumen Rune.app`，可整体移动。指定新的输出路径可保留不同构建，例如 `python3.12 platforms/macos/package.py "work/build-2/Lumen Rune.app"`。打包器要求目标路径不存在。
 
-Rune 主程序位于 `Contents/MacOS/lumen-rune`。运行 `python3.12 platforms/macos/package.py --iced` 可单独生成兼容版 `dist/Lumen Iced.app`。编辑器、文件管理器、解码器、插件、字体和第三方声明位于 `Contents/Resources/lumen`。可单独运行 `python3.12 platforms/macos/prepare-macos.py` 准备资源。下载缓存在 `runtime/downloads/`。Rune 设置和布局保存在 `~/Library/Application Support/LumenRune/`，共享编辑器状态保存在 `~/Library/Application Support/LumenIced/`。
+打包和验收只面向 Rune。本分支尚待 macOS 原生复验。主程序位于 `Contents/MacOS/lumen-rune`，编辑器、文件管理器、解码器、插件、字体和第三方声明位于 `Contents/Resources/lumen`。可单独运行 `python3.12 platforms/macos/prepare-macos.py` 准备资源。下载缓存在 `runtime/downloads/`。Rune 设置和布局保存在 `~/Library/Application Support/LumenRune/`，共享编辑器状态沿用 `~/Library/Application Support/LumenIced/`。
 
 ## 本机验收
 
@@ -35,4 +35,4 @@ python3.12 platforms/macos/verify.py "dist/Lumen Rune.app" work/mac-acceptance-1
 
 PDF 由隔离解码进程中的 Core Graphics 绘制，保留裁切框、页面旋转和 96 DPI 逻辑尺寸，位图最长边为 2048 像素。解码器限制 CPU 时间、输出文件大小和运行时长，并定期检查物理内存用量。关闭窗格时会清理同一 PTY 会话内可控制的前后台作业；主动调用 `setsid` 脱离会话的守护进程独立运行。
 
-Rune 已在 Apple Silicon 上验证。此包不含 Windows 的 Lcode。Intel 架构已有下载锁定值，仍需 Intel 真机验证。Developer ID 签名、公证、物理键盘与中文输入法、多显示器缩放仍待验收。[本机验收记录](../../EVIDENCE.md)
+Apple Silicon 的既有验收对应早期主线。当前整合候选尚未在 Mac 上验证。`verify.py` 还会检查辅助程序权限、纯栅格回退以及真实 LazyVim 的局部焦点与禅模式。用 `plutil -extract LumenBuildVersion raw "dist/Lumen Rune.app/Contents/Info.plist"` 核对完整开发版本。此包不含 Windows 的 Lcode。Intel 架构已有下载锁定值，仍需 Intel 真机验证。Developer ID 签名、公证、物理键盘与中文输入法、多显示器缩放仍待验收。[验收记录](../../EVIDENCE.md)

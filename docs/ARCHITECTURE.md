@@ -1,16 +1,19 @@
 # Lumen Rune and the shared terminal
 
-Rune is the primary frontend on `main`. Root npm scripts prepare the pinned Rune
+Rune is the only maintained frontend. Root npm scripts prepare the pinned Rune
 source and use the independent Rust 1.99.1 workspace in `apps/lumen-rune`.
-The root Rust 1.91.1 workspace builds shared crates by default. Both frontends
-use the same local crate paths. Run `npm run check` to verify these boundaries.
+The root Rust 1.91.1 workspace contains only shared crates. `npm run check` verifies
+the dependency direction and rejects Iced packages in either active lockfile.
+[Deprecated Iced](../apps/lumen-desktop/README.md) is isolated for manual regression.
+Historical `LumenIced` and `lumen-iced` settings and protocol identifiers remain
+readable so existing shell and editor profiles keep working.
 
 ## Source ownership
 
 ```text
-Cargo.toml / Cargo.lock          shared crates and Iced compatibility lock
+Cargo.toml / Cargo.lock          four shared crates
 apps/lumen-rune/                 primary GUI, vector previews, lumen-preview, Cargo.lock
-apps/lumen-desktop/              Iced events, windows, widgets, GPU image cache
+apps/lumen-desktop/              deprecated Iced source, isolated Cargo.lock
 crates/lumen-protocol/           lightweight display/control contracts (no OS/GPU)
 crates/lumen-core/               VT grid, Kitty/SIXEL, animation, anchors, layout
 crates/lumen-media/              math rasterization, images/GIF, cache, decoder
@@ -58,16 +61,12 @@ flowchart TD
   Rune[apps/lumen-rune] --> Core[lumen-core]
   Rune --> Media[lumen-media]
   Rune --> Platform[lumen-platform]
-  Desktop[apps/lumen-desktop: Iced] --> Core
-  Desktop --> Media
-  Desktop --> Platform
   Core --> Media
   Media --> Platform
   Platform --> Windows[windows]
   Platform --> Linux[linux]
   Platform --> Mac[macos]
-  Desktop --> Protocol[lumen-protocol]
-  Core --> Protocol
+  Core --> Protocol[lumen-protocol]
   Media --> Protocol
   Platform --> Protocol
 ```
@@ -91,7 +90,7 @@ image-cache lifecycle while allowing another frontend later.
 settings file. `lumen-protocol/build.rs` derives Rust constants from it; the Lua
 adapter reads it relative to its source, and the OpenCode build embeds the same
 JSON. Logical cells and baselines stay independent of image sampling density
-and Iced's window/DPI transform. Fonts remain in the existing user settings.
+and the window/DPI transform. Fonts remain in the existing user settings.
 
 The `PresentationControl` OSC message independently negotiates shortcut capture
 and pixel reporting density. `lumen-core/presentation.rs` normalizes old OpenCode
@@ -101,7 +100,7 @@ name. Stop, terminal reset and leaving the alternate screen restore defaults.
 Neovim still owns parsing, extmarks, source expansion and row reservations.
 `Formulas::placements` resolves anchors in the actual terminal grid, and
 `Placement::geometry` in `preview_layout.rs` determines the final image/background/clip
-rectangles. Iced converts those rectangles and draws them without redoing formula
+rectangles. The frontend can draw those rectangles without redoing formula
 baseline, viewer pan or viewport layout. The private v3 protocol and its screen
 observer are retained; this is **not** a Neovim RPC/UI migration or a claim that
 all possible layout races have been eliminated.
@@ -144,11 +143,9 @@ and `bin/lumen-media[.exe]`, so Lua does not need separate platform forks.
 | Formula rasterization/cache serialization | `crates/lumen-media` |
 | Shell startup, OS process cleanup, PDF API | `crates/lumen-platform/src/<os>` |
 | Rune input, vector drawing, layout and macOS probe | `apps/lumen-rune/src` |
-| Iced input, pane/tab interaction and drawing | `apps/lumen-desktop` |
 | Runtime downloads, bundle layout, installer/signing | `platforms/<os>` |
 
-Use Cargo `target.'cfg(...)'.dependencies` for OS libraries, not platform-wide
-copies of the application or core. Linux enables Iced X11/Wayland only on Linux;
+Use Cargo `target.'cfg(...)'.dependencies` for OS libraries.
 Windows APIs and libc are conditional dependencies. There is no runtime GUI
 framework switch and no Tauri dependency in the active workspace.
 

@@ -4,6 +4,19 @@ local uv=vim.uv
 local channel
 local active={}
 local leaving=false
+-- A Rune bundle provides both helpers. Iced provides only lumen-media.
+-- Use the same decision for UI features and worker selection, including
+-- when the host executable lives outside the runtime (macOS .app).
+local function vector_helper()
+  local home=vim.env.LUMEN_HOME
+  if not home or home=="" or vim.env.LUMEN_RASTER_ONLY then return end
+  local suffix=vim.fn.has("win32")==1 and ".exe" or ""
+  local preview=vim.fs.joinpath(home,"bin","lumen-preview"..suffix)
+  if vim.fn.executable(preview)==1
+      and vim.fn.executable(vim.fs.joinpath(home,"bin","lumen-media"..suffix))==1 then
+    return preview
+  end
+end
 
 -- Runs in a separate Lua state. Own the child handle here until exit so
 -- cancellation never targets a recycled PID. Control EOF means stop.
@@ -126,8 +139,8 @@ end})
 local function warm() return channel~=nil end
 local function prime(mode,owner)
   if channel or leaving or not vim.env.LUMEN_MEDIA_DIR or not vim.env.LUMEN_HOME then return channel end
-  local path=vim.fs.joinpath(vim.env.LUMEN_HOME,"bin",vim.fn.has("win32")==1 and "lumen-preview.exe" or "lumen-preview")
-  if vim.fn.executable(path)==1 then return launch(path,mode,owner or "") end
+  local path=vector_helper()
+  if path then return launch(path,mode,owner or "") end
 end
 local function run(argv,opts,callback)
   -- Standalone PDF rendering remains in its own disposable process.
@@ -147,4 +160,4 @@ local function run(argv,opts,callback)
     end,
   }
 end
-return run,warm,prime
+return run,warm,prime,vector_helper

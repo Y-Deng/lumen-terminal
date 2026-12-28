@@ -12,11 +12,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def prepare_rune(runtime, gui):
-    for test in ("worker", "typeset", "scroll"):
+    for test in ("capabilities", "worker", "typeset", "scroll"):
         subprocess.run([runtime / "nvim/bin/nvim", "-u", "NONE", "-i", "NONE", "-n",
                         "--headless", "-l", ROOT / f"tests/neovim/nvim_rune_{test}.lua"],
                        cwd=ROOT, env=dict(os.environ, LUMEN_HOME=str(runtime)),
                        timeout=35, check=True)
+    subprocess.run(["node", ROOT / "apps/lumen-rune/test-focus.mjs", runtime, gui.parent / "focus"],
+                   cwd=ROOT, check=True, timeout=150)
     gui.mkdir()
     for name in ("temp", "zsh", "host-bin"):
         (gui / name).mkdir()
@@ -36,6 +38,8 @@ def main():
         raise SystemExit("Usage on macOS: verify.py Lumen.app NEW_EVIDENCE_DIRECTORY")
     app, evidence = (Path(arg).resolve() for arg in sys.argv[1:])
     runtime = app / "Contents/Resources/lumen"
+    if not (app / "Contents/MacOS/lumen-rune").is_file() or not (runtime / "bin/lumen-preview").is_file():
+        raise SystemExit("Expected a Lumen Rune app with its preview worker")
     evidence.mkdir(parents=True, exist_ok=False)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     # Both Unix launchers have the same argv, isolation and runtime contract.
@@ -50,8 +54,7 @@ def main():
     if json.loads(lazy_report.read_text())["passed"] is not True:
         raise SystemExit(f"LazyVim failed, see {lazy_report}")
     gui = evidence / "gui"
-    rune = (app / "Contents/MacOS/lumen-rune").is_file()
-    args = prepare_rune(runtime, gui) if rune else ["--self-test", gui]
+    args = prepare_rune(runtime, gui)
     # Cover Finder startup even when verification runs from a UTF-8 terminal.
     subprocess.run(["open", "-n", "-W", "--env", "LC_ALL=", "--env", "LC_CTYPE=", "--env", "LANG=",
                     app, "--args", *args], check=True, timeout=240)

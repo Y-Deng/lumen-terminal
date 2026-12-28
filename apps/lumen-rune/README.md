@@ -1,35 +1,65 @@
 # Lumen Rune
 
-Rune 是 `main` 的默认桌面前端。参见[跨平台开发说明](../../README.md)和 [macOS 使用指南](../../platforms/macos/README.md)。下文介绍 Windows 运行包。
+Rune 是唯一开发前端。参见[跨平台开发说明](../../README.md)和 [macOS 使用指南](../../platforms/macos/README.md)。
 
-## Windows x64 · 0.1.0-alpha.8
+本地整合构建 `0.1.0-alpha.12.integration.1` 在主线的跨平台实现上合入 Windows 功能，未发布。下述体验包和随包证据属于历史标签 `rune-v0.1.0-alpha.12`，不代表整合构建已完成发行验证。
+
+## Windows x64 · 0.1.0-alpha.12 历史体验包
 
 解压整个目录，双击 **Lumen-Rune.exe** 即可进入 PowerShell。可与 Iced 和旧版 Rune 并存。请保留同目录中的运行文件。
 
+本版为 EXE、窗口标题栏、任务栏和 Alt+Tab 切换器加入了薄荷绿提示符与金色星芒图标。图标已内嵌，无需另外安装。若任务栏上的快捷方式仍指向旧版，请取消固定旧图标，再从本目录启动并固定新版本。
+
 ## 体验新版
 
-解压到新目录，保留原来的 alpha.7 文件夹。在解压目录的 Lumen PowerShell 中输入下列命令。
+将压缩包解压到新目录，双击 Lumen-Rune.exe。在解压目录的 Lumen PowerShell 中可以分别打开下面的示例。
 
 ~~~powershell
+nvim test-evidence/focus/fixture.md
+nvim test-evidence/focus/fixture.tex
 nvim test-evidence/long/long.md
 nvim test-evidence/after/fixture.tex
 ~~~
 
-每次打开一个文件，用 :q 退出。第一份有 2,402 行，含 1,200 处公式和 240 个图片引用。用滚轮快速向下，再立即回滚。按 1803Gzt 可直接检查远处的正文、积分和直方图。第二份演示狄拉克记号、带斜线的动量、算子、范数、公式编号和表格。
+每次打开一个文件，用 `:q` 退出。前两个样例都可以用 `4G` 跳到第 4 行，再按 `l` 向右移动。观察粗体或颜色命令如何单独展开，以及离开后如何恢复。第三份有 2,402 行，含 1,200 处公式和 240 个图片引用。按 `1803Gzt` 可检查远处的正文、积分和直方图。最后一份演示物理公式、编号、引用和表格。
 
 - 首次排版会复用内置的 Typst 定义。默认 Windows 字体走固定路径，自选中文字体仍按实际设置加载。
 - 滚动期间先定位已有预览。后台约每 80 毫秒允许为新的视口补充内容，快速经过的未缓存位置可能短暂显示源码。停止后会按最新位置重新检查排版、图像和文件版本。
 - 新增常用物理公式命令及组合的支持。斜线、双线体以及多行环境按 Typst 的近似样式排版，不能保证与特定 LaTeX 宏包的字形、对齐或间距完全相同。单条公式仍限 4096 字节，支持一个顶层编号。
-- 运行包的 test-evidence 目录包含图形界面截图、原始滚动记录、公式样例结果和测试文件。详见《性能与显示对比》。
+- `test-evidence/icons.json` 记录本版的 Windows 图标检查结果。随包的《排版验证》、排版样例和旧截图来自 alpha.11。
+
+## Neovim 局部预览
+
+- Markdown 和 LaTeX 默认保留 Neovim 的正文字体、间距和换行。光标移入普通文字时，只有编辑器自身的光标、当前行高亮等提示会变化。直接在正文里输入即可。
+- 普通模式和插入模式遵循同一规则。光标移入起止标记或正文，只显示当前元素的源码。移出后自动恢复预览。嵌套样式优先展开光标所在的内层，标题、表格、独立公式、代码块和插图各按完整块处理。图片文件本身仍使用独立查看器。
+- Markdown 支持粗体、斜体、删除线、行内代码和链接。TeX 正文支持 `\textbf`、`\textit`、`\emph`、`\underline` 和 `\sout` 等单行标记。代码示例、注释和不完整的命令保留源码。TeX 插图的图注可以独立编辑。
+- 同一行有多个行内公式时，光标进入某个公式的定界符或内容，只展开这一处源码。移出后恢复预览。源码和预览宽度不同时，后面的内容会随之移动。
+- Markdown 标题、`\section`、`\subsection` 等显式标题仍作为完整标题排版。行内引用 `\ref`、`\eqref`、`\pageref`、`\cite` 和 `\citep` 在有可靠编号时只显示局部编号。光标移入引用即可查看原命令。无编号或仅部分编号可用时保留原命令。
+- 只读取同目录、同名、不超过 2 MiB 的常规 .aux 文件，不执行 TeX。示例中的 `Eq. (9.3)` 来自 fixture.aux。重新编译后可运行 `:LumenRefresh`。
+- `:LumenProse` 对当前缓冲区切换整段排版。再次执行恢复局部预览。同一缓冲区的分屏共用此选项。
+- 也可显式设置 `vim.g.lumen_prose = true`，并用 `vim.b.lumen_prose = false` 覆盖单一缓冲区。Rune 需在 `LUMEN_HOME/bin` 提供可执行的 `lumen-preview` 和 `lumen-media`，Windows 文件名带 `.exe`。只装有媒体工具的 Iced、缺少预览程序或设置了 `LUMEN_RASTER_ONLY` 时不启用矢量排版。缺少媒体工具时请恢复完整运行目录。
+
+### 文字和公式颜色
+
+在普通正文和公式里可以试用以下写法。第一行只给分组内的 `x` 上色。第二行用 0 到 255 的整数，第三行用 0 到 1 的小数。
+
+~~~tex
+$a+{\color{orange}x}+b$
+\textcolor[RGB]{255,160,80}{彩色文字}
+$\textcolor[rgb]{0.5,0.8,1}{y^2}$
+\textcolor[HTML]{60CDFF}{文字和 $z^2$}
+~~~
+
+还支持 `#RGB`、`#RRGGBB` 和运行目录 `integrations/nvim/tex-colors.json` 中的颜色名。Markdown 可写 `<span style="color:#68cbff">浅蓝</span>` 或 `<font color="orange">橙色</font>`。这些写法由本地预览器解析。正文颜色只在单行内处理，建议用花括号限定范围。自定义宏、跨行颜色作用域与完整的 xcolor 混色表达式不在本次支持范围。无法解析的颜色会保留源码，公式报错可用 `:LumenErrors` 查看。
 
 ## 体验 Typst 排版
 
 在 PowerShell 中输入 `nvim sample.md`，把光标移到空白行。也可以直接打开自己的 Markdown 或 TeX 文件。沿用 `$...$`、`\(...\)`、`$$...$$` 和常见的 LaTeX 公式环境，不需要安装 Typst，也不需要把文稿转换为 .typ。
 
-- Neovim 在非编辑行上把普通段落与行内公式一起排版。移回该行后，正文恢复可编辑的终端文字，光标进入公式时显示其源码。标题、独立公式、Markdown 表格和支持的 LaTeX tabular 在原位置显示。用 `:LumenProse` 切换当前文件的整段排版，用 `:LumenToggle` 切换全部预览，`:LumenErrors` 可查看预览诊断。
+- Neovim 在原位置显示标题、公式、图片、Markdown 表格和支持的 LaTeX tabular。用 `:LumenToggle` 切换全部预览，`:LumenErrors` 可查看预览诊断。
 - 输入 `lcode`，仍在当前窗格使用 OpenCode 的输入框、命令面板与快捷键。正文、标题、常见行内和独立公式、表格在回复原位置排版。流式生成或改变宽度时先保留可见内容，再替换为已完成的排版。不要在回复中直接输入 Typst 脚本。
 - 用 Ctrl + 加号、减号调整缩放，Ctrl + 0 复原。Ctrl + 逗号打开设置，选择中文字体。文件内容和终端字号设置相互独立。
-- 编辑与预览的换行可能不同。多窗格显示同一个文件时，段落宽度按较窄的可见窗口计算。很长或过宽的段落、代码、交互链接、列表、复杂 TeX 命令保留原来的显示。图片仍按图片显示。当前不支持任意宏包或完整的 TeX 文档编译。
+- 手动开启整段排版后，编辑与预览的换行可能不同。多窗格显示同一个文件时，段落宽度按较窄的可见窗口计算。很长或过宽的段落、代码、交互链接、列表、复杂 TeX 命令可能保留原样。当前不支持任意宏包或完整的 TeX 文档编译。
 - 若需临时回到旧的预览路径，可在此窗口执行 `$env:LUMEN_RASTER_ONLY='1'`，再启动新的 nvim 或 lcode。执行 `Remove-Item Env:LUMEN_RASTER_ONLY` 后再启动即可恢复。每个窗口独立，旧版程序可继续从原目录启动。
 
 ## 中文输入
@@ -96,37 +126,69 @@ Windows 下设置和布局分别保存在 %LOCALAPPDATA%\LumenRune\display.json 
 
 Windows 前端沿用 Lumen 的 ConPTY、终端解析、布局模型与富媒体协议。Rune 绘制终端和界面，Rune Kit 负责只读阅读器。Neovim 和 Lcode 共用独立的 Typst 0.14.2 排版进程实现。受限的 LaTeX 转换器生成排版内容，进程输出带位置、颜色和基线的曲线路径。Rune 在当前缩放下绘制字形、公式和表格线。普通 Shell、代码和输入框仍按终端网格渲染。超出支持范围的图形会保留原文或回退到位图。
 
-Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 Lcode 双向跳转尚未移植。alpha.5 已在两块 100% 缩放的屏幕间验证滚动，另做了混合 DPI 模拟。物理混合 DPI、OpenCode 登录和复杂动画尚未完整验证。这些功能仍可使用 [Iced 兼容版](../../docs/USAGE.md)。实测数据与验证范围见随包的《性能与显示对比》。
+Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 Lcode 双向跳转尚未移植。alpha.5 已在两块 100% 缩放的屏幕间验证滚动，另做了混合 DPI 模拟。物理混合 DPI、OpenCode 登录和复杂动画尚未完整验证。已安装的 [Iced 历史版本](../../docs/USAGE.md) 可继续使用，后续功能只在 Rune 开发。实测数据与验证范围见随包的《性能与显示对比》。
 
 ## 源码复现
 
-以下步骤用于源码仓库。体验包直接运行即可。
+以下步骤用于源码仓库。体验包直接运行即可。Windows 的 `build.ps1` 会同时构建当前源码的 Rune、预览进程、媒体工具和平台启动器。单独执行 `npm run build` 只构建 Rune 工作区。
 
-- 使用 Windows x64、MSVC C++ 工具链、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Cargo 使用独立工作区及锁文件，Iced 的工作区与锁文件保持原样。
+**复用已解压的原版 Rune alpha.12 运行文件**。以下命令在仓库根目录执行。按实际路径修改 `$base`，为每次测试选择新的 `$run`。装配脚本校验原包清单指纹、所用文件的哈希和 Lcode 适配层，重新生成许可证清单与 Lua 索引。请保留原目录和用户配置。此路径只复用当前适配层匹配的原包 Lcode。
+
+~~~powershell
+$app='apps/lumen-rune'
+$base=(Resolve-Path '../Lumen-Rune-0.1.0-alpha.12-windows-x64').Path
+$run=Join-Path $PWD ('work/accept-' + [guid]::NewGuid().ToString('N'))
+$env:CARGO_TARGET_DIR=Join-Path $run 'target'
+& "$app/build.ps1"
+$dest=Join-Path $run 'runtime'
+node platforms/windows/package.mjs $base "$env:CARGO_TARGET_DIR/release/lumen-rune.exe" $dest
+if ($LASTEXITCODE) { throw 'Stage failed' }
+& "$app/test-icon.ps1" -RuneDir $dest -Results "$run/icons"
+& "$app/measure-ime.ps1" -RuneDir $dest -Results "$run/ime"
+node "$app/test-focus.mjs" $dest "$run/focus"
+$env:LUMEN_HOME=$dest
+foreach ($case in 'capabilities','worker','typeset','scroll','sources') {
+    & "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l "tests/neovim/nvim_rune_$case.lua"
+    if ($LASTEXITCODE) { throw "Failed $case" }
+}
+node "$app/typeset-smoke.mjs" $dest "$run/focus-gui" --focus
+node "$app/typeset-smoke.mjs" $dest "$run/editor-gui" --editor-only
+node "$app/typeset-smoke.mjs" $dest "$run/pdf-gui" --pdf
+node "$app/typeset-smoke.mjs" $dest "$run/lcode-gui"
+~~~
+
+**从源码重新构建 Lcode（可选）**。更改 OpenCode 补丁或矢量适配层后，在独立源码树中构建 Lcode，并显式传入本次生成的可执行文件。仍从校验过的 Rune alpha.12 读取 Neovim、Yazi 和插件。
+
+- 使用 Windows x64、MSVC C++ 工具链、Windows SDK、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Rune 与共享库使用各自的 Cargo 工作区及锁文件。
+- `build.rs` 将 `icons/lumen-small.svg`（16–32 px）和 `icons/lumen.svg`（40–256 px）生成多尺寸图标。构建时自动查找 Windows SDK 的 `rc.exe`，也可用环境变量 `RC` 指定路径。资源仅链接到主程序。
 - 在仓库根目录执行下列命令。build.ps1 通过 prepare.mjs 在仓库的 runtime/ 下准备 Rune 的干净检出，固定到 521264d37095fc50112d955e08dfcfebd3f56433。随后将其导出到单独的 lumen-rune-src-521264d-input 目录，应用 win32-wheel.patch 和 win32-ime.patch，并复制 src/win32_ime.rs。离线已有依赖可加 -Offline。已有目录与预期版本不符时不会覆盖。
-- stage.mjs 需要已解压的 Iced 0.9.0-dev.22 运行包，用其 manifest.json 校验要复用的运行文件。在命令中把 $iced 和 $dest 设置为本机路径。若设置了 CARGO_TARGET_DIR，须把 $exe 指向该位置的 release 目录。请将同次编译的 lumen-preview.exe 留在 lumen-rune.exe 旁边。不要覆盖 Iced 的目录。stage.mjs 会把随包插件的 Lua 模块另外集中写入 nvim-sources.pack，用于减少启动时的文件打开次数。个人配置及另行添加的插件不进入此文件。文件大小或修改时间不匹配时会读取原插件文件。
+- 将同次编译的预览进程、媒体工具和启动器与主程序放在同一目录。stage.mjs 重新生成 nvim-sources.pack 并核对随包插件，不读取个人配置。自建 Lcode 由调用者提供，只接受可信的本地构建，装配时记录实际哈希。
 
 ~~~powershell
 $env:RUSTUP_TOOLCHAIN='1.99.1'
 $app='apps/lumen-rune'
 & "$app/build.ps1"
-$iced=(Resolve-Path '../Lumen-Iced-0.9.0-dev.22-windows-x64').Path
+$base=(Resolve-Path '../Lumen-Rune-0.1.0-alpha.12-windows-x64').Path
 $dest='../Rune-local'
-$exe="$app/target/release/lumen-rune.exe"
+$exe=if ($env:CARGO_TARGET_DIR) { "$env:CARGO_TARGET_DIR/release/lumen-rune.exe" } else { "$app/target/release/lumen-rune.exe" }
 # 按 integrations/opencode/BUILD.md 准备固定提交及适配层的独立源码树，使用 Bun 1.4.4
 $oc=(Resolve-Path '../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114').Path
 node "$app/build-lcode.mjs" $oc lumen-rune-local
 $cli="$oc/packages/cli/lumen-rune-local/cli-windows-x64/bin/opencode.exe"
-node "$app/stage.mjs" $iced $exe $dest $cli
+node platforms/windows/package.mjs $base $exe $dest $cli
+& "$app/test-icon.ps1" -RuneDir $dest -Results '../rune-icon-test'
+node "$app/test-focus.mjs" $dest '../rune-focus-test'
+node "$app/typeset-smoke.mjs" $dest '../rune-focus-gui' --focus
+node "$app/typeset-smoke.mjs" $dest '../rune-editor-gui' --editor-only
 node "$app/typeset-smoke.mjs" $dest '../rune-typst-gui'
-$before='../Lumen-Rune-0.1.0-alpha.7-windows-x64'
+$before='../Lumen-Rune-0.1.0-alpha.8-windows-x64'
 node "$app/measure-typeset.mjs" $before $dest '../rune-typeset-measurements'
 node "$app/measure-typeset.mjs" $before $dest '../rune-typeset-cjk' --cjk
 node "$app/measure-latex.mjs" $before '../rune-latex-before' --baseline
 node "$app/measure-latex.mjs" $dest '../rune-latex-after'
 & "$app/measure-residency.ps1" -Runtime $dest -Results '../rune-residency'
 & "$app/measure-ime.ps1" -RuneDir $dest -Results '../rune-ime-check'
-& "$app/benchmark.ps1" -RuneDir $dest -IcedDir $iced -Results '../rune-new-run' -KeepVisible
+& "$app/benchmark.ps1" -RuneDir $dest -Results '../rune-new-run' -KeepVisible
 & "$app/measure-input.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-input-run'
 & "$app/measure-input.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-echo-run' -Echo
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-flow-run' -Dense
@@ -148,4 +210,4 @@ cargo test --release --locked --manifest-path "$app/Cargo.toml" -- --include-ign
 cargo test --release --locked -p lumen-core -p lumen-media --lib -- --include-ignored
 ~~~
 
-测试会打开独立的 GUI 并执行隔离的 Shell 脚本，需要保持窗口可见。请使用全新的测试输出目录，benchmark.ps1 默认各跑三轮。-Echo 测试要求 PowerShell 能在一行内完整重绘输入的 40 个字符，请使用较短的测试路径。省略 -IcedDir 可仅测 Rune。measure-flow.ps1 的 -Rich 和 -Floating 会启动内置 Neovim 并生成带公式和图片的长文档，-Cross 和 -MixedDpi 需要两块显示器。后者向隔离测试窗口注入 DPI 变化消息，不改 Windows 显示设置。其余滚动用例使用最小化的测试配置。保持测试窗口可见且不要遮挡。多屏时可加 -UnderPointer 将测试窗口放在鼠标所在位置，测试过程不要移动鼠标，按 Esc 可中止测试。复测 alpha.2 时添加 -LegacyTripleWheel 检查旧版的三倍滚轮报告，再加 -NvimLines 1 可以和新版按同样距离比较。stage.mjs 只准备运行目录，发布说明、性能证据和压缩包另行生成。
+测试会打开独立的 GUI 并执行隔离的 Shell 脚本，需要保持窗口可见。请使用全新的测试输出目录，benchmark.ps1 默认各跑三轮。-Echo 测试要求 PowerShell 能在一行内完整重绘输入的 40 个字符，请使用较短的测试路径。默认仅测 Rune，手动对照历史版本时可提供 -IcedDir。measure-flow.ps1 的 -Rich 和 -Floating 会启动内置 Neovim 并生成带公式和图片的长文档，-Cross 和 -MixedDpi 需要两块显示器。后者向隔离测试窗口注入 DPI 变化消息，不改 Windows 显示设置。其余滚动用例使用最小化的测试配置。保持测试窗口可见且不要遮挡。多屏时可加 -UnderPointer 将测试窗口放在鼠标所在位置，测试过程不要移动鼠标，按 Esc 可中止测试。复测 alpha.2 时添加 -LegacyTripleWheel 检查旧版的三倍滚轮报告，再加 -NvimLines 1 可以和新版按同样距离比较。stage.mjs 只准备运行目录，发布说明、性能证据和压缩包另行生成。

@@ -38,6 +38,11 @@ P(x)=\begin{cases} x^2 & x>0\\ 0 & x\leq 0 \end{cases}
 \text{截面}\quad \sigma=\sigma_0
 \sqrt[3]{x}+\dfrac{a}{b}+\tfrac{c}{d}+\binom{n}{k}
 \textcolor{red}{x^2}+\textcolor{blue}{y^2}
+{\color{orange}x}+\color{blue}y
+\color{red}{x}
+\textcolor[HTML]{19A7F0}{\frac{a}{b}}
+\textcolor[RGB]{128, 45, 213}{x}+\color[rgb]{0.2, 0.6, 1}z
+\textcolor{#cef}{a}+\textcolor{#a1bc23}{b}
 \mathscr{L}=\bar{\psi}(i\gamma^\mu\partial_\mu-m)\psi
 \begin{equation*}\sum_{i=1}^n i=\frac{n(n+1)}2\end{equation*}
 \mathop{\mathrm{lim}}\limits_{n\to\infty}a_n
@@ -63,11 +68,20 @@ const rejected=String.raw`\frac{a}{
 x\tag{1}\tag{2}
 #eval("1")
 \unknownlumencommand{x}
+\color{missing-color}x
+\color[RGB]{999,0,1}x
+\textcolor{#99gggg}{x}
+\textcolor[rgb]{1,0,0,1}{x}
 \norm{\frac{a}{b}
 \norm{\input{bad}}`.split(/\r?\n/)
 const batch=[...inputs,...rejected].map(source=>({source,format:"math",compact:false,foreground:"#e0e0e0",font:"Microsoft YaHei UI"}))
-const results=JSON.parse(execFileSync(join(dir,'bin/lumen-preview.exe'),['--math'],{input:JSON.stringify(batch)+'\n',env,windowsHide:true})).results
-if(results.length!==batch.length)throw Error('short batch')
+const results=[]
+for(let offset=0;offset<batch.length;offset+=64){
+  const part=batch.slice(offset,offset+64)
+  const out=JSON.parse(execFileSync(join(dir,'bin/lumen-preview.exe'),['--math'],{input:JSON.stringify(part)+'\n',env,windowsHide:true}))
+  if(!Array.isArray(out.results)||out.results.length!==part.length)throw Error(out.error??'short batch')
+  results.push(...out.results)
+}
 let passed=0
 const rows=results.map((r,i)=>{
   if(i>=inputs.length){
