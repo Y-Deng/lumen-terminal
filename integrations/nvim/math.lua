@@ -1,7 +1,8 @@
 -- Neovim owns rendering requests, measured layout and source concealment.
 -- Lumen receives bounded private raster IDs, never LaTeX to interpret (protocol v3).
 local M = { generation = 0 }
-local run, warm, prime = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,"S").source:sub(2)),"worker.lua"))
+local run, warm, prime, vector_helper = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1,"S").source:sub(2)),"worker.lua"))
+M.vector_helper = vector_helper
 local display = dofile(vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)), 'metrics.lua'))
 local cache, worker, epoch, callback = {}, nil, 0, nil
 local resetting=false

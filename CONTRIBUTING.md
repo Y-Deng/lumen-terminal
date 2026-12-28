@@ -28,6 +28,17 @@ Rust 1.91.1 and defaults to shared crates. Use `--workspace` to include Iced.
 Keep both lockfiles consistent with shared changes. For platform packaging see
 [macOS](platforms/macos/README.md) and [Windows](apps/lumen-rune/README.md).
 
+After the integration lands, start short-lived `feature/*` or `fix/*` branches
+from freshly fetched `origin/main` on both platforms. Keep `experimental/rune`
+as a historical reference. Do not maintain a parallel feature queue there.
+CI runs on pull requests and manual dispatch. Push runs cover `main`,
+`feature/**`, `fix/**` and `refactor/**`, except changes confined to Markdown
+and `legacy/**`. A push to the old Rune branch will not trigger these jobs.
+Keep `package.json` and the nested Rune manifest/lock version in sync.
+Root crates have their own version. Confirm with
+`node tools/check-architecture.mjs --rune` after `npm run rune:prepare`.
+The three OS build matrices do not run packaged GUI acceptance tests.
+
 For model-only work use `cargo test -p lumen-core --locked`. For platform changes
 run that platform's real PTY/decoder tests as well as the shared suite. Check [STATUS](STATUS.md) for platform-specific limits.
 

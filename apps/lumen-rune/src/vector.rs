@@ -548,6 +548,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn colors_are_scoped_to_their_tex_group_and_reach_vector_ink() {
+        let ink = |src| {
+            let page = compose(
+                math::render_document(src, "#d0d0d0", true, true).unwrap(),
+                None,
+                true,
+            )
+            .unwrap();
+            page.layers.into_iter().map(|g| g.rgba).collect::<Vec<_>>()
+        };
+        let red = [255, 0, 0, 255];
+        let base = [208, 208, 208, 255];
+        for src in [
+            r"\color{red}{x}",
+            r"\color{red}x",
+            r"\textcolor{red}{x}",
+            r"\color[RGB]{255,0,0}x",
+            r"\textcolor[rgb]{1,0,0}{x}",
+            r"\textcolor[HTML]{FF0000}{x}",
+            r"\textcolor{#f00}{x}",
+        ] {
+            assert_eq!(ink(src), [red], "{src}");
+        }
+        assert_eq!(ink(r"a{\color{red}x}b"), [base, red, base]);
+        assert_eq!(
+            ink(r"\color{red}a\textcolor{blue}{x}b"),
+            [red, [0, 0, 255, 255], red]
+        );
+        assert_eq!(ink(r"\textcolor[HTML]{4c8cfa}{x}"), [[76, 140, 250, 255]]);
+        for src in [
+            r"\color{BADCODE}x",
+            r"\color[RGB]{256,0,0}x",
+            r"\color[rgb]{-1,2,0}x",
+            r"\color{#123456}#eval(x)",
+            r"\textcolor{red}{\input{bad}}",
+            r"\color{#0000gg}x",
+        ] {
+            assert!(
+                math::render_document(src, "#d0d0d0", true, true).is_err(),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
     fn latex_and_tabular_keep_paths_baselines_and_geometry() {
         for src in [
             r"\frac{z_1-z_2}{z}",

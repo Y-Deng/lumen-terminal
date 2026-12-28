@@ -129,6 +129,7 @@ def main():
                 "CFBundleName": title, "CFBundleExecutable": binary,
                 "CFBundlePackageType": "APPL", "CFBundleIconFile": "Lumen.icns",
                 "CFBundleShortVersionString": version.partition("-")[0],
+                "LumenBuildVersion": version,
                 "CFBundleVersion": version.partition("-")[0],
                 "NSHighResolutionCapable": True, "LSApplicationCategoryType": "public.app-category.utilities",
             }, plist)

@@ -100,6 +100,7 @@ def prepare(platform, pins):
             shutil.copytree(ROOT / "integrations" / folder,
                             stage / "integrations" / folder, dirs_exist_ok=True)
         shutil.copy2(ROOT / "integrations/display-metrics.json", stage / "integrations")
+        shutil.copy2(ROOT / "assets/tex-colors.json", stage / "integrations/nvim")
         shutil.copytree(ROOT / "examples", stage / "examples")
         (stage / "third-party/lazyvim-plugins.json").write_text(json.dumps(plugins, indent=2) + "\n")
         (stage / "runtime-lock.json").write_text(json.dumps(pins, indent=2) + "\n")

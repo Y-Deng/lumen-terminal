@@ -2,6 +2,12 @@
 
 Lumen 是一个支持多窗格、图像、PDF 和数学排版的原生终端。**`main` 以 [Rune](apps/lumen-rune/) 为桌面开发主线**。新功能从 `origin/main` 开分支，合并回 `main`。Iced 留作兼容和回归测试，旧版 Tauri 保存在 `legacy/`。
 
+## 跨平台整合候选
+
+`0.1.0-alpha.12.integration.1` 是基于 `main` 和 `rune-v0.1.0-alpha.12` 的本地开发构建，尚未发布。Windows 和 macOS 共享同一个 Rune 源码入口。平台实测、已知缺口及复现命令分别见 [STATUS](STATUS.md)、[EVIDENCE](EVIDENCE.md) 和 [HANDOFF](HANDOFF.md)。历史发行版仍按原标签查阅。
+
+在 Neovim 中，普通正文沿用编辑器网格。公式、已解析的引用、粗斜体及局部颜色可逐个展开查看源码。`:LumenProse` 只切换当前缓冲区的整段排版，分屏共享开关。Windows 的装配和测试见 [Rune 构建说明](apps/lumen-rune/README.md#源码复现)。
+
 ## 在 macOS 上体验
 
 需要 Xcode Command Line Tools、Git、Node.js 22+、Python 3.12+ 和 rustup。首次构建会下载锁定的源码和运行文件。

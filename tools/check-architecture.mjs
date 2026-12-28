@@ -19,6 +19,8 @@ if(process.argv.includes('--rune')){
   assert.equal(rune.packages.length,1);
   const [app]=rune.packages;
   assert.equal(app.default_run,'lumen-rune');
+  const workspaceTools=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
+  assert.equal(app.version,workspaceTools.version,'Rune and workspace build identifiers disagree');
   assert.deepEqual(app.dependencies.filter(d=>d.path).map(d=>d.name).sort(),
     ['lumen-core','lumen-media','lumen-platform','rune','rune-kit']);
   for(const dep of app.dependencies.filter(d=>d.name.startsWith('lumen-'))){

@@ -35,4 +35,4 @@ python3.12 platforms/macos/verify.py "dist/Lumen Rune.app" work/mac-acceptance-1
 
 PDF 由隔离解码进程中的 Core Graphics 绘制，保留裁切框、页面旋转和 96 DPI 逻辑尺寸，位图最长边为 2048 像素。解码器限制 CPU 时间、输出文件大小和运行时长，并定期检查物理内存用量。关闭窗格时会清理同一 PTY 会话内可控制的前后台作业；主动调用 `setsid` 脱离会话的守护进程独立运行。
 
-Rune 已在 Apple Silicon 上验证。此包不含 Windows 的 Lcode。Intel 架构已有下载锁定值，仍需 Intel 真机验证。Developer ID 签名、公证、物理键盘与中文输入法、多显示器缩放仍待验收。[本机验收记录](../../EVIDENCE.md)
+Apple Silicon 的既有验收对应早期主线。当前整合候选尚未在 Mac 上验证。`verify.py` 还会检查辅助程序权限、纯栅格回退以及真实 LazyVim 的局部焦点与禅模式。用 `plutil -extract LumenBuildVersion raw "dist/Lumen Rune.app/Contents/Info.plist"` 核对完整开发版本。此包不含 Windows 的 Lcode。Intel 架构已有下载锁定值，仍需 Intel 真机验证。Developer ID 签名、公证、物理键盘与中文输入法、多显示器缩放仍待验收。[验收记录](../../EVIDENCE.md)

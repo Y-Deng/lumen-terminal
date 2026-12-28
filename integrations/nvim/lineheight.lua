@@ -13,8 +13,10 @@ end
 function M.retain(wins)
   for win,s in pairs(states) do if not wins[win] then clear(s);states[win]=nil end end
 end
-function M.apply(win,buf,blocks,width)
-  local inline,lines,seen,key={},{},{},{buf,width}
+function M.apply(win,buf,blocks,width,references)
+  -- An adjacent reference expanding to its source can move a formula to
+  -- another screen row without changing any formula's source or anchor.
+  local inline,lines,seen,key={},{},{},{buf,width,references or ""}
   for _,b in ipairs(blocks) do if b.anchor then
     inline[#inline+1]=b
     -- Absolute buffer rows are identities, not array indices. A lone formula

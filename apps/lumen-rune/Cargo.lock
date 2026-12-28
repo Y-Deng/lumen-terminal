@@ -1453,14 +1453,16 @@ dependencies = [
 
 [[package]]
 name = "lumen-rune"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.12.integration.1"
 dependencies = [
  "alacritty_terminal",
  "bincode",
+ "find-msvc-tools",
  "linked-hash-map",
  "lumen-core",
  "lumen-media",
  "lumen-platform",
+ "resvg",
  "rune",
  "rune-kit",
  "serde",

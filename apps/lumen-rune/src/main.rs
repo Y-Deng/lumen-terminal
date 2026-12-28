@@ -185,6 +185,12 @@ struct State {
     math_version: u64,
 }
 impl State {
+    // The typesetting probe writes its own PTY commands. Never mix in live
+    // keystrokes (or committed IME text) if its window gains focus.
+    fn scripted_typesetting(&self) -> bool {
+        self.probe.is_some() && std::env::var_os("LUMEN_RUNE_TYPESET_PROBE").is_some()
+    }
+
     fn new() -> Self {
         let conf = Config::read();
         let probe = (conf.testing && std::env::args_os().any(|a| a == "--probe"))
@@ -462,6 +468,12 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed
 }
 fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.scripted_typesetting() {
+        if matches!(e.key, Key::Escape) {
+            tx.quit();
+        }
+        return true;
+    }
     if matches!(e.key, Key::Modifier { .. }) {
         return false;
     }
@@ -607,6 +619,9 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn main() {
+    // Use the executable's icon group for both title bar and task switcher.
+    #[cfg(all(windows, target_env = "msvc"))]
+    rune::set_app_icon_resource(1);
     let mut state = State::new();
     let low_latency = state.prefs.initial_latency;
     let app = rune::App::new(AppSpec::<State> {

@@ -12,11 +12,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def prepare_rune(runtime, gui):
-    for test in ("worker", "typeset", "scroll"):
+    for test in ("capabilities", "worker", "typeset", "scroll"):
         subprocess.run([runtime / "nvim/bin/nvim", "-u", "NONE", "-i", "NONE", "-n",
                         "--headless", "-l", ROOT / f"tests/neovim/nvim_rune_{test}.lua"],
                        cwd=ROOT, env=dict(os.environ, LUMEN_HOME=str(runtime)),
                        timeout=35, check=True)
+    subprocess.run(["node", ROOT / "apps/lumen-rune/test-focus.mjs", runtime, gui.parent / "focus"],
+                   cwd=ROOT, check=True, timeout=150)
     gui.mkdir()
     for name in ("temp", "zsh", "host-bin"):
         (gui / name).mkdir()
