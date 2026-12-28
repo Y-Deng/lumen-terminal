@@ -1,4 +1,19 @@
-# Lumen 跨平台分支整合任务 · 2026-12-28
+# Lumen · Rune 单前端开发 · 2026-12-28
+
+在本地 `refactor/rune-only-20261228` 上，以整合候选 `443b352` 为起点。Rune 承接全部桌面开发，Iced 开发版标记弃用，仅保留手动回归和历史源码。保护用户配置、旧程序、历史标签和已有工作区。禁止推送、远程 PR、删分支、改标签或发布。功能补齐另立任务。
+
+## 验收条件
+
+1. 不含 `apps/lumen-desktop` 和 `legacy` 的源码副本能完成 Rune 和共享库的日常构建、检查、测试。根工作区仅有四个共享库，两份活动锁文件均不含 Iced。见 RO1、RO2。
+2. Iced 源码树保持不变，手动回归能实际运行。自动 CI 仅覆盖 Rune 和共享库，Iced 工作流只能显式触发。见 RO1、RO2。
+3. 三端打包入口统一面向 Rune。Windows 从已有 Rune 资源独立装配并测编辑器和 Lcode。其他平台按可用环境验证，脚本模拟和原生结果分别记录。见 RO3、RO4。
+4. 保留现有开发标识，分支、验证缺口和后续合并路径见 [STATUS](STATUS.md)、[EVIDENCE](EVIDENCE.md) 与 [HANDOFF](HANDOFF.md)。
+
+---
+
+# 历史任务 · 跨平台整合至 443b352
+
+以下为上轮约束。Iced 自动回归要求已由上方的手动回归策略替代。
 
 目标是把 Rune 在 Windows 上的四次增量与主线已有的 macOS 运行包合在一个可审查的候选中。工作分支为 `feature/rune-integration-20261228`。Rune 是桌面主前端，Iced 负责兼容回归，Tauri 保留历史。基线、命令和判定见 [EVIDENCE](EVIDENCE.md) 的 RI1–RI6，进度见 [STATUS](STATUS.md)。
 

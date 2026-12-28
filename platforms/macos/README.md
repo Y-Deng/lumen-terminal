@@ -18,7 +18,7 @@ open "dist/Lumen Rune.app"
 
 打包器使用锁定的 Rust 工具链，按当前机器架构构建 release，校验 Neovim 0.12.6、Yazi 26.9.1、34 个 Neovim 插件、字体和 Yazi MIME 插件的 SHA-256，然后生成本地 ad-hoc 签名。产物位于 `dist/Lumen Rune.app`，可整体移动。指定新的输出路径可保留不同构建，例如 `python3.12 platforms/macos/package.py "work/build-2/Lumen Rune.app"`。打包器要求目标路径不存在。
 
-Rune 主程序位于 `Contents/MacOS/lumen-rune`。运行 `python3.12 platforms/macos/package.py --iced` 可单独生成兼容版 `dist/Lumen Iced.app`。编辑器、文件管理器、解码器、插件、字体和第三方声明位于 `Contents/Resources/lumen`。可单独运行 `python3.12 platforms/macos/prepare-macos.py` 准备资源。下载缓存在 `runtime/downloads/`。Rune 设置和布局保存在 `~/Library/Application Support/LumenRune/`，共享编辑器状态保存在 `~/Library/Application Support/LumenIced/`。
+打包和验收只面向 Rune。本分支尚待 macOS 原生复验。主程序位于 `Contents/MacOS/lumen-rune`，编辑器、文件管理器、解码器、插件、字体和第三方声明位于 `Contents/Resources/lumen`。可单独运行 `python3.12 platforms/macos/prepare-macos.py` 准备资源。下载缓存在 `runtime/downloads/`。Rune 设置和布局保存在 `~/Library/Application Support/LumenRune/`，共享编辑器状态沿用 `~/Library/Application Support/LumenIced/`。
 
 ## 本机验收
 

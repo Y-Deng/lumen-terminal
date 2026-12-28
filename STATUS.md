@@ -1,4 +1,21 @@
-# Lumen Rune 整合状态 · 2026-12-28
+# Lumen · Rune 单前端状态 · 2026-12-28
+
+**仅本地**。`refactor/rune-only-20261228` 从 `443b352` 分出，代码提交 `f56aa4a`，沿用 `0.1.0-alpha.12.integration.1`。Iced 开发版已弃用，Rune 是唯一维护的前端。没有推送、合并到 main、变更标签或发布。此前分支和现有安装均保留。
+
+## 已验证
+
+- Windows x64 无 Iced 目录构建、检查和测试通过，Rune 与共享库合计 152 项通过、5 项忽略。手动 Iced 另有 40 项通过、6 项忽略，目标字形测试单独复核 1 项。见 [RO1–RO2](EVIDENCE.md)。
+- 从 Rune alpha.12 资源装配，五组 Neovim 脚本、154 项 LazyVim 检查以及真实 Windows 窗口的 Neovim 和本地 Lcode 测试通过。见 RO3。
+- 两份 CI 配置已在本地解析，检出规则实测排除了历史前端。未运行远程 Actions。见 RO2。
+
+## 遗留与未验证
+
+- 当前无运行中的任务。Linux 只做了模拟装配，Bash 启动受阻。macOS 只检查了脚本语法与模拟构建命令。原生构建、签名、运行及桌面验收均待补。历史 Ubuntu Iced 字形问题仍未解决，仅供手动对照。见 RO4。
+- 本轮未迁移拖动布局、鼠标选区复制、完整 TUI 点击或 Lcode 双向跳转等历史差异。未重测实体输入法、在线模型、全套 Iced GUI，也未重新编译 OpenCode。Windows 完整装配仍需要原版 Rune alpha.12 运行资源。
+
+---
+
+# 历史状态 · 整合候选 443b352，以下结论仅适用于上轮
 
 **仅本地候选，可进入代码审查，远程主线尚未更新。** 分支 `feature/rune-integration-20261228` 的双亲合并提交为 `d6d2537f886affee93c71b178e77358d7277a2a1`。开发标识 `0.1.0-alpha.12.integration.1`，无新发行标签。交接提交只改根目录四份文档。最终 HEAD 以 `git rev-parse HEAD` 和本机交付记录为准。
 

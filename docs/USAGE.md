@@ -1,4 +1,6 @@
-# Lumen Iced — 原生版使用说明
+# Lumen Iced · 历史版本使用说明
+
+Iced 开发版已弃用。当前操作与快捷键见 [Rune 使用说明](../apps/lumen-rune/README.md)。以下内容只适用于旧版。
 
 本页适用于 Iced 兼容版。主线使用 [Lumen Rune](../README.md)。
 

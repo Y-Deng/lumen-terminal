@@ -1,4 +1,49 @@
-# Rune 跨平台整合交接 · 2026-12-28
+# Lumen · Rune 单前端交接 · 2026-12-28
+
+后续开发使用本地 `refactor/rune-only-20261228`，代码提交 `f56aa4a`，前一整合候选 `443b352` 保留。未推送，未发布。Iced 开发版已弃用，只有明确需要历史对照时才运行 `npm run test:iced`。旧 Ubuntu 字形问题仍未修复，不再是 Rune 测试项。
+
+## 恢复与启动
+
+本机目录 `W = C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/work/ro1228`。`W/src` 为本轮工作区，`W/accepted/Lumen-Rune.exe` 是本地验证程序，需保留整个目录。沿用 `0.1.0-alpha.12.integration.1`，请以 Git 提交和 [RO3](EVIDENCE.md) 的校验值识别。未跟踪的运行目录、缓存、测试数据和个人配置不在源码提交内。最终 Git 状态和备份核对以 `W/receipt.json`、`W/logs/final-*.log` 为准。
+
+已有工作区可在 PowerShell 7 下复用本机缓存。其他机器需 Git、Node 22+、rustup、Rust 1.91.1 和 1.99.1 及平台工具链。首次联网构建由 `npm run rune:prepare` 准备固定框架。
+
+~~~powershell
+Set-Location C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/work/ro1228/src
+git status --short --branch --untracked-files=all
+git merge-base --is-ancestor f56aa4af49b1d8e66d2fabe00c605e96959996e5 HEAD
+$env:CARGO_HOME=(Resolve-Path ../../ri1228/cargo).Path
+$env:RUSTUP_HOME=(Resolve-Path ../../ri1228/rustup).Path
+$env:CARGO_TARGET_DIR=(Resolve-Path ../target).Path
+npm run check
+npm test
+npm run lint
+~~~
+
+在获得传递授权且拿到本地源码备份后，可在另一台机器的空目录还原。该克隆的 origin 是本地文件，不能代表 GitHub 状态。框架缓存和运行资源需另备。
+
+~~~sh
+git clone --single-branch --branch refactor/rune-only-20261228 --no-tags ./lumen-rune-only.bundle lumen-review
+cd lumen-review
+git fsck --full --no-dangling
+git log -3 --oneline
+~~~
+
+## 下一步
+
+1. 按 [Linux 指南](platforms/linux/README.md) 在 Ubuntu x86_64 上复验包、安装脚本、Neovim、Yazi、退出和中英文输入。按 [macOS 指南](platforms/macos/README.md) 验证签名、Metal、PDF 与退出。当前只有模拟装配和脚本检查。Windows 仍需物理输入法选词、真实显示器和在线服务测试。
+2. 优先核对 Rune 的鼠标选区和 Lcode 双向跳转需求，新增实现放在 Rune 和共享层。保留已有设置路径，避免影响历史安装。
+3. 取得授权后再核实远程主线是否前进，评审相对 main 的整合差异及 `443b352..HEAD` 的弃用改动。建议保留整合提交的双亲历史，必要时在独立工作区合入新主线并复测。自动 CI 检查只要求 Rune 与共享库。合入后从更新的 main 开短期分支。
+
+## 下一位 Agent 可直接使用的提示词
+
+> 继续 Y-Deng/lumen-terminal 本地分支 refactor/rune-only-20261228。先读项目工作约定及 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md 的 RO1–RO4 当前部分。检查工作树、未跟踪文件及 HEAD 是否包含 f56aa4af49b1d8e66d2fabe00c605e96959996e5 和原整合候选 443b3525c82974b86a26fd12dc6f695a1161ad4a。Rune 是唯一开发前端，Iced 已弃用，只能按需手动对照。先在可用的 Linux 或 macOS 原生环境执行对应平台指南的构建和验收，Windows 可复核物理输入法、鼠标和 Lcode 交互。隔离运行目录和个人配置，不得将模拟、语法或历史结果写成原生通过。无可用环境则记录缺项。只在独立本地工作分支修改和提交，未经用户进一步确认禁止推送、创建或合并远程 PR、改标签、删分支或发布。用四份文档记录真实命令、退出码、证据、未解决项和合并建议，并用中文汇报。
+
+---
+
+# 历史交接 · 整合候选 443b352
+
+以下内容仅供追溯旧环境。旧优先级、命令、分支和提示词已由上方内容替代。
 
 **远程主线尚未更新。** 当前候选仅在本地 `feature/rune-integration-20261228`。代码合并提交 `d6d2537f886affee93c71b178e77358d7277a2a1`，第一父 M = `e92568cfe7de93eeafd841face334f029f6fd0ac`，第二父 R = `b8f562eaf434e06b14aafcd1cc57b8b8c516a957`。R 对应原标签 `rune-v0.1.0-alpha.12`。文档提交在代码提交之后。版本 `0.1.0-alpha.12.integration.1` 是未发布的开发标识。
 

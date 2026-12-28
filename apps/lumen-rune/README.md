@@ -1,6 +1,6 @@
 # Lumen Rune
 
-Rune 是桌面主前端。参见[跨平台开发说明](../../README.md)和 [macOS 使用指南](../../platforms/macos/README.md)。
+Rune 是唯一开发前端。参见[跨平台开发说明](../../README.md)和 [macOS 使用指南](../../platforms/macos/README.md)。
 
 本地整合构建 `0.1.0-alpha.12.integration.1` 在主线的跨平台实现上合入 Windows 功能，未发布。下述体验包和随包证据属于历史标签 `rune-v0.1.0-alpha.12`，不代表整合构建已完成发行验证。
 
@@ -126,7 +126,7 @@ Windows 下设置和布局分别保存在 %LOCALAPPDATA%\LumenRune\display.json 
 
 Windows 前端沿用 Lumen 的 ConPTY、终端解析、布局模型与富媒体协议。Rune 绘制终端和界面，Rune Kit 负责只读阅读器。Neovim 和 Lcode 共用独立的 Typst 0.14.2 排版进程实现。受限的 LaTeX 转换器生成排版内容，进程输出带位置、颜色和基线的曲线路径。Rune 在当前缩放下绘制字形、公式和表格线。普通 Shell、代码和输入框仍按终端网格渲染。超出支持范围的图形会保留原文或回退到位图。
 
-Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 Lcode 双向跳转尚未移植。alpha.5 已在两块 100% 缩放的屏幕间验证滚动，另做了混合 DPI 模拟。物理混合 DPI、OpenCode 登录和复杂动画尚未完整验证。这些功能仍可使用 [Iced 兼容版](../../docs/USAGE.md)。实测数据与验证范围见随包的《性能与显示对比》。
+Iced 的拖动调整布局、鼠标选区复制、完整的 TUI 鼠标点击和 Lcode 双向跳转尚未移植。alpha.5 已在两块 100% 缩放的屏幕间验证滚动，另做了混合 DPI 模拟。物理混合 DPI、OpenCode 登录和复杂动画尚未完整验证。已安装的 [Iced 历史版本](../../docs/USAGE.md) 可继续使用，后续功能只在 Rune 开发。实测数据与验证范围见随包的《性能与显示对比》。
 
 ## 源码复现
 
@@ -141,7 +141,7 @@ $run=Join-Path $PWD ('work/accept-' + [guid]::NewGuid().ToString('N'))
 $env:CARGO_TARGET_DIR=Join-Path $run 'target'
 & "$app/build.ps1"
 $dest=Join-Path $run 'runtime'
-node "$app/stage.mjs" $base "$env:CARGO_TARGET_DIR/release/lumen-rune.exe" $dest "$base/opencode/opencode.exe"
+node platforms/windows/package.mjs $base "$env:CARGO_TARGET_DIR/release/lumen-rune.exe" $dest
 if ($LASTEXITCODE) { throw 'Stage failed' }
 & "$app/test-icon.ps1" -RuneDir $dest -Results "$run/icons"
 & "$app/measure-ime.ps1" -RuneDir $dest -Results "$run/ime"
@@ -157,25 +157,25 @@ node "$app/typeset-smoke.mjs" $dest "$run/pdf-gui" --pdf
 node "$app/typeset-smoke.mjs" $dest "$run/lcode-gui"
 ~~~
 
-**使用 Iced dev.22 资源和另行构建的 Lcode**。以下是另一条独立装配路径和历史对照工具。若在同一 PowerShell 中设置了 `CARGO_TARGET_DIR`，请相应调整 `$exe`。
+**从源码重新构建 Lcode（可选）**。更改 OpenCode 补丁或矢量适配层后，在独立源码树中构建 Lcode，并显式传入本次生成的可执行文件。仍从校验过的 Rune alpha.12 读取 Neovim、Yazi 和插件。
 
-- 使用 Windows x64、MSVC C++ 工具链、Windows SDK、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Cargo 使用独立工作区及锁文件，Iced 的工作区与锁文件保持原样。
+- 使用 Windows x64、MSVC C++ 工具链、Windows SDK、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Rune 与共享库使用各自的 Cargo 工作区及锁文件。
 - `build.rs` 将 `icons/lumen-small.svg`（16–32 px）和 `icons/lumen.svg`（40–256 px）生成多尺寸图标。构建时自动查找 Windows SDK 的 `rc.exe`，也可用环境变量 `RC` 指定路径。资源仅链接到主程序。
 - 在仓库根目录执行下列命令。build.ps1 通过 prepare.mjs 在仓库的 runtime/ 下准备 Rune 的干净检出，固定到 521264d37095fc50112d955e08dfcfebd3f56433。随后将其导出到单独的 lumen-rune-src-521264d-input 目录，应用 win32-wheel.patch 和 win32-ime.patch，并复制 src/win32_ime.rs。离线已有依赖可加 -Offline。已有目录与预期版本不符时不会覆盖。
-- stage.mjs 需要已解压的 Iced 0.9.0-dev.22 运行包，用其 manifest.json 校验要复用的运行文件。在命令中把 $iced 和 $dest 设置为本机路径。若设置了 CARGO_TARGET_DIR，须把 $exe 指向该位置的 release 目录。请将同次编译的 lumen-preview.exe、lumen-media.exe 留在 lumen-rune.exe 旁边。不要覆盖 Iced 的目录。stage.mjs 会把随包插件的 Lua 模块另外集中写入 nvim-sources.pack，用于减少启动时的文件打开次数。个人配置及另行添加的插件不进入此文件。文件大小或修改时间不匹配时会读取原插件文件。
+- 将同次编译的预览进程、媒体工具和启动器与主程序放在同一目录。stage.mjs 重新生成 nvim-sources.pack 并核对随包插件，不读取个人配置。自建 Lcode 由调用者提供，只接受可信的本地构建，装配时记录实际哈希。
 
 ~~~powershell
 $env:RUSTUP_TOOLCHAIN='1.99.1'
 $app='apps/lumen-rune'
 & "$app/build.ps1"
-$iced=(Resolve-Path '../Lumen-Iced-0.9.0-dev.22-windows-x64').Path
+$base=(Resolve-Path '../Lumen-Rune-0.1.0-alpha.12-windows-x64').Path
 $dest='../Rune-local'
-$exe="$app/target/release/lumen-rune.exe"
+$exe=if ($env:CARGO_TARGET_DIR) { "$env:CARGO_TARGET_DIR/release/lumen-rune.exe" } else { "$app/target/release/lumen-rune.exe" }
 # 按 integrations/opencode/BUILD.md 准备固定提交及适配层的独立源码树，使用 Bun 1.4.4
 $oc=(Resolve-Path '../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114').Path
 node "$app/build-lcode.mjs" $oc lumen-rune-local
 $cli="$oc/packages/cli/lumen-rune-local/cli-windows-x64/bin/opencode.exe"
-node "$app/stage.mjs" $iced $exe $dest $cli
+node platforms/windows/package.mjs $base $exe $dest $cli
 & "$app/test-icon.ps1" -RuneDir $dest -Results '../rune-icon-test'
 node "$app/test-focus.mjs" $dest '../rune-focus-test'
 node "$app/typeset-smoke.mjs" $dest '../rune-focus-gui' --focus
@@ -188,7 +188,7 @@ node "$app/measure-latex.mjs" $before '../rune-latex-before' --baseline
 node "$app/measure-latex.mjs" $dest '../rune-latex-after'
 & "$app/measure-residency.ps1" -Runtime $dest -Results '../rune-residency'
 & "$app/measure-ime.ps1" -RuneDir $dest -Results '../rune-ime-check'
-& "$app/benchmark.ps1" -RuneDir $dest -IcedDir $iced -Results '../rune-new-run' -KeepVisible
+& "$app/benchmark.ps1" -RuneDir $dest -Results '../rune-new-run' -KeepVisible
 & "$app/measure-input.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-input-run'
 & "$app/measure-input.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-echo-run' -Echo
 & "$app/measure-flow.ps1" -Exe "$dest/Lumen-Rune.exe" -Results '../rune-flow-run' -Dense
@@ -210,4 +210,4 @@ cargo test --release --locked --manifest-path "$app/Cargo.toml" -- --include-ign
 cargo test --release --locked -p lumen-core -p lumen-media --lib -- --include-ignored
 ~~~
 
-测试会打开独立的 GUI 并执行隔离的 Shell 脚本，需要保持窗口可见。请使用全新的测试输出目录，benchmark.ps1 默认各跑三轮。-Echo 测试要求 PowerShell 能在一行内完整重绘输入的 40 个字符，请使用较短的测试路径。省略 -IcedDir 可仅测 Rune。measure-flow.ps1 的 -Rich 和 -Floating 会启动内置 Neovim 并生成带公式和图片的长文档，-Cross 和 -MixedDpi 需要两块显示器。后者向隔离测试窗口注入 DPI 变化消息，不改 Windows 显示设置。其余滚动用例使用最小化的测试配置。保持测试窗口可见且不要遮挡。多屏时可加 -UnderPointer 将测试窗口放在鼠标所在位置，测试过程不要移动鼠标，按 Esc 可中止测试。复测 alpha.2 时添加 -LegacyTripleWheel 检查旧版的三倍滚轮报告，再加 -NvimLines 1 可以和新版按同样距离比较。stage.mjs 只准备运行目录，发布说明、性能证据和压缩包另行生成。
+测试会打开独立的 GUI 并执行隔离的 Shell 脚本，需要保持窗口可见。请使用全新的测试输出目录，benchmark.ps1 默认各跑三轮。-Echo 测试要求 PowerShell 能在一行内完整重绘输入的 40 个字符，请使用较短的测试路径。默认仅测 Rune，手动对照历史版本时可提供 -IcedDir。measure-flow.ps1 的 -Rich 和 -Floating 会启动内置 Neovim 并生成带公式和图片的长文档，-Cross 和 -MixedDpi 需要两块显示器。后者向隔离测试窗口注入 DPI 变化消息，不改 Windows 显示设置。其余滚动用例使用最小化的测试配置。保持测试窗口可见且不要遮挡。多屏时可加 -UnderPointer 将测试窗口放在鼠标所在位置，测试过程不要移动鼠标，按 Esc 可中止测试。复测 alpha.2 时添加 -LegacyTripleWheel 检查旧版的三倍滚轮报告，再加 -NvimLines 1 可以和新版按同样距离比较。stage.mjs 只准备运行目录，发布说明、性能证据和压缩包另行生成。

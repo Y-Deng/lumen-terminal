@@ -1,20 +1,29 @@
 # Windows development and acceptance
 
-For the primary [Rune desktop](../../README.md), see the root development commands. The Iced procedures below cover compatibility builds.
+The only maintained Windows frontend is [Rune](../../apps/lumen-rune/README.md#源码复现).
+Use `apps/lumen-rune/build.ps1` and a fresh destination. The Windows entry point
+`node platforms/windows/package.mjs RUNE_ALPHA12_DIR BUILT_RUNE_EXE NEW_RUNTIME [REBUILT_LCODE]`
+uses the same staging code as `apps/lumen-rune/stage.mjs`.
+
+## Deprecated Iced · optional historical comparisons
+
+Use `npm run test:iced` for manual regression. The historical Windows GUI
+procedure below is outside the Rune build and has not been revalidated end to end.
 
 Shared code builds from the root workspace. Platform code is under
 `crates/lumen-platform/src/windows`; this directory holds Windows tooling.
 The tested 0.8.1 distribution and tags remain unchanged.
 
-For development, `cargo run -p lumen-iced -- --runtime-dir FULL_RUNTIME`
+For manual comparison, `cargo run --manifest-path apps/lumen-desktop/Cargo.toml -- --runtime-dir FULL_RUNTIME`
 loads both ConPTY and the tool launchers from that explicit runtime. A clean
 `target/` does not need DLLs staged beside the debug executable or tests.
 
 ```powershell
-cargo build --workspace --release --locked
+cargo build --workspace --release --locked --target-dir target
+cargo build --manifest-path apps/lumen-desktop/Cargo.toml --release --locked --target-dir target
 node platforms/windows/prepare-portable-runtime.mjs NEW_RUNTIME DOWNLOAD_CACHE
 node platforms/windows/prepare-lazy.mjs PLUGIN_CACHE
-node platforms/windows/package.mjs NEW_RUNTIME NEW_PACKAGE target/release/lumen-iced.exe PLUGIN_CACHE PINNED_OPENCODE_EXE NOTICES
+node platforms/windows/iced-package.mjs NEW_RUNTIME NEW_PACKAGE target/release/lumen-iced.exe PLUGIN_CACHE PINNED_OPENCODE_EXE NOTICES
 node platforms/windows/smoke.mjs NEW_PACKAGE/Lumen-Iced.exe NEW_PACKAGE NEW_EVIDENCE
 # Optional SDK coverage for the object test, using Python 3.10+ and C++17
 clang++ -std=c++17 -INEW_PACKAGE/sdk NEW_PACKAGE/examples/render.cpp -o sdk-example.exe
