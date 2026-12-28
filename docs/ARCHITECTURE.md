@@ -151,7 +151,7 @@ framework switch and no Tauri dependency in the active workspace.
 
 ## Branch and verification policy
 
-After integration, start new platform features on short-lived branches from `origin/main`.
+Start new platform features on short-lived branches from `origin/main`.
 The Windows release tags and historical Linux branch provide recovery points
 and document the origins of the platform adapters.
 

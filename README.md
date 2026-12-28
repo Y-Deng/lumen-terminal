@@ -4,9 +4,9 @@ Lumen 是一个支持多窗格、图像、PDF 和数学排版的原生终端。*
 
 **[Iced 开发版已弃用](apps/lumen-desktop/README.md)**，仅保留历史源码与手动回归。现有安装、用户配置和历史标签保持原样。旧版 Tauri 存放在 `legacy/`。
 
-## 跨平台整合候选
+## 跨平台开发
 
-本地分支 `refactor/rune-only-20261228` 沿用 `0.1.0-alpha.12.integration.1` 开发标识，尚未合入远程主线或发布。Windows 已做本地验证，macOS 和 Linux 尚待原生复验。验证范围、已知缺口及复现命令分别见 [STATUS](STATUS.md)、[EVIDENCE](EVIDENCE.md) 和 [HANDOFF](HANDOFF.md)。
+Windows、macOS 和 Linux 统一从最新的 `origin/main` 创建短期开发分支，操作见[贡献指南](CONTRIBUTING.md)。`0.1.0-alpha.12.integration.1` 是开发标识，未发布新版本。Windows 已做本地验证，macOS 和 Linux 尚待原生桌面复验。验证范围、已知缺口及复现命令分别见 [STATUS](STATUS.md)、[EVIDENCE](EVIDENCE.md) 和 [HANDOFF](HANDOFF.md)。
 
 在 Neovim 中，普通正文沿用编辑器网格。公式、已解析的引用、粗斜体及局部颜色可逐个展开查看源码。`:LumenProse` 只切换当前缓冲区的整段排版，分屏共享开关。Windows 的装配和测试见 [Rune 构建说明](apps/lumen-rune/README.md#源码复现)。
 

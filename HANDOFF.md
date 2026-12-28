@@ -1,8 +1,19 @@
 # Lumen · Rune 单前端交接 · 2026-12-28
 
-后续开发使用本地 `refactor/rune-only-20261228`，代码提交 `f56aa4a`，前一整合候选 `443b352` 保留。未推送，未发布。Iced 开发版已弃用，只有明确需要历史对照时才运行 `npm run test:iced`。旧 Ubuntu 字形问题仍未修复，不再是 Rune 测试项。
+后续开发从最新的 `origin/main` 创建短期分支，见[贡献指南](CONTRIBUTING.md)。`refactor/rune-only-20261228`、代码提交 `f56aa4a` 与整合候选 `443b352` 供追溯。Iced 开发版已弃用，只有明确需要历史对照时才运行 `npm run test:iced`。旧 Ubuntu 字形问题仍未修复，不再是 Rune 测试项。
 
-## 恢复与启动
+## 新机器启动
+
+~~~sh
+git clone --branch main git@github.com:Y-Deng/lumen-terminal.git
+cd lumen-terminal
+git merge-base --is-ancestor f56aa4af49b1d8e66d2fabe00c605e96959996e5 HEAD
+git switch -c feature/rune-work origin/main
+~~~
+
+确认祖先检查返回 0 后再开发。配置工具链后执行 `npm run check` 和 `npm test`。平台运行资源另行准备。
+
+## 合并前本地环境与离线恢复
 
 本机目录 `W = C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/work/ro1228`。`W/src` 为本轮工作区，`W/accepted/Lumen-Rune.exe` 是本地验证程序，需保留整个目录。沿用 `0.1.0-alpha.12.integration.1`，请以 Git 提交和 [RO3](EVIDENCE.md) 的校验值识别。未跟踪的运行目录、缓存、测试数据和个人配置不在源码提交内。最终 Git 状态和备份核对以 `W/receipt.json`、`W/logs/final-*.log` 为准。
 
@@ -33,11 +44,11 @@ git log -3 --oneline
 
 1. 按 [Linux 指南](platforms/linux/README.md) 在 Ubuntu x86_64 上复验包、安装脚本、Neovim、Yazi、退出和中英文输入。按 [macOS 指南](platforms/macos/README.md) 验证签名、Metal、PDF 与退出。当前只有模拟装配和脚本检查。Windows 仍需物理输入法选词、真实显示器和在线服务测试。
 2. 优先核对 Rune 的鼠标选区和 Lcode 双向跳转需求，新增实现放在 Rune 和共享层。保留已有设置路径，避免影响历史安装。
-3. 取得授权后再核实远程主线是否前进，评审相对 main 的整合差异及 `443b352..HEAD` 的弃用改动。建议保留整合提交的双亲历史，必要时在独立工作区合入新主线并复测。自动 CI 检查只要求 Rune 与共享库。合入后从更新的 main 开短期分支。
+3. 后续 PR 均以 `main` 为目标。自动 CI 检查 Rune 与共享库。保留整合提交的双亲历史及旧版标签。
 
 ## 下一位 Agent 可直接使用的提示词
 
-> 继续 Y-Deng/lumen-terminal 本地分支 refactor/rune-only-20261228。先读项目工作约定及 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md 的 RO1–RO4 当前部分。检查工作树、未跟踪文件及 HEAD 是否包含 f56aa4af49b1d8e66d2fabe00c605e96959996e5 和原整合候选 443b3525c82974b86a26fd12dc6f695a1161ad4a。Rune 是唯一开发前端，Iced 已弃用，只能按需手动对照。先在可用的 Linux 或 macOS 原生环境执行对应平台指南的构建和验收，Windows 可复核物理输入法、鼠标和 Lcode 交互。隔离运行目录和个人配置，不得将模拟、语法或历史结果写成原生通过。无可用环境则记录缺项。只在独立本地工作分支修改和提交，未经用户进一步确认禁止推送、创建或合并远程 PR、改标签、删分支或发布。用四份文档记录真实命令、退出码、证据、未解决项和合并建议，并用中文汇报。
+> 从 Y-Deng/lumen-terminal 最新的 origin/main 创建独立开发分支。先读项目工作约定及 TASK.md、STATUS.md、EVIDENCE.md、HANDOFF.md 的 RO1–RO4 当前部分。检查工作树、未跟踪文件及 HEAD 是否包含 f56aa4af49b1d8e66d2fabe00c605e96959996e5 和原整合候选 443b3525c82974b86a26fd12dc6f695a1161ad4a。Rune 是唯一开发前端，Iced 已弃用，只能按需手动对照。先在可用的 Linux 或 macOS 原生环境执行对应平台指南的构建和验收，Windows 可复核物理输入法、鼠标和 Lcode 交互。隔离运行目录和个人配置，不得将模拟、语法或历史结果写成原生通过。无可用环境则记录缺项。只在独立本地工作分支修改和提交，未经用户进一步确认禁止推送、创建或合并远程 PR、改标签、删分支或发布。用四份文档记录真实命令、退出码、证据、未解决项和合并建议，并用中文汇报。
 
 ---
 

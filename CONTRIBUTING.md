@@ -2,13 +2,14 @@
 
 Read [architecture](docs/ARCHITECTURE.md) and [STATUS](STATUS.md) first.
 Rune is the only maintained frontend. Put desktop work in `apps/lumen-rune`
-and shared changes in `crates/` and `integrations/`. Until this local candidate
-lands, base dependent work on `refactor/rune-only-20261228`.
+and shared changes in `crates/` and `integrations/`. Start work for all three
+platforms on short-lived `feature/*` or `fix/*` branches from the latest `origin/main`.
 [Iced](apps/lumen-desktop/README.md) is deprecated. Preserve user configurations, generated
 runtimes and older releases. The Tauri code under `legacy/` is historical.
 
 ```sh
-git switch -c feature/rune-preview refactor/rune-only-20261228
+git fetch origin main
+git switch -c feature/rune-preview origin/main
 rustup toolchain install 1.99.1 1.91.1 --component rustfmt --component clippy
 npm run build
 npm run check
@@ -31,9 +32,8 @@ Iced workspace has its own lockfile. Only `npm run test:iced` and the manual
 For packaging see [macOS](platforms/macos/README.md),
 [Linux](platforms/linux/README.md) and [Windows](apps/lumen-rune/README.md).
 
-After the integration lands, start short-lived `feature/*` or `fix/*` branches
-from freshly fetched `origin/main` on both platforms. Keep `experimental/rune`
-as a historical reference. Do not maintain a parallel feature queue there.
+Keep `experimental/rune` and `refactor/rune-only-20261228` as historical
+references. Target `main` for pull requests.
 CI runs on pull requests and manual dispatch. Push runs cover `main`,
 `feature/**`, `fix/**` and `refactor/**`, except changes confined to Markdown
 or the archived `legacy/**` and `apps/lumen-desktop/**` directories.

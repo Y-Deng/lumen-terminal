@@ -1,6 +1,6 @@
 # Lumen · Rune 单前端状态 · 2026-12-28
 
-**仅本地**。`refactor/rune-only-20261228` 从 `443b352` 分出，代码提交 `f56aa4a`，沿用 `0.1.0-alpha.12.integration.1`。Iced 开发版已弃用，Rune 是唯一维护的前端。没有推送、合并到 main、变更标签或发布。此前分支和现有安装均保留。
+**三端共同开发基线为 `main`**。Rune 是唯一维护的前端，Iced 开发版已弃用。`refactor/rune-only-20261228` 从 `443b352` 分出，代码提交 `f56aa4a`，沿用 `0.1.0-alpha.12.integration.1`。下列结果记录合并前的本地验证。远程检查以对应 PR 和 Actions 为准，运行包保留在本地。
 
 ## 已验证
 
