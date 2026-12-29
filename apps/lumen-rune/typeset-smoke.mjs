@@ -107,6 +107,7 @@ if(interactions){
   await writeFile(join(evidence,'.lumen-root'),'');
   await writeFile(join(evidence,'edit/report.md'),source);
   const lines=Array.from({length:30},(_,i)=>'LUMEN_NAV_'+String(i).padStart(2,'0'));
+  lines.push('中文分式 $\\frac{a}{b}$ 保留在行内。','| Label | Value |\n| --- | --- |\n| LUMEN_ROW | 3.14159 |');
   await writeFile(reply,lines.join('\n\n')+'\n\nLUMEN_NAV_TARGET `edit/report.md:3:5`\n\nLUMEN_NAV_END\n');
 }
 const provider=editorOnly ? null : spawn(process.execPath,[fileURLToPath(new URL('../../tests/opencode/provider.mjs',import.meta.url)),'0',join(service,'provider.jsonl'),reply],{windowsHide:true,stdio:['ignore','pipe','pipe']});

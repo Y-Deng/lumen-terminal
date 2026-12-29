@@ -28,6 +28,7 @@ pub struct Terminal {
     published_font: Option<&'static str>,
     wheel: Wheel,
     closed: bool,
+    pub received_input: bool,
 }
 
 impl Terminal {
@@ -79,11 +80,17 @@ impl Terminal {
                 .then_some(crate::surface::DEFAULT_FONT),
             wheel: Wheel::default(),
             closed: false,
+            received_input: false,
         }
     }
     #[cfg(target_os = "macos")]
     pub fn shell_pid(&self) -> Option<u32> {
         self.session.as_ref()?.pid
+    }
+    #[cfg(windows)]
+    pub fn clear_probe_vectors(&mut self) {
+        self.surface.vectors = Default::default();
+        self.invalidate();
     }
     pub fn vector_counts(&self) -> (usize, usize) {
         (
@@ -97,8 +104,11 @@ impl Terminal {
     pub fn media_dir(&self) -> Option<&Path> {
         Some(self.session.as_ref()?.media_dir.path())
     }
-    pub fn copy_text(&self) -> String {
-        crate::pointer::copy_text(&self.core, |ticket| self.surface.vectors.source(ticket))
+    pub fn copy_text(&mut self) -> Option<String> {
+        let root = self.core.formulas.media_dir.as_ref().map(|dir| dir.path());
+        crate::pointer::copy_text(&self.core, |ticket| {
+            self.surface.vectors.source(ticket, root)
+        })
     }
     pub fn invalidate(&mut self) {
         self.surface.invalidate();
@@ -136,6 +146,7 @@ impl Terminal {
         if data.is_empty() {
             return;
         }
+        self.received_input = true;
         if self.core.term.selection.take().is_some() {
             self.invalidate();
         }

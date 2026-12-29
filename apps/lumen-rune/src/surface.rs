@@ -30,10 +30,15 @@ fn ink(c: Ink) -> Color {
     Color::srgb_u8(c.r, c.g, c.b)
 }
 
+// Kitty's first regular negative plane. Deeper images sit below cell fills.
+// Keep the single-grid fast path unless an image sits *between* fills and text.
+const ABOVE_BACKGROUND: i32 = -(1 << 30);
+
 struct Row {
     raw: Vec<Cell>,
     revision: u64,
     layout: Rc<GridRow>,
+    background: Option<Rc<GridRow>>,
     // Only a matching preview can hide a private-use cell. Neovim uses the
     // same Unicode ranges for file icons, so the code point alone is ambiguous.
     slots: Vec<(usize, bool)>,
@@ -82,6 +87,7 @@ fn shape(
     scale: f32,
     block: Option<usize>,
     family: &'static str,
+    separate: bool,
 ) -> Row {
     // Match the native monospace font's advance to the PTY grid.
     let advance = if cfg!(windows) { 1126. } else { 1233. };
@@ -206,13 +212,19 @@ fn shape(
     if !strikes.is_empty() {
         layout = layout.text_decorations(strikes);
     }
+    let mut background = separate.then(|| GridRow::new("", vec![], style));
     for (a, b, color) in fills {
-        layout = layout.fill(a, b, ink(color));
+        if let Some(bg) = background.take() {
+            background = Some(bg.fill(a, b, ink(color)));
+        } else {
+            layout = layout.fill(a, b, ink(color));
+        }
     }
     Row {
         raw: cells.to_vec(),
         revision: 0,
         layout: Rc::new(layout),
+        background: background.map(Rc::new),
         slots,
         block,
     }
@@ -222,11 +234,44 @@ fn shape(
 mod tests {
     use super::*;
     #[test]
+    fn kitty_z_boundary_separates_fills_only_while_needed() {
+        let mut core = Core::new(20, 4);
+        let mut s = Surface::default();
+        core.feed(b"\x1b[?1049h\x1b[?25l\x1b[44mABC\x1b[0m\r");
+        for (id, z, separate) in [
+            (1, -1073741825, false),
+            (2, -1073741824, true),
+            (3, -1, true),
+            (4, 0, false),
+        ] {
+            core.feed(
+                format!(
+                    "\x1b_Ga=d,d=A;\x1b\\\r\x1b_Ga=T,f=24,i={id},s=1,v=1,c=2,r=1,z={z};/wAA\x1b\\"
+                )
+                .as_bytes(),
+            );
+            assert_eq!(core.graphics.pictures.last().unwrap().z, z);
+            s.invalidate();
+            s.paint(&mut core, 1., true);
+            let row = &s.rows[&s.visible[0]];
+            assert_eq!(row.background.is_some(), separate);
+            assert_eq!(row.layout.fills.is_empty(), separate);
+            if let Some(bg) = &row.background {
+                assert_eq!(bg.fills.len(), 1);
+            }
+        }
+        core.feed(b"\x1b[?1049l");
+        s.invalidate();
+        s.paint(&mut core, 1., true);
+        assert!(core.graphics.pictures.is_empty());
+        assert!(s.rows[&s.visible[0]].background.is_none());
+    }
+    #[test]
     fn strike_spans_follow_terminal_columns_and_clear_on_source_reveal() {
         let mut core = Core::new(40, 8);
         core.feed("a\x1b[9m中b\x1b[29mc\x1b[9md\x1b[0me".as_bytes());
         let mut cells = core.term.grid()[Line(0)][Column(0)..Column(7)].to_vec();
-        let row = shape(&core, &cells, 1., None, DEFAULT_FONT);
+        let row = shape(&core, &cells, 1., None, DEFAULT_FONT, false);
         assert_eq!(
             row.layout.decorations(),
             &[
@@ -238,7 +283,7 @@ mod tests {
             c.flags.remove(Flags::STRIKEOUT);
         }
         assert!(
-            shape(&core, &cells, 1., None, DEFAULT_FONT)
+            shape(&core, &cells, 1., None, DEFAULT_FONT, false)
                 .layout
                 .decorations()
                 .is_empty()
@@ -346,7 +391,7 @@ mod tests {
                 ..Cell::default()
             };
             assert_eq!(
-                !shape(&core, &[cell], 1., None, DEFAULT_FONT)
+                !shape(&core, &[cell], 1., None, DEFAULT_FONT, false)
                     .slots
                     .is_empty(),
                 !matches!(c, 'A' | '中')
@@ -546,75 +591,12 @@ impl Surface {
         let cursor = &content.cursor;
         let pos = cursor.point;
         let show = active && offset == 0 && cursor.shape != CursorShape::Hidden && pos.line.0 >= 0;
-        let previous = std::mem::take(&mut self.visible);
-        let mut visible = Vec::with_capacity(core.rows as usize);
-        let mut rows = Vec::with_capacity(core.rows as usize);
-        for y in 0..core.rows {
-            let cells =
-                &data[Line(y as i32 - offset as i32)][Column(0)..Column(core.cols as usize)];
-            let key = cells.as_ptr() as usize;
-            let block = (show && cursor.shape == CursorShape::Block && pos.line.0 == i32::from(y))
-                .then_some(pos.column.0);
-            let y = y as usize;
-            let clean = previous.get(y) == Some(&key) && !changed.get(y).copied().unwrap_or(true);
-            let cached = self.rows.get_refresh(&key).filter(|row| {
-                row.block == block
-                    && row.raw.len() == cells.len()
-                    && (row.revision == self.revision || clean || row.raw == cells)
-                    && row.slots_match(core, cells)
-            });
-            if let Some(row) = cached {
-                row.revision = self.revision;
-                rows.push(row.layout.clone());
-            } else {
-                let reused = if alternate {
-                    self.recent.remove(&fingerprint(cells, block)).filter(|r| {
-                        r.block == block && r.raw == cells && r.slots_match(core, cells)
-                    })
-                } else {
-                    None
-                };
-                let mut row = reused.unwrap_or_else(|| shape(core, cells, scale, block, family));
-                row.revision = self.revision;
-                rows.push(row.layout.clone());
-                if let Some(old) = self.rows.insert(key, row)
-                    && alternate
-                {
-                    self.recent.insert(fingerprint(&old.raw, old.block), old);
-                }
-            }
-            visible.push(key);
-        }
-        // All visible rows have just been touched. Discard only the oldest
-        // surplus instead of releasing several screens on a single wheel tick.
-        while self.rows.len() > core.rows as usize * 4 {
-            self.rows.pop_front();
-        }
-        while self.recent.len() > (core.rows as usize * 3).min(384) {
-            self.recent.pop_front();
-        }
-        self.visible = visible;
         let clip = Rect {
             x: 0.,
             y: 0.,
             width: core.cols as f32 * CW,
             height: core.rows as f32 * CH,
         };
-        let mut panel = el()
-            .size(clip.width * scale, clip.height * scale)
-            .clip_rounded(0.);
-        let mut text = grid(core.cols, CW * scale, CH * scale, rows).absolute(0., 0.);
-        // A TUI can temporarily hide its cursor while repainting. Keep the
-        // input context attached independently of the painted caret, even
-        // while looking at history (committing text returns to the bottom).
-        if active {
-            text = text
-                .grid_caret(
-                    (pos.column.0 as u16).min(core.cols - 1),
-                    (pos.line.0.max(0) as usize + offset).min(core.rows as usize - 1) as u16,
-                )
-                .ime_cursor();
-        }
         let mut layers = Vec::new();
         for im in &core.graphics.pictures {
             let [sx, sy, sw, sh] = im.source_rect();
@@ -658,6 +640,84 @@ impl Surface {
             }
         }
         layers.sort_by_key(|p| p.0);
+        let separate = layers
+            .iter()
+            .any(|(z, _)| (ABOVE_BACKGROUND..0).contains(z));
+        let mut backgrounds = Vec::new();
+        let previous = std::mem::take(&mut self.visible);
+        let mut visible = Vec::with_capacity(core.rows as usize);
+        let mut rows = Vec::with_capacity(core.rows as usize);
+        for y in 0..core.rows {
+            let cells =
+                &data[Line(y as i32 - offset as i32)][Column(0)..Column(core.cols as usize)];
+            let key = cells.as_ptr() as usize;
+            let block = (show && cursor.shape == CursorShape::Block && pos.line.0 == i32::from(y))
+                .then_some(pos.column.0);
+            let y = y as usize;
+            let clean = previous.get(y) == Some(&key) && !changed.get(y).copied().unwrap_or(true);
+            let cached = self.rows.get_refresh(&key).filter(|row| {
+                row.block == block
+                    && row.background.is_some() == separate
+                    && row.raw.len() == cells.len()
+                    && (row.revision == self.revision || clean || row.raw == cells)
+                    && row.slots_match(core, cells)
+            });
+            if let Some(row) = cached {
+                row.revision = self.revision;
+                if let Some(bg) = &row.background {
+                    backgrounds.push(bg.clone());
+                }
+                rows.push(row.layout.clone());
+            } else {
+                let reused = if alternate {
+                    self.recent.remove(&fingerprint(cells, block)).filter(|r| {
+                        r.block == block
+                            && r.background.is_some() == separate
+                            && r.raw == cells
+                            && r.slots_match(core, cells)
+                    })
+                } else {
+                    None
+                };
+                let mut row =
+                    reused.unwrap_or_else(|| shape(core, cells, scale, block, family, separate));
+                row.revision = self.revision;
+                if let Some(bg) = &row.background {
+                    backgrounds.push(bg.clone());
+                }
+                rows.push(row.layout.clone());
+                if let Some(old) = self.rows.insert(key, row)
+                    && alternate
+                {
+                    self.recent.insert(fingerprint(&old.raw, old.block), old);
+                }
+            }
+            visible.push(key);
+        }
+        // All visible rows have just been touched. Discard only the oldest
+        // surplus instead of releasing several screens on a single wheel tick.
+        while self.rows.len() > core.rows as usize * 4 {
+            self.rows.pop_front();
+        }
+        while self.recent.len() > (core.rows as usize * 3).min(384) {
+            self.recent.pop_front();
+        }
+        self.visible = visible;
+        let mut panel = el()
+            .size(clip.width * scale, clip.height * scale)
+            .clip_rounded(0.);
+        let mut text = grid(core.cols, CW * scale, CH * scale, rows).absolute(0., 0.);
+        // A TUI can temporarily hide its cursor while repainting. Keep the
+        // input context attached independently of the painted caret, even
+        // while looking at history (committing text returns to the bottom).
+        if active {
+            text = text
+                .grid_caret(
+                    (pos.column.0 as u16).min(core.cols - 1),
+                    (pos.line.0.max(0) as usize + offset).min(core.rows as usize - 1) as u16,
+                )
+                .ime_cursor();
+        }
         // A block cursor is part of the underlying cell grid. At the first
         // column of a typeset line the preview covers it. Use the six-pixel
         // margin for a visible caret without covering a proportional glyph.
@@ -712,8 +772,15 @@ impl Surface {
             }
         }
         self.vectors.preview_count = 0;
+        let mut fills =
+            separate.then(|| grid(core.cols, CW * scale, CH * scale, backgrounds).absolute(0., 0.));
         let mut glyphs = Some(text);
         for (z, layer) in layers {
+            if z >= ABOVE_BACKGROUND
+                && let Some(bg) = fills.take()
+            {
+                panel = panel.child(bg);
+            }
             if z >= 0
                 && let Some(text) = glyphs.take()
             {

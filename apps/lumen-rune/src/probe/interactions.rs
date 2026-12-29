@@ -119,7 +119,7 @@ impl Probe {
                 };
                 drag(size, xy(x + 14), xy(x + 10));
             }
-            2 if ms > 250 && t.copy_text() == "PROBE" => {
+            2 if ms > 250 && t.copy_text().as_deref() == Some("PROBE") => {
                 let selected = clipboard_request(s);
                 assert_eq!(selected, "PROBE");
                 self.scroll = json!({"selection":selected,"window":size});
@@ -153,6 +153,16 @@ impl Probe {
                 capture(tx, "resize.png");
             }
             8 if d.join("resize.png").exists() => {
+                // T layout, including the post-drag ratios. No diagonal wrap.
+                for (key, id) in [(Key::Left, 1), (Key::Up, 1), (Key::Right, 3), (Key::Up, 2)] {
+                    hotkey(s, tx, key, false, false, true);
+                    assert_eq!(s.id(), Some(id));
+                }
+                for (key, id) in [("j", 3), ("l", 3), ("h", 1)] {
+                    alt(s, tx, key);
+                    assert_eq!(s.id(), Some(id));
+                }
+                self.scroll["directions"] = json!(true);
                 s.close(3);
                 s.close(2);
                 s.active()
@@ -229,9 +239,23 @@ impl Probe {
                 let copied = clipboard_request(s);
                 assert_eq!(copied, "LUMEN_NAV_END");
                 self.scroll["copiedReply"] = json!(copied);
-                let t = s.active().unwrap();
-                t.core.term.selection = None;
-                let rows = anchors(t);
+                // Clear both in-memory caches. Copy again before the next paint
+                // to require recovery from the actual Lcode-issued ticket.
+                s.active().unwrap().clear_probe_vectors();
+                let recovered = clipboard_request(s);
+                assert_eq!(recovered, "LUMEN_NAV_END");
+                self.scroll["recoveredReply"] = json!(recovered);
+                s.active().unwrap().core.term.selection = None;
+                let mixed = clipboard_request(s);
+                for expected in [
+                    r"中文分式 $\frac{a}{b}$ 保留在行内。",
+                    "| LUMEN_ROW | 3.14159 |",
+                    "LUMEN_NAV_END",
+                ] {
+                    assert_eq!(mixed.matches(expected).count(), 1, "{mixed:?}");
+                }
+                self.scroll["mixedCopy"] = json!(true);
+                let rows = anchors(s.active().unwrap());
                 assert!(rows.as_array().unwrap().len() > 3);
                 self.scroll["before"] = rows;
                 capture(tx, "before.png");

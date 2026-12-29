@@ -134,7 +134,7 @@ impl Composition {
 }
 
 pub(super) fn handle(s: &mut State, event: &Ime, tx: &mut Tx) -> bool {
-    if s.scripted_typesetting() {
+    if s.scripted_input() {
         return true;
     }
     if let Some(probe) = s.probe.as_mut() {

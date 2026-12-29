@@ -166,3 +166,30 @@ fn active_tab_always_accessible() {
         }
     }
 }
+
+#[test]
+fn tiling_uses_shared_edges_not_creation_order_or_diagonal_centres() {
+    for ids in [[1, 2, 3], [99, 1, 44], [1, 9, 2]] {
+        let [left, top, bottom] = ids;
+        let mut t = Tab::from(Workspace::new("test".into(), left));
+        t.ws.insert(top, Axis::Vertical);
+        t.ws.insert(bottom, Axis::Horizontal);
+        t.focus(bottom);
+        for (dir, expected) in [
+            ("l", bottom),
+            ("j", bottom),
+            ("h", left),
+            ("k", left),
+            ("j", left),
+            ("l", top),
+            ("k", top),
+            ("l", top),
+            ("j", bottom),
+            ("k", top),
+            ("h", left),
+        ] {
+            t.navigate(dir);
+            assert_eq!(t.ws.focus, Some(expected), "dir {dir}, {ids:?}");
+        }
+    }
+}

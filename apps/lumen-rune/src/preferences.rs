@@ -16,6 +16,7 @@ pub struct Display {
     pub lines: u8,
     pub status: bool,
     pub low_latency: bool,
+    pub restore_layout: bool,
 }
 impl Default for Display {
     fn default() -> Self {
@@ -26,6 +27,7 @@ impl Default for Display {
             lines: 3,
             status: true,
             low_latency: true,
+            restore_layout: false,
         }
     }
 }

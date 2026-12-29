@@ -334,10 +334,23 @@ impl Workspace {
             }));
         }
         let r = rects.iter().find(|(i, _)| *i == id)?.1;
+        let origin = r;
         let (x, y) = (r.x + r.w / 2., r.y + r.h / 2.);
         rects
             .into_iter()
             .filter_map(|(i, r)| {
+                // A tiled neighbour must overlap the perpendicular axis.
+                // Otherwise an offset split could send "left" to the row above.
+                if !floating {
+                    let overlaps = if matches!(direction, "h" | "l") {
+                        r.y < origin.y + origin.h && origin.y < r.y + r.h
+                    } else {
+                        r.x < origin.x + origin.w && origin.x < r.x + r.w
+                    };
+                    if !overlaps {
+                        return None;
+                    }
+                }
                 let (dx, dy) = (r.x + r.w / 2. - x, r.y + r.h / 2. - y);
                 let (along, across) = match direction {
                     "h" => (-dx, dy.abs()),
@@ -345,10 +358,24 @@ impl Workspace {
                     "k" => (-dy, dx.abs()),
                     _ => (dy, dx.abs()),
                 };
-                (i != id && along > 1.).then_some((i, along + across * 2.))
+                if i == id || along <= 0. {
+                    return None;
+                }
+                // Prefer the touching edge, then the closest centre along it.
+                let gap = match direction {
+                    "h" => origin.x - (r.x + r.w),
+                    "l" => r.x - (origin.x + origin.w),
+                    "k" => origin.y - (r.y + r.h),
+                    _ => r.y - (origin.y + origin.h),
+                };
+                if floating {
+                    Some((i, 0., along + across * 2.))
+                } else {
+                    Some((i, gap.round(), across))
+                }
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)))
+            .map(|(id, _, _)| id)
             .or_else(|| {
                 floating
                     .then(|| self.cycle(id, matches!(direction, "h" | "k")))
@@ -420,13 +447,18 @@ pub struct Snapshot {
 }
 impl Snapshot {
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        Self::decode_with_workspace_limit(bytes, MAX_WORKSPACES)
+    }
+    /// Frontends may support more tabs than the original 16-tab client.
+    /// The total number of panes and the input byte limit are unconditional.
+    pub fn decode_with_workspace_limit(bytes: &[u8], tabs: usize) -> Result<Self, String> {
         if bytes.len() > 65536 {
             return Err("Layout exceeds 64 KiB".into());
         }
         let value: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         if value.version != 1
             || value.workspaces.is_empty()
-            || value.workspaces.len() > MAX_WORKSPACES
+            || value.workspaces.len() > tabs.min(MAX_PANES)
             || value.active >= value.workspaces.len()
         {
             return Err("Unsupported or invalid layout".into());

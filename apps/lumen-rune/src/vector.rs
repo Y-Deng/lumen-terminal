@@ -137,17 +137,22 @@ impl Page {
     }
 }
 
-fn reply_data(page: &[u8], source: &str) -> Vec<u8> {
-    if source.len() > MAX_COPY || REPLY_V1.len() + 2 + source.len() + page.len() > LIMIT {
-        return page.to_vec();
+// Lcode keeps its selectable native fallback when composition fails. Never
+// replace it with a vector that cannot carry the complete source.
+fn reply_data(page: &[u8], source: &str) -> Result<Vec<u8>, String> {
+    if source.is_empty()
+        || source.len() > MAX_COPY
+        || REPLY_V1.len() + 2 + source.len() + page.len() > LIMIT
+    {
+        return Err("Reply exceeds lossless vector limits".into());
     }
-    [
+    Ok([
         REPLY_V1,
         &(source.len() as u16).to_le_bytes(),
         source.as_bytes(),
         page,
     ]
-    .concat()
+    .concat())
 }
 fn color(paint: &Paint) -> Result<[u8; 4], String> {
     let Paint::Solid(c) = paint else {
@@ -476,7 +481,7 @@ pub fn reply(root: &Path, line: &[u8]) -> Result<Value, String> {
         "0000000000000000",
         page.width,
         page.height,
-        &reply_data(&page.data, value["source"].as_str().unwrap_or_default()),
+        &reply_data(&page.data, value["source"].as_str().unwrap_or_default())?,
         Some(&name),
     )?;
     response(&page, write)
@@ -639,10 +644,17 @@ mod tests {
             .unwrap();
             let b = p.encode().unwrap();
             let q = Page::decode(&b).unwrap();
-            let reply = reply_data(&b, src);
+            let reply = reply_data(&b, src).unwrap();
             assert_eq!(Page::decode_reply(&reply).unwrap().1, Some(src));
             assert!(Page::decode_reply(&b).unwrap().1.is_none());
-            assert_eq!(reply_data(&b, &"界".repeat(MAX_COPY)), b);
+            assert!(reply_data(&b, &"界".repeat(MAX_COPY)).is_err());
+            assert!(reply_data(&vec![0; LIMIT], src).is_err());
+            let at_limit = "x".repeat(MAX_COPY);
+            let reply = reply_data(&b, &at_limit).unwrap();
+            assert_eq!(
+                Page::decode_reply(&reply).unwrap().1,
+                Some(at_limit.as_str())
+            );
             assert!(Page::decode_reply(b"\0\0LC1\xff\xff").is_err());
             assert!(Page::decode_reply(b"\0\0LC1\x01\0\xff").is_err());
             assert!(q.baseline.is_some_and(|y| y > 0. && y <= q.height as f32));
