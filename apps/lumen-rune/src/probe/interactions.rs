@@ -11,7 +11,7 @@ use windows_sys::Win32::{
     },
 };
 
-fn drag(size: (f32, f32), start: (f32, f32), end: (f32, f32)) {
+pub(super) fn drag(size: (f32, f32), start: (f32, f32), end: (f32, f32)) {
     struct Gesture {
         size: (f32, f32),
         start: (f32, f32),
@@ -218,7 +218,16 @@ impl Probe {
                 t.send(vec![13]);
             }
             15 if ms > 5500 && t.vector_counts().1 > 0 => {
-                t.send(b"KEEP_DRAFT".to_vec());
+                assert!(t.core.presentation.capture_keys);
+                hotkey(s, tx, Key::Command('p'), true, true, false);
+                assert_eq!(s.mode, Mode::Pane);
+                hotkey(s, tx, Key::Escape, false, false, false);
+                hotkey(s, tx, Key::Command('t'), true, false, false);
+                assert_eq!(s.mode, Mode::Tab);
+                hotkey(s, tx, Key::Escape, false, false, false);
+                assert_eq!(s.id(), Some(4));
+                self.scroll["lcodeModes"] = json!(true);
+                s.active().unwrap().send(b"KEEP_DRAFT".to_vec());
             }
             16 if ms > 650 && t.core.plain_text().contains("KEEP_DRAFT") => {
                 use alacritty_terminal::{

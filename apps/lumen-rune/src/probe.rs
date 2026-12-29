@@ -2,6 +2,8 @@
 //! apps/lumen-desktop/src/acceptance/performance.rs. Never run on the user's shell.
 use super::*;
 #[cfg(windows)]
+mod controls;
+#[cfg(windows)]
 mod guards;
 #[cfg(windows)]
 mod interactions;

@@ -6,6 +6,9 @@ impl Probe {
     pub(super) fn guards(&mut self, s: &mut State, tx: &mut Tx, ms: u128, scenario: &str) -> bool {
         let d = s.conf.cwd.clone();
         tx.wake_after(Duration::from_millis(50));
+        if scenario == "controls" {
+            return self.controls(s, tx, ms);
+        }
         if scenario == "startup" || scenario == "manual" {
             if self.stage == 0 {
                 if scenario == "manual" {

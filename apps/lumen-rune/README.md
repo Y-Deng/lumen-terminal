@@ -1,9 +1,12 @@
 # Lumen Rune
 
-## Windows x64 · 0.1.0-alpha.14
+## Windows x64 · 0.1.0-alpha.15
 
 解压整个目录并启动 **Lumen-Rune.exe**。请将新旧版本分别存放，不要单独移动主程序。命令行输入 `nvim "$env:LUMEN_HOME\sample.md"` 即可试用公式和表格预览。完整使用流程见[项目首页](../../README.md)。
 
+- 按 `Ctrl+P` 进入窗格模式，`Ctrl+T` 进入标签模式，`X` 请求关闭对应窗格或标签。按 `Ctrl+G` 开关快捷键透传。[完整键位表](../../README.md#zellij-风格的窗格和标签操作)
+- 用 `Ctrl+H` 后接方向键，可以交换平铺窗格或移动浮窗。`Ctrl+N` 后接方向键或加减键可调整大小。两种模式都支持连按，`Esc` 或 `Enter` 返回。Neovim、Lcode 等全屏程序中使用 `Ctrl+Shift+P/H/N` 进入对应模式。
+- 浮窗支持拖动标题栏移动、四边和四角缩放。进入移动模式后按 `0` 让当前标签的浮窗重新叠放。按 `Ctrl+Shift+S` 可连同浮窗位置一起保存布局。
 - 在 **设置 → 窗口与布局** 手动保存布局，可选下次启动时直接恢复。默认关闭自动恢复。单窗口合计最多 32 个会话和 32 个标签。恢复超限时不结束已有会话。
 - 对于 Lcode 的矢量回复，原文索引与绘制缓存分开保存。复制时可以从当前会话的预览文件找回原文。若有一块找不到，整次复制会取消并显示提示。单块超过 32 KiB 时仍由原 TUI 显示。
 - Kitty 图片按深负层、单元格背景、普通负层、字符和非负层依次绘制。只有出现普通负层图片才需要分开绘制背景与字符。
@@ -76,7 +79,7 @@ Windows 验证覆盖中文消息、终端回显及写入文件。测试环境中
 
 - **外观与交互** 可调整终端缩放（70% 至 250%）、中文字体、强调色、每格滚动行数和状态栏。显示选项自动保存，字体列表使用本机已安装的字体。宽字符使用所选字体，等宽英文仍使用 Consolas。
 - **低延迟** 默认开启，在支持的 Windows 显示设备上请求 Immediate 呈现。若快速滚动时看到画面撕裂，可以关闭它，再重启 Rune。其他显示选项即时生效。
-- **窗口与布局** 可以分屏、切换浮窗、放大单个窗格、保存布局和恢复布局。浮动与平铺互转会保留 Shell 进程，至少要留一个平铺窗格。恢复布局会在新标签中启动新会话，保留当前标签，不恢复命令、工作目录或编辑器状态。最多同时打开 32 个会话，一次可保存 16 个标签的布局。
+- **窗口与布局** 可以分屏、切换浮窗、放大单个窗格、保存布局和恢复布局。浮动与平铺互转会保留 Shell 进程，至少要留一个平铺窗格。恢复布局会在新标签中启动新会话，保留当前标签，不恢复命令、工作目录或编辑器状态。最多同时打开 32 个会话，一次可保存 32 个标签的布局。
 
 Windows 下设置和布局分别保存在 %LOCALAPPDATA%\LumenRune\display.json 和 layout.json。首次运行时可导入旧设置中的缩放与中文字体。恢复默认只改 Rune 的显示设置。
 
@@ -128,7 +131,7 @@ $dest=Join-Path $run 'runtime'
 node platforms/windows/package.mjs $base "$env:CARGO_TARGET_DIR/release/lumen-rune.exe" $dest
 if ($LASTEXITCODE) { throw 'Stage failed' }
 & "$app/test-icon.ps1" -RuneDir $dest -Results "$run/icons"
-# 分别检查关闭保护、最后一个 Shell 退出、手动和启动恢复 32 个隔离会话
+# 检查关闭保护、最后一个 Shell 退出、手动与启动恢复 32 个会话、窗格与浮窗操作、Neovim 收键
 & "$app/test-guards.ps1" -RuneDir $dest -Results "$run/guards"
 & "$app/measure-ime.ps1" -RuneDir $dest -Results "$run/ime"
 node "$app/test-focus.mjs" $dest "$run/focus"
