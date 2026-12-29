@@ -217,6 +217,37 @@ impl Tree {
         }
         a.drag_divider(divider, delta) || b.drag_divider(divider, delta)
     }
+    /// Move the nearest divider on the requested axis. Prefer the requested
+    /// edge of the leaf; at the outside of the workspace move the opposite
+    /// edge in the same direction. Never resize an unrelated split.
+    pub fn shift_edge(&mut self, id: Id, axis: Axis, delta: f32) -> bool {
+        fn shift(t: &mut Tree, id: Id, axis: Axis, delta: f32, prefer: bool) -> bool {
+            let Tree::Split {
+                axis: split,
+                ratio,
+                a,
+                b,
+            } = t
+            else {
+                return false;
+            };
+            let first = a.contains(id);
+            let child = if first { a } else { b };
+            if shift(child, id, axis, delta, prefer) {
+                return true;
+            }
+            if *split == axis && first == prefer {
+                *ratio = (*ratio + delta).clamp(0.15, 0.85);
+                return true;
+            }
+            false
+        }
+        self.contains(id)
+            && delta.is_finite()
+            && delta != 0.
+            && (shift(self, id, axis, delta, delta > 0.)
+                || shift(self, id, axis, delta, delta < 0.))
+    }
     pub fn resize(&mut self, id: Id, delta: f32) -> bool {
         match self {
             Self::Leaf(_) => false,
@@ -241,6 +272,9 @@ impl Tree {
 pub struct Float {
     pub id: Id,
     pub rect: Rect,
+    /// False for legacy layouts and new floats that still follow the automatic cascade.
+    #[serde(default)]
+    pub positioned: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Workspace {
@@ -260,6 +294,7 @@ impl Workspace {
         let offset = (self.floats.len() % 5) as f32 * 0.035;
         self.floats.push(Float {
             id,
+            positioned: false,
             rect: Rect {
                 x: 0.08 + offset,
                 y: 0.08 + offset,
@@ -427,6 +462,7 @@ impl Workspace {
             self.tree = self.tree.take().and_then(|t| t.remove(id));
             self.floats.push(Float {
                 id,
+                positioned: false,
                 rect: Rect {
                     x: 0.15,
                     y: 0.15,
@@ -755,5 +791,31 @@ mod tests {
         assert_eq!(w.neighbor(1, "h"), None);
         w.tree.as_mut().unwrap().swap(1, 2);
         assert_eq!(w.neighbor(1, "h"), Some(2));
+    }
+
+    #[test]
+    fn directional_resize_only_moves_the_requested_split_axis() {
+        let mut tree = Tree::Leaf(1);
+        tree.split(1, 2, Axis::Vertical);
+        tree.split(2, 3, Axis::Horizontal);
+        tree.split(2, 4, Axis::Vertical);
+        assert!(!tree.shift_edge(99, Axis::Horizontal, 0.1));
+        assert!(!tree.shift_edge(1, Axis::Horizontal, 0.1));
+        assert!(!tree.shift_edge(3, Axis::Vertical, f32::NAN));
+        assert!(tree.shift_edge(2, Axis::Vertical, -0.1));
+        assert!(tree.shift_edge(2, Axis::Vertical, 0.1));
+        assert!(tree.shift_edge(4, Axis::Horizontal, -0.05));
+        let mut dividers = vec![];
+        tree.layout(
+            Rect {
+                x: 0.,
+                y: 0.,
+                w: 1000.,
+                h: 1000.,
+            },
+            &mut vec![],
+            &mut |d| dividers.push((d.before, d.after, d.ratio)),
+        );
+        assert_eq!(dividers, [(2, 4, 0.6), (4, 3, 0.45), (1, 2, 0.4)]);
     }
 }

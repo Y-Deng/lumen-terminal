@@ -3,6 +3,7 @@
 use super::*;
 use crate::{preferences::COLORS, surface::BG};
 use lumen_core::layout::Rect;
+use placement::Handle;
 use rune::{
     Color, Cursor, Cx, El, Icon, ScrollSpec, TextStyle, WheelEvent, col, el, icon, row, text,
 };
@@ -93,7 +94,51 @@ pub(super) fn tab_range(w: f32, len: usize, active: usize) -> std::ops::Range<us
     let start = active.saturating_sub(count / 2).min(len - count);
     start..start + count
 }
+fn mode_bar(s: &State, w: f32, h: f32) -> El {
+    let locked = s.mode == Mode::Locked;
+    let (name, hint) = s.mode.hint(
+        s.tabs.get(s.current).is_some_and(|t| t.ws.focused_float()),
+        w > 850.,
+    );
+    let a = if locked { 0xf5c07b } else { accent(s) };
+    let exit = if locked {
+        "Ctrl G  退出"
+    } else {
+        "Esc  返回"
+    };
+    row()
+        .size(w, h)
+        .px(10.)
+        .gap(10.)
+        .items_center()
+        .fill(c(BASE))
+        .child(
+            row()
+                .h(19.)
+                .px(7.)
+                .radius(4.)
+                .items_center()
+                .fill(c(a))
+                .child(label(name, WELL, 11.)),
+        )
+        .child(label(hint, TXT, 11.))
+        .child(spacer())
+        .child(
+            interactive(
+                row()
+                    .px(6.)
+                    .h(20.)
+                    .radius(4.)
+                    .items_center()
+                    .child(label(exit, a, 11.)),
+            )
+            .on_press(|s: &mut State| s.mode = Mode::Normal),
+        )
+}
 fn header(s: &State, w: f32) -> El {
+    if s.mode != Mode::Normal && (s.reading || !s.prefs.display.status) {
+        return mode_bar(s, w, BAR);
+    }
     let a = accent(s);
     let wide = w >= 850.;
     let mut bar = row()
@@ -135,9 +180,6 @@ fn header(s: &State, w: f32) -> El {
     bar = bar
         .child(tool(&PLUS, "", MID).on_press(|s: &mut State| s.spawn(true, Axis::Vertical)))
         .child(spacer());
-    if s.prefix && w > 1000. {
-        bar = bar.child(label("TAB    H  /  L  /  N", a, 11.));
-    }
     bar.child(tool(&SPLIT, names("分屏"), MID).on_press(|s: &mut State| s.split(Axis::Vertical)))
         .child(
             tool(&FLOAT, names("浮窗"), if floating { a } else { MID }).on_press(
@@ -242,6 +284,9 @@ fn pane(s: &State, p: &mut Terminal, r: Rect, focus: bool, border: bool) -> El {
     shell.child(screen.absolute(6., 6.))
 }
 fn status(s: &State, t: &Tab, p: &Terminal, w: f32) -> El {
+    if s.mode != Mode::Normal {
+        return mode_bar(s, w, FOOT);
+    }
     let a = accent(s);
     let mut f = row()
         .size(w, FOOT)
@@ -280,9 +325,32 @@ fn status(s: &State, t: &Tab, p: &Terminal, w: f32) -> El {
     } else if w > 810. {
         f = f.child(divider());
         for (key, desc) in [
-            ("Alt N", "新建"),
-            ("Alt H / J / K / L", "切换"),
+            (
+                if p.alt_screen() {
+                    "Ctrl Shift P"
+                } else {
+                    "Ctrl P"
+                },
+                "窗格",
+            ),
             ("Ctrl T", "标签"),
+            (
+                if p.alt_screen() {
+                    "Ctrl Shift H"
+                } else {
+                    "Ctrl H"
+                },
+                "移动",
+            ),
+            (
+                if p.alt_screen() {
+                    "Ctrl Shift N"
+                } else {
+                    "Ctrl N"
+                },
+                "缩放",
+            ),
+            ("Ctrl G", "透传"),
         ] {
             f = f
                 .child(label(key, MID, 11.))
@@ -307,31 +375,6 @@ fn status(s: &State, t: &Tab, p: &Terminal, w: f32) -> El {
             .on_press(|s: &mut State| s.open(Panel::Display)),
         )
 }
-// Only the exposed rails of covered windows are interactive. Repainting
-// or resizing their PTYs when another card is added would cause reflow.
-fn cascade(w: f32, h: f32, count: usize) -> Vec<Rect> {
-    let (pw, ph) = ((w * 0.78).round(), (h * 0.76).round());
-    let depth = count
-        .saturating_sub(1)
-        .min(4)
-        .min(((h - ph - 12.) / 27.) as usize);
-    let dx = ((w - pw - 12.) / depth.max(1) as f32)
-        .floor()
-        .clamp(0., 28.);
-    let dy = ((h - ph - 12.) / depth.max(1) as f32)
-        .floor()
-        .clamp(0., 32.);
-    let x = ((w - pw - dx * depth as f32) * 0.5).round();
-    let y = ((h - ph - dy * depth as f32) * 0.5).round();
-    (0..count.min(depth + 1))
-        .map(|n| Rect {
-            x: x + n as f32 * dx,
-            y: y + n as f32 * dy,
-            w: pw,
-            h: ph,
-        })
-        .collect()
-}
 fn float_name(p: &Terminal) -> String {
     let title = p.core.title.trim();
     if title.is_empty() {
@@ -344,6 +387,80 @@ fn float_name(p: &Terminal) -> String {
     }
     name
 }
+fn float_handles(mut card: El, id: Id, r: Rect, size: placement::Size, front: bool) -> El {
+    let handle = |name: &str, kind: Handle, cursor: Cursor, x: f32, y: f32, w: f32, h: f32| {
+        el().key(format!("float-{id}-{name}"))
+            .transition(rune::Transition::none())
+            .absolute(x, y)
+            .size(w.max(1.), h.max(1.))
+            .cursor(cursor)
+            .on_drag(move |s: &mut State, d: &mut rune::Drag, tx: &mut Tx| {
+                if s.reading || s.panel != Panel::Closed {
+                    return;
+                }
+                if d.phase == rune::Phase::Down {
+                    s.cancel_prefix();
+                    if s.id() != Some(id) {
+                        s.ime.cancel();
+                        s.mode = Mode::Normal;
+                    }
+                }
+                if let Some(tab) = s.tabs.get_mut(s.current) {
+                    tab.drag_float(id, kind, r, size, d);
+                    tx.instant();
+                }
+            })
+    };
+    let (w, h) = (r.w, r.h);
+    // Separate the move region from the collapse button and the text grid.
+    card = card.child(handle(
+        "title",
+        Handle::Title,
+        Cursor::Grab,
+        5.,
+        5.,
+        w - if front { 88. } else { 10. },
+        27.,
+    ));
+    for (name, x, y) in [
+        ("w", -1, 0),
+        ("e", 1, 0),
+        ("n", 0, -1),
+        ("s", 0, 1),
+        ("nw", -1, -1),
+        ("se", 1, 1),
+        ("ne", 1, -1),
+        ("sw", -1, 1),
+    ] {
+        let cursor = match (x, y) {
+            (0, _) => Cursor::ResizeNs,
+            (_, 0) => Cursor::ResizeEw,
+            _ if x == y => Cursor::ResizeNwse,
+            _ => Cursor::ResizeNesw,
+        };
+        let pad = if x * y == 0 { 5. } else { 10. };
+        let (left, width) = match x {
+            -1 => (0., pad),
+            1 => (w - pad, pad),
+            _ => (10., w - 20.),
+        };
+        let (top, height) = match y {
+            -1 => (0., pad),
+            1 => (h - pad, pad),
+            _ => (10., h - 20.),
+        };
+        card = card.child(handle(
+            name,
+            Handle::Edge(x, y),
+            cursor,
+            left,
+            top,
+            width,
+            height,
+        ));
+    }
+    card
+}
 fn float_stack(
     s: &State,
     t: &Tab,
@@ -353,7 +470,8 @@ fn float_stack(
     h: f32,
 ) -> El {
     let count = t.ws.floats.len();
-    let cards = cascade(w, h, count);
+    let cards = placement::cards(t, (w, h));
+    let free = t.ws.floats.iter().any(|f| f.positioned);
     let hidden = count - cards.len();
     body = body.child(
         el().key("float-scrim")
@@ -366,14 +484,22 @@ fn float_stack(
                 s.toggle()
             }),
     );
-    for (index, (f, r)) in t.ws.floats[hidden..].iter().zip(&cards).enumerate() {
-        let id = f.id;
+    for (index, &(id, r)) in cards.iter().enumerate() {
+        // Completely hidden cards don't need a terminal surface or hit targets.
+        if cards[index + 1..].iter().any(|(_, above)| {
+            above.x <= r.x
+                && above.y <= r.y
+                && above.x + above.w >= r.x + r.w
+                && above.y + above.h >= r.y + r.h
+        }) {
+            continue;
+        }
         let Some(p) = panes.get_mut(&id) else {
             continue;
         };
         let front = t.ws.focus == Some(id);
         let accent = if front { accent(s) } else { MID };
-        let title = if r.w < 520. {
+        let title = if r.w < 680. {
             "终端".into()
         } else {
             float_name(p)
@@ -390,22 +516,22 @@ fn float_stack(
             .child(label(title, if front { TXT } else { MID }, 12.))
             .child(spacer());
         if front {
-            if count > 1 && r.w >= 550. {
+            if count > 1 && r.w >= 680. {
                 header = header
                     .child(label(format!("{count} 个浮窗"), MID, 11.))
                     .child(label("Alt H K   /   J L", MUTED, 11.))
                     .child(divider());
             }
-            header =
-                header
-                    .child(label("Alt F", MUTED, 11.))
-                    .child(
-                        tool(&DOWN, "收起", TXT).on_press(|s: &mut State, tx: &mut Tx| {
-                            tx.instant();
-                            s.toggle()
-                        }),
-                    );
-        } else if index == 0 && hidden > 0 {
+            if r.w > 380. {
+                header = header.child(label("Alt F", MUTED, 11.));
+            }
+            header = header.child(tool(&DOWN, "收起", TXT).on_press(
+                |s: &mut State, tx: &mut Tx| {
+                    tx.instant();
+                    s.toggle()
+                },
+            ));
+        } else if index == 0 && hidden > 0 && r.w >= 420. {
             header = header.child(label(format!("另有 {hidden} 个浮窗"), MID, 11.));
         }
         let mut card = col()
@@ -423,7 +549,7 @@ fn float_stack(
                 0x1a222c
             }))
             .child(header);
-        if front {
+        if front || free {
             card = card.child(pane(
                 s,
                 p,
@@ -433,7 +559,7 @@ fn float_stack(
                     w: r.w - 2.,
                     h: r.h - 33.,
                 },
-                true,
+                front,
                 false,
             ));
         } else {
@@ -444,6 +570,9 @@ fn float_stack(
                     tx.instant();
                     s.focus(id)
                 });
+        }
+        if s.panel == Panel::Closed {
+            card = float_handles(card, id, r, (w, h), front);
         }
         body = body.child(card);
     }
@@ -456,6 +585,9 @@ fn terminal(s: &State, w: f32, h: f32) -> El {
     };
     let foot = if s.prefs.display.status { FOOT } else { 0. };
     let h = (h - foot).max(1.);
+    if w > 0. && h > 1. {
+        s.body_size.set((w, h));
+    }
     let full = Rect { x: 0., y: 0., w, h };
     let mut rects = Vec::new();
     let mut dividers = Vec::new();
@@ -536,7 +668,12 @@ fn terminal(s: &State, w: f32, h: f32) -> El {
                 p.core.presentation.capture_keys,
                 s.editor_returns.contains_key(&p.id),
             ),
-            (s.note.clone(), s.prefs.error.clone()),
+            (
+                s.mode,
+                p.alt_screen(),
+                s.note.clone(),
+                s.prefs.error.clone(),
+            ),
         );
         content = content.child(rune::memo("status", key, || status(s, t, p, w)));
     }
@@ -553,7 +690,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         w.to_bits(),
         s.tabs.iter().map(|t| t.tile).collect::<Vec<_>>(),
         s.current,
-        s.prefix,
+        (s.mode, s.prefs.display.status),
         s.reading,
         s.tabs.get(s.current).is_some_and(|t| t.ws.focused_float()),
         accent(s),
@@ -791,13 +928,7 @@ fn display(s: &State) -> El {
 fn settings(s: &State, w: f32, h: f32) -> El {
     let a = accent(s);
     let width = (w - 32.).min(548.);
-    let height = (h - 32.).min(
-        if matches!(s.panel, Panel::Close(_) | Panel::Quit | Panel::CopyFailed) {
-            198.
-        } else {
-            544.
-        },
-    );
+    let height = (h - 32.).min(if s.panel.modal() { 198. } else { 544. });
     let mut card = col()
         .key("panel")
         .absolute(((w - width) * 0.5).floor(), ((h - height) * 0.45).floor())
@@ -818,12 +949,19 @@ fn settings(s: &State, w: f32, h: f32) -> El {
             .child(spacer())
             .child(button("知道了").on_press(State::dismiss));
     }
-    if matches!(s.panel, Panel::Quit | Panel::Close(_)) {
+    if s.panel.confirmation() {
         let (title, action) = if s.panel == Panel::Quit {
             (
                 format!("退出 Lumen 并关闭全部 {} 个会话？", s.panes.borrow().len()),
                 "退出 Lumen",
             )
+        } else if let Panel::CloseTab(id) = s.panel {
+            let count = s
+                .tabs
+                .iter()
+                .find(|t| t.ws.ids().contains(&id))
+                .map_or(0, |t| t.ws.ids().len());
+            (format!("关闭整个标签及其中的 {count} 个会话？"), "关闭标签")
         } else {
             ("关闭当前窗格？".to_owned(), "关闭窗格")
         };
@@ -956,7 +1094,7 @@ fn settings(s: &State, w: f32, h: f32) -> El {
             .child(action(
                 &TERM,
                 "浮动与平铺互转",
-                "保留进程",
+                "Ctrl P → E",
                 State::move_layer,
             ))
             .child(action(
@@ -973,7 +1111,7 @@ fn settings(s: &State, w: f32, h: f32) -> El {
             .child(action(
                 &SAVE,
                 "保存当前布局",
-                "仅记录位置",
+                "Ctrl Shift S",
                 State::save_layout,
             ))
             .child(action(
@@ -989,7 +1127,13 @@ fn settings(s: &State, w: f32, h: f32) -> El {
                     s.prefs.save();
                 }),
             ))
-            .child(action(&X, "关闭当前窗格", "需确认", |s| {
+            .child(action(&STACK, "恢复浮窗叠放", "Ctrl H → 0", |s| {
+                if let Some(t) = s.tabs.get_mut(s.current) {
+                    t.restack();
+                }
+                s.select(s.current);
+            }))
+            .child(action(&X, "关闭当前窗格", "Ctrl P → X", |s| {
                 if let Some(id) = s.id() {
                     s.open(Panel::Close(id));
                 }
@@ -1047,28 +1191,4 @@ fn settings(s: &State, w: f32, h: f32) -> El {
         )
         .child(line())
         .child(bottom)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn stack_keeps_term_size_and_exposes_each_clickable_title() {
-        for (w, h) in [(480., 256.), (720., 338.), (1440., 856.), (2560., 1376.)] {
-            let first = cascade(w, h, 1)[0];
-            for n in 1..=32 {
-                let stack = cascade(w, h, n);
-                assert!(!stack.is_empty() && stack.len() <= 5);
-                for r in &stack {
-                    assert_eq!((r.w, r.h), (first.w, first.h));
-                    assert!(r.x >= 0. && r.y >= 0. && r.x + r.w <= w && r.y + r.h <= h);
-                }
-                assert!(
-                    stack
-                        .windows(2)
-                        .all(|p| p[0].x < p[1].x && p[0].y + 27. <= p[1].y)
-                );
-            }
-        }
-    }
 }

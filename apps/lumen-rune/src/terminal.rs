@@ -253,6 +253,10 @@ impl Terminal {
         let rows = (h / (scale * CH)).floor().clamp(2., 240.) as u16;
         if (cols, rows) != (self.core.cols, self.core.rows) {
             self.core.term.selection = None;
+            #[cfg(windows)]
+            if cols > self.core.cols {
+                preserve_prompt_anchor(&mut self.core);
+            }
             self.core.resize(cols, rows);
             self.invalidate();
             if let Some(s) = &self.session {
@@ -306,8 +310,10 @@ impl Terminal {
             });
             return true;
         }
-        let m = *self.core.term.mode();
-        if let Some(bytes) = encode(e, m) {
+        self.forward_key(e)
+    }
+    pub fn forward_key(&mut self, e: &KeyEvent) -> bool {
+        if let Some(bytes) = encode(e, *self.core.term.mode()) {
             self.send(bytes);
             true
         } else {
@@ -315,6 +321,55 @@ impl Terminal {
         }
     }
 }
+// Windows PowerShell's inbox PSReadLine 2.0 can continue painting at the
+// original prompt column after a narrow split becomes a wide float. Preserve
+// only the last physical break of a wrapped, idle default drive prompt.
+// Do not inject keystrokes, touch shell settings, or change TUI reflow.
+#[cfg(windows)]
+fn preserve_prompt_anchor(core: &mut Core) {
+    use alacritty_terminal::{
+        index::{Column, Line},
+        term::cell::Flags,
+    };
+    if core.term.mode().contains(TermMode::ALT_SCREEN)
+        || core.presentation.capture_keys
+        || core.cols < 6
+    {
+        return;
+    }
+    let grid = core.term.grid_mut();
+    let pt = grid.cursor.point;
+    let y = pt.line.0;
+    let x = pt.column.0;
+    let last = Column(core.cols as usize - 1);
+    if y < 1
+        || x == 0
+        || grid.cursor.input_needs_wrap
+        || !grid[Line(y - 1)][last].flags.contains(Flags::WRAPLINE)
+    {
+        return;
+    }
+    let mut start = y - 1;
+    while start > 0 && grid[Line(start - 1)][last].flags.contains(Flags::WRAPLINE) {
+        start -= 1;
+    }
+    let at = |i| grid[Line(start)][Column(i)].c;
+    if (at(0), at(1), at(2), at(4), at(5)) != ('P', 'S', ' ', ':', '\\')
+        || !at(3).is_ascii_alphabetic()
+    {
+        return;
+    }
+    let line = &grid[pt.line];
+    let end = if x == 1 {
+        grid[Line(y - 1)][last].c
+    } else {
+        line[Column(x - 2)].c
+    };
+    if end == '>' && (x - 1..core.cols as usize).all(|i| line[Column(i)].c == ' ') {
+        grid[Line(y - 1)][last].flags.remove(Flags::WRAPLINE);
+    }
+}
+
 #[derive(Default)]
 struct Wheel {
     remainder: f32,
@@ -503,6 +558,37 @@ mod tests {
         };
         assert_eq!(encode(&ev, TermMode::ALT_SCREEN).unwrap(), b"\x1b[13;2u");
         assert_eq!(encode(&ev, TermMode::empty()).unwrap(), b"\r");
+    }
+    #[test]
+    #[cfg(windows)]
+    fn expanding_a_wrapped_windows_prompt_keeps_input_out_of_the_path() {
+        for (text, alt, preserve) in [
+            ("PS C:\\long\\subdir> ", false, true),
+            ("PS C:\\long\\subdir> ", true, false),
+            ("PS C:\\long\\subdir> cmd", false, false),
+            ("arbitrary text > ", false, false),
+            ("PS no-drive-here> ", false, false),
+        ] {
+            let mut c = Core::new(14, 8);
+            if alt {
+                c.feed(b"\x1b[?1049h");
+            }
+            c.feed(text.as_bytes());
+            let original = c.term.grid().cursor.point;
+            let snapshot = c.plain_text();
+            preserve_prompt_anchor(&mut c);
+            if !preserve {
+                assert_eq!(snapshot, c.plain_text());
+            }
+            c.resize(60, 8);
+            if preserve {
+                assert_eq!(c.term.grid().cursor.point.column, original.column);
+                c.feed(format!("\x1b[2;{}Hdir", original.column.0 + 1).as_bytes());
+                assert!(c.plain_text().contains("> dir"));
+            } else if !alt {
+                assert!(c.plain_text().contains(text.trim()));
+            }
+        }
     }
     #[test]
     fn preserves_editor_keys() {

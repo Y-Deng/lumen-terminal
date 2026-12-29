@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$RuneDir,
     [Parameter(Mandatory)][string]$Results,
     [string]$RuntimeDir,
-    [ValidateSet('window','exit','manual','startup')][string[]]$Scenarios=@('window','exit','manual','startup')
+    [ValidateSet('window','exit','manual','startup','controls')][string[]]$Scenarios=@('window','exit','manual','startup','controls')
 )
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath "$RuneDir/Lumen-Rune.exe").Path
@@ -86,6 +86,14 @@ foreach ($case in $Scenarios) {
             $report.whitePixels = @(Test-LumenPlanes $dir)
             $report.closeRequests=$request-1
             $report.window=Get-Content -LiteralPath "$dir/protected.txt"
+        } elseif ($case -eq 'controls') {
+            foreach ($file in 'controlled.json','move.png','resized.png','locked.png','tab.png','mode.png') {
+                if (!(Test-Path -LiteralPath "$dir/$file")) { throw "Missing $file" }
+            }
+            $report.controls=Get-Content -Raw -LiteralPath "$dir/controlled.json" | ConvertFrom-Json
+            if (!$report.controls.restored -or !$report.controls.stablePid -or $report.controls.keys.Count -lt 6) {
+                throw 'Incomplete controls probe'
+            }
         } elseif ($case -eq 'exit') {
             if ((Get-Content -LiteralPath "$dir/last.txt") -ne 'LAST' -or $request -ne 1) { throw 'Shell exit interrupted' }
             $report.lastShellExited = $true

@@ -145,7 +145,7 @@ pub(super) fn handle(s: &mut State, event: &Ime, tx: &mut Tx) -> bool {
         && let Some(t) = s.active()
     {
         t.send(bytes);
-        s.prefix = false;
+        s.cancel_prefix();
     }
     if matches!(event, Ime::Select(_)) {
         return false;

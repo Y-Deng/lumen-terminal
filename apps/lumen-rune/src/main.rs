@@ -3,6 +3,7 @@ mod ime;
 mod layout;
 mod navigation;
 mod paths;
+mod placement;
 mod pointer;
 mod preferences;
 #[cfg_attr(target_os = "macos", path = "macos_probe.rs")]
@@ -10,6 +11,7 @@ mod probe;
 #[cfg(test)]
 mod properties;
 mod reader;
+mod shortcuts;
 mod surface;
 mod terminal;
 mod ui;
@@ -19,6 +21,7 @@ use lumen_core::layout::{Axis, Id, MAX_PANES, Workspace};
 use preferences::Preferences;
 use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
 use rune_kit::math;
+use shortcuts::Mode;
 use std::{cell::RefCell, collections::BTreeMap, path::PathBuf};
 use terminal::Terminal;
 
@@ -174,8 +177,17 @@ enum Panel {
     Layout,
     Fonts,
     Close(Id),
+    CloseTab(Id),
     Quit,
     CopyFailed,
+}
+impl Panel {
+    fn confirmation(self) -> bool {
+        matches!(self, Self::Quit | Self::Close(_) | Self::CloseTab(_))
+    }
+    fn modal(self) -> bool {
+        self.confirmation() || self == Self::CopyFailed
+    }
 }
 struct State {
     conf: Config,
@@ -190,7 +202,8 @@ struct State {
     note: Option<String>,
     probe: Option<probe::Probe>,
     draws: std::cell::Cell<u64>,
-    prefix: bool,
+    mode: Mode,
+    body_size: std::cell::Cell<placement::Size>,
     ime: ime::Composition,
     reading: bool,
     reader: reader::Reader,
@@ -231,7 +244,8 @@ impl State {
             editor_returns: BTreeMap::new(),
             current: 0,
             serial: 0,
-            prefix: false,
+            mode: Mode::Normal,
+            body_size: std::cell::Cell::new((0., 0.)),
             ime: ime::Composition::default(),
             math: math::Client::default(),
             math_version: 0,
@@ -289,7 +303,7 @@ impl State {
             self.current = i;
         }
         self.stop_reading();
-        self.prefix = false;
+        self.mode = Mode::Normal;
         self.panel = Panel::Closed;
         self.note = None;
     }
@@ -335,6 +349,7 @@ impl State {
             && let Some(t) = self.tabs.get_mut(self.current)
         {
             if t.ws.focus != Some(id) {
+                self.mode = Mode::Normal;
                 self.ime.cancel();
             }
             t.focus(id);
@@ -342,13 +357,14 @@ impl State {
     }
     fn close(&mut self, id: Id) {
         if self.id() == Some(id) {
+            self.mode = Mode::Normal;
             self.ime.cancel();
             self.stop_reading();
         }
         self.panes.get_mut().remove(&id);
         self.editor_returns
             .retain(|&editor, jump| editor != id && jump.origin != id);
-        if self.panel == Panel::Close(id) {
+        if self.panel == Panel::Close(id) || self.panel == Panel::CloseTab(id) {
             self.panel = Panel::Closed;
         }
         if let Some(i) = self.tabs.iter().position(|t| t.ws.ids().contains(&id)) {
@@ -359,7 +375,6 @@ impl State {
                     self.current -= 1
                 }
                 self.current = self.current.min(self.tabs.len().saturating_sub(1));
-                self.prefix = false;
             }
         }
     }
@@ -380,14 +395,26 @@ impl State {
         match self.panel {
             Panel::Quit => tx.quit(),
             Panel::Close(id) => self.close(id),
+            Panel::CloseTab(anchor) => {
+                // Tab indices can change while the dialog is open (another
+                // shell might exit). Never close the replacement at that index.
+                if let Some(t) = self.tabs.iter().find(|t| t.ws.ids().contains(&anchor)) {
+                    for id in t.ws.ids() {
+                        self.close(id);
+                    }
+                }
+            }
             _ => {}
         }
         self.open(Panel::Closed);
+        if self.panes.get_mut().is_empty() {
+            tx.quit();
+        }
     }
     fn open(&mut self, panel: Panel) {
         self.ime.cancel();
         self.panel = panel;
-        self.prefix = false;
+        self.mode = Mode::Normal;
         self.note = None;
         if matches!(panel, Panel::Display | Panel::Fonts)
             && let Some(w) = &self.wake
@@ -411,7 +438,7 @@ impl State {
         if let Some(id) = self.id()
             && let Some(t) = self.panes.get_mut().get(&id)
         {
-            self.prefix = false;
+            self.mode = Mode::Normal;
             self.ime.cancel();
             self.reader.open(t, self.wake.clone().unwrap());
             self.reading = true;
@@ -454,7 +481,13 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let budget = std::time::Duration::from_micros(3000 / panes.len().max(1) as u64);
     for (&id, p) in panes.iter_mut() {
         let visible = active == Some(id)
-            || tab.is_some_and(|t| !t.zoom && t.ws.tree.as_ref().is_some_and(|w| w.contains(id)));
+            || tab.is_some_and(|t| {
+                !t.zoom
+                    && (t.ws.tree.as_ref().is_some_and(|w| w.contains(id))
+                        || (t.ws.show_floats
+                            && t.ws.floats.iter().any(|f| f.positioned)
+                            && t.ws.floats.iter().any(|f| f.id == id)))
+            });
         let dirty = p.poll(tx, budget);
         changed |= visible && dirty && !s.reading;
         if !p.alive() {
@@ -514,13 +547,29 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     // No PTY input, panel changes or tab shortcuts through a confirmation.
-    if matches!(s.panel, Panel::Quit | Panel::Close(_) | Panel::CopyFailed) {
+    if s.panel.modal() {
         match e.key {
             Key::Escape => s.dismiss(tx),
             Key::Enter if !ctrl && !e.mods.alt && !e.mods.shift => s.accept(tx),
             _ => {}
         }
         return true;
+    }
+    if s.panel == Panel::Closed && !s.reading {
+        if ctrl && !e.mods.alt && !e.mods.shift && ch == 'g' {
+            s.set_mode(Mode::Locked);
+            return true;
+        }
+        if s.mode == Mode::Locked {
+            if let Some(p) = s.active() {
+                let handled = p.forward_key(e);
+                if handled && p.frame_current() {
+                    tx.live_only();
+                }
+                return handled;
+            }
+            return false;
+        }
     }
     if ctrl && !e.mods.alt && ch == ',' {
         s.open(if s.panel == Panel::Closed {
@@ -557,29 +606,13 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         (Key::Down, _) | (_, 'j') => Some("j"),
         _ => None,
     };
-    if e.mods.alt && !ctrl && direction.is_some() {
-        s.prefix = false;
-    }
-    if s.prefix {
-        s.prefix = false;
-        match (&e.key, ch) {
-            (_, 'n') => s.spawn(true, Axis::Vertical),
-            (Key::Left, _) | (_, 'h') => s.change(-1),
-            (Key::Right, _) | (_, 'l') => s.change(1),
-            (Key::Escape, _) => {}
-            _ => {
-                if let Some(t) = s.active() {
-                    t.send(vec![20]);
-                    return t.key(e);
-                }
-            }
-        }
+    if s.handle_mode(e, ch, direction, tx) {
         return true;
     }
     if ctrl && !e.mods.alt {
         match ch {
-            't' if !e.mods.shift => s.prefix = true,
-            't' => s.spawn(true, Axis::Vertical),
+            't' if e.mods.shift => s.spawn(true, Axis::Vertical),
+            's' if e.mods.shift && !s.reading => s.save_layout(),
             'm' if e.mods.shift => s.toggle_reading(),
             '+' | '=' => s.zoom(1),
             '-' => s.zoom(-1),
@@ -588,6 +621,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
                 let id = s.active().map(|p| p.id);
                 tx.read_clipboard(move |s: &mut State, c, _| {
                     if !s.reading
+                        && s.mode == Mode::Normal
                         && s.panel == Panel::Closed
                         && let Some(t) = s.active()
                         && Some(t.id) == id
@@ -625,14 +659,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
                 let Some(dir) = direction else {
                     return !s.reading && s.active().is_some_and(|p| p.key(e));
                 };
-                s.stop_reading();
-                if let Some(t) = s.tabs.get_mut(s.current) {
-                    let old = t.ws.focus;
-                    t.navigate(dir);
-                    if old != t.ws.focus {
-                        s.ime.cancel();
-                    }
-                }
+                s.navigate(dir);
             }
         }
         return true;
@@ -710,6 +737,7 @@ fn main() {
         .on_focus(|s, focused, _| {
             if !focused {
                 s.ime.cancel();
+                s.cancel_prefix();
             }
         })
         .keyboard_dispatch(rune::KeyboardDispatch::Immediate)
