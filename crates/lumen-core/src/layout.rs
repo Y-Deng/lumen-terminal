@@ -14,6 +14,41 @@ pub enum Axis {
     Horizontal,
     Vertical,
 }
+/// A boundary between consecutive leaves in layout order. The pair remains
+/// stable while either side resizes, even for identical nested split axes.
+#[derive(Clone, Copy, Debug)]
+pub struct Divider {
+    pub before: Id,
+    pub after: Id,
+    pub axis: Axis,
+    pub parent: Rect,
+    pub ratio: f32,
+}
+impl Divider {
+    pub fn extent(self) -> f32 {
+        match self.axis {
+            Axis::Vertical => self.parent.w,
+            Axis::Horizontal => self.parent.h,
+        }
+    }
+
+    pub fn hit_rect(self, width: f32) -> Rect {
+        let offset = self.extent() * self.ratio - width / 2.;
+        let r = self.parent;
+        match self.axis {
+            Axis::Vertical => Rect {
+                x: r.x + offset,
+                w: width,
+                ..r
+            },
+            Axis::Horizontal => Rect {
+                y: r.y + offset,
+                h: width,
+                ..r
+            },
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Tree {
     Leaf(Id),
@@ -104,6 +139,10 @@ impl Tree {
         }
     }
     pub fn rects(&self, r: Rect, out: &mut Vec<(Id, Rect)>) {
+        self.layout(r, out, &mut |_| {});
+    }
+
+    pub fn layout(&self, r: Rect, out: &mut Vec<(Id, Rect)>, divider: &mut impl FnMut(Divider)) {
         match self {
             Self::Leaf(id) => out.push((*id, r)),
             Self::Split { axis, ratio, a, b } => {
@@ -141,10 +180,42 @@ impl Tree {
                         },
                     ),
                 };
-                a.rects(ra, out);
-                b.rects(rb, out);
+                a.layout(ra, out, divider);
+                let mid = out.len();
+                b.layout(rb, out, divider);
+                divider(Divider {
+                    before: out[mid - 1].0,
+                    after: out[mid].0,
+                    axis: *axis,
+                    parent: r,
+                    ratio: k,
+                });
             }
         }
+    }
+    /// Use total displacement from pointer-down. Repeated moves at a clamped
+    /// edge, direction reversals and a cancelled drag must not accumulate drift.
+    pub fn drag_divider(&mut self, divider: Divider, delta: f32) -> bool {
+        let Self::Split { axis, ratio, a, b } = self else {
+            return false;
+        };
+        if !delta.is_finite()
+            || !divider.ratio.is_finite()
+            || !divider.extent().is_finite()
+            || divider.extent() <= 0.
+        {
+            return false;
+        }
+        if a.contains(divider.before) && b.contains(divider.after) {
+            if *axis != divider.axis {
+                return false;
+            }
+            let next = (divider.ratio + delta / divider.extent()).clamp(0.15, 0.85);
+            let changed = *ratio != next;
+            *ratio = next;
+            return changed;
+        }
+        a.drag_divider(divider, delta) || b.drag_divider(divider, delta)
     }
     pub fn resize(&mut self, id: Id, delta: f32) -> bool {
         match self {
@@ -600,6 +671,49 @@ mod tests {
         s.workspaces[0].toggle_float(1);
         s.workspaces[0].floats[0].rect.w = -1.;
         assert!(Snapshot::decode(&serde_json::to_vec(&s).unwrap()).is_err());
+    }
+    #[test]
+    fn nested_drags_use_the_parent_extent_without_cumulative_roundoff() {
+        let mut tree = Tree::Leaf(1);
+        tree.split(1, 2, Axis::Vertical);
+        tree.split(1, 3, Axis::Vertical);
+        tree.split(2, 4, Axis::Horizontal);
+        let layout = |tree: &Tree| {
+            let mut dividers = Vec::new();
+            tree.layout(
+                Rect {
+                    x: 5.,
+                    y: 10.,
+                    w: 1000.,
+                    h: 500.,
+                },
+                &mut Vec::new(),
+                &mut |d| dividers.push(d),
+            );
+            dividers
+        };
+        let d = layout(&tree);
+        assert_eq!(d.len(), 3);
+        assert_eq!((d[2].before, d[2].after), (3, 2));
+        assert_eq!(d[2].hit_rect(8.).x, 501.);
+        assert_eq!(d[1].hit_rect(8.).y, 256.);
+        assert_eq!(d[0].extent(), 498.);
+        for i in -100..=100 {
+            let delta = i as f32 * 5.;
+            tree.drag_divider(d[0], delta);
+            assert!(!tree.drag_divider(d[0], delta));
+            let now = layout(&tree);
+            assert_eq!(now[0].ratio, (0.5 + delta / 498.).clamp(0.15, 0.85));
+            assert_eq!((now[1].ratio, now[2].ratio), (0.5, 0.5));
+            assert!(tree.valid(0));
+        }
+        assert!(tree.drag_divider(d[0], 0.));
+        assert!(tree.drag_divider(d[1], -50.));
+        let saved: Tree = serde_json::from_slice(&serde_json::to_vec(&tree).unwrap()).unwrap();
+        assert_eq!(layout(&saved)[1].ratio, 0.4);
+        assert!(!tree.drag_divider(d[1], f32::NAN));
+        let mut reduced = tree.remove(2).unwrap();
+        assert!(!reduced.drag_divider(d[1], 30.));
     }
     #[test]
     fn directional_focus_and_move_preserve_ids() {

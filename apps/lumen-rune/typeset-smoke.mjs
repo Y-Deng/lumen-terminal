@@ -5,9 +5,11 @@ import {resolve,join} from 'node:path';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 const focus=process.argv.includes('--focus');
+const tabs=process.argv.includes('--interactions-tabs');
+const interactions=tabs || process.argv.includes('--interactions');
 const pdf=process.argv.includes('--pdf');
 const editorOnly=pdf || focus || process.argv.includes('--editor-only');
-const [runtime,evidence,host]=process.argv.slice(2).filter(p=>!['--editor-only','--focus','--pdf'].includes(p)).map(p=>resolve(p));
+const [runtime,evidence,host]=process.argv.slice(2).filter(p=>!['--editor-only','--focus','--pdf','--interactions','--interactions-tabs'].includes(p)).map(p=>resolve(p));
 if(!evidence)throw Error('Pass runtime directory, new results directory and optional test host');
 const exe=join(host??runtime,"Lumen-Rune.exe");
 await mkdir(evidence);
@@ -97,6 +99,16 @@ $$
 | 积分 | $\frac{1}{3}$ | 0.333 |
 
 正文结束。`);
+const source='First line\nSecond line\nABCDSELECTION_BODY\nLast line\n';
+if(interactions){
+  if(editorOnly || process.platform!=='win32')throw Error('Run --interactions by itself on Windows');
+  await mkdir(join(evidence,'edit'));
+  await mkdir(join(evidence,'chat'));
+  await writeFile(join(evidence,'.lumen-root'),'');
+  await writeFile(join(evidence,'edit/report.md'),source);
+  const lines=Array.from({length:30},(_,i)=>'LUMEN_NAV_'+String(i).padStart(2,'0'));
+  await writeFile(reply,lines.join('\n\n')+'\n\nLUMEN_NAV_TARGET `edit/report.md:3:5`\n\nLUMEN_NAV_END\n');
+}
 const provider=editorOnly ? null : spawn(process.execPath,[fileURLToPath(new URL('../../tests/opencode/provider.mjs',import.meta.url)),'0',join(service,'provider.jsonl'),reply],{windowsHide:true,stdio:['ignore','pipe','pipe']});
 let app,visibility;
 try {
@@ -115,7 +127,9 @@ try {
   else delete env.LUMEN_RUNE_EDITOR_ONLY;
   for(const key of ['OPENCODE_CONFIG','OPENCODE_CONFIG_DIR','OPENCODE_CONFIG_CONTENT','OPENCODE_DB','OPENCODE_TUI_CHANNEL','OPENCODE_PASSWORD','OPENCODE_SERVER_PASSWORD','LUMEN_FIXTURE_KEY'])delete env[key];
   Object.assign(env,{LUMEN_RUNE_TYPESET_PROBE:'1',OPENCODE_TEST_HOME:service,OPENCODE_DISABLE_AUTOUPDATE:'1',OPENCODE_DISABLE_DEFAULT_PLUGINS:'1'});
-  if(host)env.LUMEN_RUNE_LEGACY_PROBE="1";
+  if(interactions)env.LUMEN_RUNE_INTERACTIONS=tabs?'tabs':'float';
+  else delete env.LUMEN_RUNE_INTERACTIONS;
+  if(host && !interactions)env.LUMEN_RUNE_LEGACY_PROBE="1";
   const original=(await readFile(reply)).toString();
   app=spawn(exe,['--runtime-dir',runtime,'--test-session','--cwd',evidence,'--probe'],{cwd:evidence,stdio:['ignore','inherit','inherit'],env});
   // Keep the same test surface drawable when a static scene has no damage.
@@ -134,35 +148,45 @@ try {
   if((await readFile(reply)).toString()!==original)throw Error('Source changed');
   if(await readFile(join(evidence,'fixture.tex'),'utf8')!==tex)throw Error('TeX source changed');
   console.log(await readFile(join(evidence,'returned.txt'),'utf8'));
-  if(pdf){
-    const pages=await Promise.all([1,2].map(n=>readFile(join(evidence,'pdf-'+n+'.png'))));
-    if(pages.some(p=>p.length<8 || p.toString('ascii',1,4)!=='PNG') || pages[0].equals(pages[1]))
-      throw Error('Missing or identical PDF page captures');
-    console.log('PDF pages 1 and 2 captured with viewer overlays, PageDown and clean exit');
-  }
-  const a=JSON.parse(await readFile(join(evidence,'nvim-layout.json')));
-  const c=JSON.parse(await readFile(join(evidence,'latex-layout.json')));
-  console.log({a,c});
-  if(!env.LUMEN_RASTER_ONLY && !host) {
-    const mdMixed=Number(await readFile(join(evidence,'md-mixed.txt'),'utf8'));
-    const [insert,mixed,formula,restored,split,wrapped]=await Promise.all(
-      ['insert','mixed','formula','restored','split','wrapped'].map(async name=>
-        Number(await readFile(join(evidence,'tex-'+name+'.txt'),'utf8'))));
-    console.log({mdMixed,insert,mixed,formula,restored,split,wrapped});
-    // Each file has one heading, display equation and table. Focus adds
-    // a third Markdown inline formula next to bold text. TeX has five.
-    const markdownVectors=3+(focus?3:2);
-    if(a.vectors!==markdownVectors || mdMixed!==a.vectors || c.vectors!==8 || insert!==c.vectors ||
-        mixed!==c.vectors || formula!==c.vectors-1 || restored!==c.vectors ||
-        split!==2*restored || wrapped!==2*restored)
-      throw Error('Expected stable text and independent math previews across edits and splits');
-  }
-  if (provider) {
-    const b=JSON.parse(await readFile(join(evidence,'lcode-layout.json')));
-    const events=(await readFile(join(service,'provider.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
-    if(!events.some(e=>e.event==='complete'))throw Error("Fixture did not complete");
-    console.log({b});
-    if(!env.LUMEN_RASTER_ONLY && !host && (b.regions<4 || b.markers<10))
-      throw Error('Expected native vectors in Lcode');
+  if(interactions){
+    const log=(await readFile(join(service,'provider.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+    // A title-generation request can accompany the chat request.
+    if(!log.some(e=>e.event==='complete') || !log.some(e=>e.user?.content==='LUMEN_RICH_ACCEPTANCE')
+        || /SELECTION_BODY|KEEP_DRAFT/.test(JSON.stringify(log)))
+      throw Error('Expected a completed reply and no automatically submitted draft');
+    if(await readFile(join(evidence,'edit/report.md'),'utf8')!==source)throw Error('Editor source changed');
+    console.log(await readFile(join(evidence,'interactions.json'),'utf8'));
+  } else {
+    if(pdf){
+      const pages=await Promise.all([1,2].map(n=>readFile(join(evidence,'pdf-'+n+'.png'))));
+      if(pages.some(p=>p.length<8 || p.toString('ascii',1,4)!=='PNG') || pages[0].equals(pages[1]))
+        throw Error('Missing or identical PDF page captures');
+      console.log('PDF pages 1 and 2 captured with viewer overlays, PageDown and clean exit');
+    }
+    const a=JSON.parse(await readFile(join(evidence,'nvim-layout.json')));
+    const c=JSON.parse(await readFile(join(evidence,'latex-layout.json')));
+    console.log({a,c});
+    if(!env.LUMEN_RASTER_ONLY && !host) {
+      const mdMixed=Number(await readFile(join(evidence,'md-mixed.txt'),'utf8'));
+      const [insert,mixed,formula,restored,split,wrapped]=await Promise.all(
+        ['insert','mixed','formula','restored','split','wrapped'].map(async name=>
+          Number(await readFile(join(evidence,'tex-'+name+'.txt'),'utf8'))));
+      console.log({mdMixed,insert,mixed,formula,restored,split,wrapped});
+      // Each file has one heading, display equation and table. Focus adds
+      // a third Markdown inline formula next to bold text. TeX has five.
+      const markdownVectors=3+(focus?3:2);
+      if(a.vectors!==markdownVectors || mdMixed!==a.vectors || c.vectors!==8 || insert!==c.vectors ||
+          mixed!==c.vectors || formula!==c.vectors-1 || restored!==c.vectors ||
+          split!==2*restored || wrapped!==2*restored)
+        throw Error('Expected stable text and independent math previews across edits and splits');
+    }
+    if (provider) {
+      const b=JSON.parse(await readFile(join(evidence,'lcode-layout.json')));
+      const events=(await readFile(join(service,'provider.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+      if(!events.some(e=>e.event==='complete'))throw Error("Fixture did not complete");
+      console.log({b});
+      if(!env.LUMEN_RASTER_ONLY && !host && (b.regions<4 || b.markers<10))
+        throw Error('Expected native vectors in Lcode');
+    }
   }
 } finally {visibility?.kill();provider?.kill()}

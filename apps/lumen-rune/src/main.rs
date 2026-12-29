@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ime;
+mod navigation;
 mod paths;
+mod pointer;
 mod preferences;
 #[cfg_attr(target_os = "macos", path = "macos_probe.rs")]
 mod probe;
@@ -172,6 +174,7 @@ struct State {
     current: usize,
     serial: Id,
     panes: RefCell<BTreeMap<Id, Terminal>>,
+    editor_returns: BTreeMap<Id, navigation::EditorReturn>,
     prefs: Preferences,
     panel: Panel,
     note: Option<String>,
@@ -213,6 +216,7 @@ impl State {
             wake: None,
             tabs: vec![],
             panes: RefCell::default(),
+            editor_returns: BTreeMap::new(),
             current: 0,
             serial: 0,
             prefix: false,
@@ -330,6 +334,8 @@ impl State {
             self.stop_reading();
         }
         self.panes.get_mut().remove(&id);
+        self.editor_returns
+            .retain(|&editor, jump| editor != id && jump.origin != id);
         if self.panel == Panel::Close(id) {
             self.panel = Panel::Closed;
         }
@@ -439,6 +445,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         changed |= s.reader.poll(s.wake.clone().unwrap());
     }
     let mut exited = Vec::new();
+    let mut navigation = Vec::new();
     let active = s.id();
     let tab = s.tabs.get(s.current);
     let panes = s.panes.get_mut();
@@ -450,10 +457,23 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         changed |= visible && dirty && !s.reading;
         if !p.alive() {
             exited.push(id);
+        } else if let Some(event) = p.core.take_editor_navigation() {
+            navigation.push((id, event));
         }
     }
+    s.editor_returns.retain(|id, jump| {
+        panes.get(id).is_some_and(Terminal::alt_screen)
+            && panes
+                .get(&jump.origin)
+                .is_some_and(|p| p.core.presentation.capture_keys)
+    });
     for id in exited {
         s.close(id);
+        changed = true;
+    }
+    for (id, event) in navigation {
+        s.editor_navigation(id, event);
+        tx.instant();
         changed = true;
     }
     if s.tabs.is_empty() && s.wake.is_some() {
@@ -564,7 +584,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             }
             'c' if e.mods.shift && !s.reading => {
                 if let Some(t) = s.active() {
-                    tx.copy(t.core.plain_text());
+                    tx.copy(t.copy_text());
                 }
             }
             _ => return !s.reading && s.active().is_some_and(|p| p.key(e)),

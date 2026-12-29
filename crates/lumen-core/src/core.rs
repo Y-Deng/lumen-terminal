@@ -5,6 +5,7 @@ use alacritty_terminal::{
     term::{test::TermSize, Config, Term, TermMode},
     vte::ansi::{self, Color, Rgb},
 };
+pub use lumen_protocol::EditorNavigation;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
@@ -32,7 +33,7 @@ pub struct Core {
     pub rows: u16,
     pub title: String,
     pub presentation: crate::presentation::Presentation,
-    editor_navigation: Option<lumen_protocol::EditorNavigation>,
+    editor_navigation: Option<EditorNavigation>,
     synchronized: Vec<Token>,
     synchronized_bytes: usize,
     synchronized_since: Option<std::time::Instant>,
@@ -68,7 +69,7 @@ impl Core {
             synchronized_since: None,
         }
     }
-    pub fn take_editor_navigation(&mut self) -> Option<lumen_protocol::EditorNavigation> {
+    pub fn take_editor_navigation(&mut self) -> Option<EditorNavigation> {
         self.editor_navigation.take()
     }
     pub fn has_pending_frame(&self) -> bool {
@@ -181,7 +182,7 @@ impl Core {
                         continue;
                     }
                     if self.term.mode().contains(TermMode::ALT_SCREEN) {
-                        if let Some(event) = lumen_protocol::EditorNavigation::parse(&v) {
+                        if let Some(event) = EditorNavigation::parse(&v) {
                             self.editor_navigation = Some(event);
                         } else {
                             self.formulas.receive(&v, self.cols, self.rows);

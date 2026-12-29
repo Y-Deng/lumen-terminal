@@ -7,8 +7,8 @@ use rune::{
     Color, Cursor, Cx, El, Icon, ScrollSpec, TextStyle, WheelEvent, col, el, icon, row, text,
 };
 use rune_kit::{Kit, Markdown};
-const BAR: f32 = 40.;
-const FOOT: f32 = 24.;
+pub(crate) const BAR: f32 = 40.;
+pub(crate) const FOOT: f32 = 24.;
 const BASE: u32 = 0x101419;
 const PANEL: u32 = 0x191f26;
 const WELL: u32 = 0x11171d;
@@ -177,9 +177,18 @@ fn pane(s: &State, p: &mut Terminal, r: Rect, focus: bool, border: bool) -> El {
         .size(r.w, r.h)
         .fill(c(BG))
         .clip_rounded(if border { 6. } else { 0. })
-        .on_press(move |s: &mut State, tx: &mut Tx| {
+        .cursor(Cursor::Text)
+        .on_drag(move |s: &mut State, d: &mut rune::Drag, tx: &mut Tx| {
+            if s.panel != Panel::Closed || s.reading {
+                return;
+            }
             tx.instant();
-            s.focus(id)
+            if d.phase == rune::Phase::Down {
+                s.focus(id);
+            }
+            if let Some(pane) = s.panes.get_mut().get_mut(&id) {
+                pane.pointer(d, s.prefs.display.scale);
+            }
         })
         .on_wheel(move |s: &mut State, e: WheelEvent, tx: &mut Tx| {
             if s.panel != Panel::Closed {
@@ -254,8 +263,20 @@ fn status(s: &State, t: &Tab, p: &Terminal, w: f32) -> El {
             a,
             11.,
         ));
-    if let Some(note) = s.note.as_ref().or(s.prefs.error.as_ref()) {
+    if p.core.term.selection.is_some() {
+        f = f
+            .child(divider())
+            .child(label("Ctrl Shift C  复制    Esc  取消", MID, 11.));
+    } else if let Some(note) = s.note.as_ref().or(s.prefs.error.as_ref()) {
         f = f.child(label(note, 0xf5c07b, 11.));
+    } else if s.editor_returns.contains_key(&p.id) {
+        f = f
+            .child(divider())
+            .child(label("Space c o r  返回 Lcode", MID, 11.));
+    } else if p.core.presentation.capture_keys && w > 650. {
+        f = f
+            .child(divider())
+            .child(label("Alt O  定位文件    Shift 拖选原文", MID, 11.));
     } else if w > 810. {
         f = f.child(divider());
         for (key, desc) in [
@@ -437,12 +458,13 @@ fn terminal(s: &State, w: f32, h: f32) -> El {
     let h = (h - foot).max(1.);
     let full = Rect { x: 0., y: 0., w, h };
     let mut rects = Vec::new();
+    let mut dividers = Vec::new();
     if t.zoom {
         if let Some(id) = t.ws.focus {
             rects.push((id, full));
         }
     } else if let Some(tree) = &t.ws.tree {
-        tree.rects(full, &mut rects);
+        tree.layout(full, &mut rects, &mut |divider| dividers.push(divider));
     }
     let split = rects.len() > 1;
     let mut body = el().size(w, h).clip_rounded(0.);
@@ -453,6 +475,48 @@ fn terminal(s: &State, w: f32, h: f32) -> El {
     }
     if !t.zoom && t.ws.focused_float() {
         body = float_stack(s, t, &mut panes, body, w, h);
+    } else if s.panel == Panel::Closed {
+        for divider in dividers {
+            let r = divider.hit_rect(9.);
+            let vertical = divider.axis == Axis::Vertical;
+            body = body.child(
+                el().key(format!("split-{}-{}", divider.before, divider.after))
+                    .transition(rune::Transition::none())
+                    .absolute(r.x, r.y)
+                    .size(r.w, r.h)
+                    .cursor(if vertical {
+                        Cursor::ResizeColumn
+                    } else {
+                        Cursor::ResizeRow
+                    })
+                    .hover_fill(Color::srgba_u8(113, 183, 223, 100))
+                    .on_drag(move |s: &mut State, d: &mut rune::Drag, tx: &mut Tx| {
+                        if d.phase == rune::Phase::Down {
+                            d.data = divider.ratio;
+                            return;
+                        }
+                        let Some(t) = s.tabs.get_mut(s.current) else {
+                            return;
+                        };
+                        if t.zoom || t.ws.focused_float() || s.panel != Panel::Closed {
+                            return;
+                        }
+                        let mut start = divider;
+                        start.ratio = d.data;
+                        let delta = if d.cancelled() {
+                            0.
+                        } else if vertical {
+                            d.dx
+                        } else {
+                            d.dy
+                        };
+                        if let Some(tree) = &mut t.ws.tree {
+                            tree.drag_divider(start, delta);
+                            tx.instant();
+                        }
+                    }),
+            );
+        }
     }
     let mut content = col().child(body);
     if foot > 0.
@@ -467,6 +531,11 @@ fn terminal(s: &State, w: f32, h: f32) -> El {
                 t.ws.focused_float(),
             ),
             (w.to_bits(), s.prefs.display.scale.to_bits(), accent(s)),
+            (
+                p.core.term.selection.is_some(),
+                p.core.presentation.capture_keys,
+                s.editor_returns.contains_key(&p.id),
+            ),
             (s.note.clone(), s.prefs.error.clone()),
         );
         content = content.child(rune::memo("status", key, || status(s, t, p, w)));
@@ -476,6 +545,10 @@ fn terminal(s: &State, w: f32, h: f32) -> El {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.draws.set(s.draws.get() + 1);
     let (w, h) = cx.window_size();
+    #[cfg(windows)]
+    if let Some(probe) = &s.probe {
+        probe.size.set((w, h));
+    }
     let header_version = (
         w.to_bits(),
         s.tabs.iter().map(|t| t.tile).collect::<Vec<_>>(),

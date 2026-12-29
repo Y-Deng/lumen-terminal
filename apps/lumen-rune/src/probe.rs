@@ -1,6 +1,8 @@
 //! Opt-in Windows acceptance run. Match the dev.22 Iced workload in
 //! apps/lumen-desktop/src/acceptance/performance.rs. Never run on the user's shell.
 use super::*;
+#[cfg(windows)]
+mod interactions;
 // Isolated test window only. Send the real WM_DPICHANGED on its owning
 // thread. Windows keeps both physical monitors at their original scaling.
 #[cfg(windows)]
@@ -48,6 +50,8 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Probe {
+    #[cfg(windows)]
+    pub size: std::cell::Cell<(f32, f32)>,
     stage: u8,
     since: Option<Instant>,
     sent: Option<Instant>,
@@ -167,6 +171,12 @@ impl Probe {
             fs::write(d.join("failure.txt"), msg).unwrap();
             tx.quit();
             return false;
+        }
+        #[cfg(windows)]
+        if std::env::var_os("LUMEN_RUNE_INTERACTIONS").is_some()
+            && std::env::var_os("LUMEN_RUNE_TYPESET_PROBE").is_some()
+        {
+            return self.interactions(s, tx, age.as_millis());
         }
         let draws = s.draws.get();
         let scale = s.prefs.display.scale;
