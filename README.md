@@ -1,45 +1,109 @@
-# Lumen Terminal · Rune
+# Lumen Terminal
 
-Lumen 是一个支持多窗格、图像、PDF 和数学排版的原生终端。**[Rune](apps/lumen-rune/) 是唯一开发前端**，Windows、macOS 和 Linux 共用同一份前端源码。新功能和修复只维护 Rune、共享库及其集成。
+**Lumen 是面向编程和科研写作的原生图形终端。** 打开窗口就能使用 Shell。你可以在一个窗格里用 Neovim 写论文，在另一个窗格里运行计算，按 `Alt+F` 呼出 Lcode 讨论结果。公式、表格和插图显示在编辑或对话的位置，光标仍由终端程序控制。
 
-**[Iced 开发版已弃用](apps/lumen-desktop/README.md)**，仅保留历史源码与手动回归。现有安装、用户配置和历史标签保持原样。旧版 Tauri 存放在 `legacy/`。
+[快速开始](#快速开始) · [常用操作](#常用操作) · [编辑和预览](#编辑和预览) · [在回复与文件间往返](#在回复与文件间往返) · [从源码开发](#从源码开发)
 
-## 跨平台开发
+## 快速开始
 
-Windows、macOS 和 Linux 统一从最新的 `origin/main` 创建短期开发分支，操作见[贡献指南](CONTRIBUTING.md)。`0.1.0-alpha.12.integration.1` 是开发标识，未发布新版本。Windows 已做本地验证，macOS 和 Linux 尚待原生桌面复验。验证范围、已知缺口及复现命令分别见 [STATUS](STATUS.md)、[EVIDENCE](EVIDENCE.md) 和 [HANDOFF](HANDOFF.md)。
+### Windows x64
 
-在 Neovim 中，普通正文沿用编辑器网格。公式、已解析的引用、粗斜体及局部颜色可逐个展开查看源码。`:LumenProse` 只切换当前缓冲区的整段排版，分屏共享开关。Windows 的装配和测试见 [Rune 构建说明](apps/lumen-rune/README.md#源码复现)。
+将完整的便携包解压到新目录，双击 **Lumen-Rune.exe**。请把 `bin`、`nvim`、`plugins`、`integrations` 等目录和主程序放在一起。要让首个窗格从某个工程目录启动，可以在 PowerShell 里运行以下命令。
 
-## 在 macOS 上体验
+```powershell
+.\Lumen-Rune.exe --cwd "D:\work\paper"
+```
 
-需要 Xcode Command Line Tools、Git、Node.js 22+、Python 3.12+ 和 rustup。首次构建会下载锁定的源码和运行文件。
+在 Lumen 的 PowerShell 中试试下面的命令。退出一个工具后，仍可在原来的窗格继续工作。
+
+| 命令 | 用途 |
+| --- | --- |
+| `nvim "$env:LUMEN_HOME\sample.md"` | 打开随包示例。把光标移入公式查看源码，移出后查看排版。用 `:q` 退出。 |
+| `nvim .\main.tex` | 继续使用 LaTeX 语法编辑论文。普通正文默认保持编辑器的字体和换行。 |
+| `nvim .\paper.pdf` 或 `nvim .\plot.png` | 在编辑器中打开独立查看器。用 `q` 关闭预览。 |
+| `yazi` | 浏览目录并预览文件。用 `q` 退出并切到浏览位置，用 `Q` 保留进入前的工作目录。 |
+| `lcode` | 在当前窗格启动带原位排版的 OpenCode。可用 `/exit` 返回 Shell。模型和登录需要可用的 OpenCode 配置。 |
+
+### 平台与验证范围
+
+| 平台 | 当前范围 | 说明 |
+| --- | --- | --- |
+| Windows x64 | 本地 `0.1.0-alpha.13` 体验构建 | [打包及 Windows 验收](apps/lumen-rune/README.md#源码复现)。本次重点是选区、分屏和编辑器联动。 |
+| macOS | 有应用装配和测试脚本 | [macOS 构建](platforms/macos/README.md)。本次未在 Mac 上复验，应用包不含 Windows 版 Lcode。 |
+| Linux x86_64 | 有运行文件装配和检查脚本 | [Linux 构建](platforms/linux/README.md)。本次未在 Linux 桌面验收。 |
+
+三个平台共用 Rune 前端和核心库。平台包所带的外部工具、字体和输入法支持可能不同。下文按 Windows 默认键位说明。
+
+## 常用操作
+
+| 操作 | 键鼠 |
+| --- | --- |
+| 左右分屏、上下分屏 | `Alt+N`、`Alt+D`。浮动层打开时，`Alt+N` 会再开一个浮窗。 |
+| 调整大小 | 将鼠标停在平铺窗格的分隔线上，出现调整光标后按住左键拖动。嵌套分屏只调整选中的分隔线。 |
+| 浮动层、切换窗格 | `Alt+F` 显示或隐藏浮动层，进程继续运行。`Alt+H` / `Alt+K` 选择上一个，`Alt+J` / `Alt+L` 选择下一个。 |
+| 放大当前窗格、还原 | `Alt+Z` |
+| 新标签、切换标签 | `Ctrl+Shift+T` 或 `Ctrl+T` 后按 `N`。`Ctrl+T` 后按 `H` / `L` 切换，也可在标签栏滚动。 |
+| 选取文本 | 在终端按住左键拖动，双击选词，三击选行。`Esc` 取消选区。 |
+| 复制、粘贴 | `Ctrl+Shift+C` 优先复制选区，没有选区时复制当前屏幕文本。`Ctrl+Shift+V` 粘贴。`Ctrl+C` 保留给前台程序。 |
+| 在启用了鼠标的程序里选择 | 普通点击和拖动交给程序。按住 `Shift` 拖动可改用终端选区。Lcode 的矢量段落、公式和表格按整块复制原文。 |
+| 缩放、复原 | `Ctrl++`、`Ctrl+-` 或 `Ctrl+滚轮` 调整显示大小，`Ctrl+0` 复原。 |
+| 设置与布局 | `Ctrl+,` 打开设置。可调整字体、缩放、滚动和显示选项。`Tab` 切换设置页。 |
+| 阅读、返回 | `Ctrl+Shift+M` 打开当前缓冲区的只读快照，`Esc` 返回。 |
+| 关闭窗格 | 在 Shell 执行 `exit`。最后一个窗格结束时关闭所在标签，所有标签关闭后退出。 |
+
+在 **设置 → 窗口与布局** 保存当前布局。恢复时会在新标签中启动新会话，保留分屏比例和浮动结构。保存的布局不包含进程状态、历史输出或未保存的文件。单个窗口最多同时运行 32 个会话，布局文件最多记录 16 个标签。
+
+Windows 下显示设置和布局默认保存在 `%LOCALAPPDATA%\LumenRune\display.json` 和同目录的 `layout.json`。并排放置的版本可能共用这两份设置。
+
+## 编辑和预览
+
+### Neovim
+
+- **局部预览**。Markdown 和 TeX 的普通文字留在终端网格中。公式、标题、表格、插图、已解析的引用和支持的文字样式会就地预览。进入元素时展开该处源码，移出后恢复。标题、表格等按块处理。
+- **公式输入**。在 Markdown 或 LaTeX 文件中输入 `$` 会自动配对。没有补全菜单时，可在右侧定界符前按 `Tab` 跳出。沿用 `$...$`、`$$...$$`、`\(...\)` 和常用公式环境。无需将文稿改写为 Typst。
+- **图片和 PDF**。用 `+` / `-` 缩放，`0` 适应窗口，`q` 关闭。PDF 支持 `n` / `p`、`PageDown` / `PageUp` 翻页和 `gp` 跳页。图片支持 `h j k l` 平移，`P` 暂停或继续动图。
+- **控制排版**。`:LumenToggle` 切换预览，`:LumenRefresh` 刷新，`:LumenErrors` 查看诊断。需要整段排版时用 `:LumenProse` 切换当前缓冲区，再执行一次恢复局部预览。
+
+数学排版由本地 Typst 工作进程完成。转换器只支持一部分 LaTeX 命令，复杂宏包和自定义环境仍应以原始编译结果为准。没有编号信息的引用可能显示为源码。更多示例见 [Rune 使用说明](apps/lumen-rune/README.md)。
+
+### Lcode
+
+`lcode` 使用带 Lumen 显示适配的 OpenCode TUI。输入框、流式回复、命令面板和会话导航仍由 OpenCode 管理。Lumen 在回复原处绘制支持的段落、数学公式和表格，并显示可用的图片预览。`Shift+Enter` 换行，`Enter` 提交。窗口管理快捷键由 Lumen 处理。
+
+## 在回复与文件间往返
+
+例如，工程根目录有 `.git`，文稿在 `edit/report.md`，另一个窗格在 `chat/`。两个窗格可以处于不同子目录，需在**同一个 Lumen 窗口**内。非 Git 工程可以在共同根目录添加空文件 `.lumen-root`。
+
+1. 在 `edit/` 执行 `nvim report.md`。打开浮窗或新标签，在 `chat/` 执行 `lcode`。
+2. 在 Neovim 里用 `v` 选择文字，依次按 `Space c o c`。文件路径、行列范围和选中文字追加到 Lcode 草稿，保留之前的输入。普通模式下默认取当前行。确认后再自行提交。
+3. 当可见回复包含 `edit/report.md:3:5` 或 `edit/report.md#L3C5` 时，按 `Alt+O`，在列表中选中引用并按回车。Lumen 会聚焦已运行的 Neovim 并定位到第 3 行第 5 列。只有行号时从第 1 列开始。
+4. 在 Neovim 普通模式依次按 `Space c o r`，返回原来的 Lcode 窗格和回复位置。也可以执行 `:LcodeReturn`。
+
+`Space` 是随包配置的 Leader。若自定义键位覆盖了映射，可用 `:LcodeSend`、可视选区的 `:'<,'>LcodeSend` 和 `:LcodeReturn`。有多个匹配目标时按提示选择。发送前请关闭 Lcode 的对话框并回到普通输入模式。选区可能包含未保存的内容，请在提交给模型前检查草稿。
+
+## 从源码开发
+
+建议从最新的 `origin/main` 创建独立开发分支。准备 Git、Node.js 22+、rustup 以及平台编译工具。在 Windows 上使用 PowerShell 7 和 MSVC 工具链。
 
 ```sh
 rustup toolchain install 1.99.1 1.91.1
-python3.12 platforms/macos/package.py
-open "dist/Lumen Rune.app"
-```
-
-在新窗口中输入 `nvim 文件.pdf`，按 `n` 或 `p` 翻页。试用 Markdown 公式预览可打开 `nvim "$LUMEN_HOME/sample.md"`。应用随附 Neovim、Yazi 和排版工具。
-
-- [macOS 打包、验收和常见问题](platforms/macos/README.md)
-- [Linux x86_64 装配与待验证项](platforms/linux/README.md)
-- [Windows Rune 使用与打包](apps/lumen-rune/README.md) · [性能与显示测试](apps/lumen-rune/BENCHMARK.md)
-- [平台验证范围](STATUS.md) · [测试记录](EVIDENCE.md)
-
-## 开发 Rune
-
-在仓库根目录使用 Node.js 22+、Git、rustup 和平台编译工具。无需安装 npm 依赖。
-
-```sh
-npm run build
-npm start
 npm run check
 npm test
+npm run build
+npm start
 ```
 
-`npm run build` 编译 Rune 和排版进程。`npm start` 启动开发窗口，完整的编辑器和文件管理器需要平台运行包。已有运行包时可用 `npm start -- --runtime-dir "/absolute/path/to/runtime"`。首次准备后可用 `node apps/lumen-rune/prepare.mjs --offline` 检查本地 Rune 源码。
+无需安装 npm 依赖。首次准备会获取固定版本的 Rune 源码。已有缓存时可用 `node apps/lumen-rune/prepare.mjs --offline` 检查。`npm run build` 编译 GUI 和预览进程。`npm start -- --runtime-dir "/absolute/path/to/runtime"` 可借用完整的运行目录。Windows 便携包装配还需要对应的工具和插件清单，详见[源码复现](apps/lumen-rune/README.md#源码复现)。
 
-Rune 使用独立的 Cargo 工作区和 Rust 1.99.1。根工作区使用 Rust 1.91.1，`cargo test --workspace --locked` 只覆盖四个共享库。日常构建、测试、打包和自动 CI 均无需 Iced 源码或运行包。需要对照旧行为时可手动运行 `npm run test:iced`。
+| 目录 | 职责 |
+| --- | --- |
+| [apps/lumen-rune](apps/lumen-rune/) | Rune 窗口、终端绘制、输入、选区、跨窗格导航、矢量预览和阅读器 |
+| [crates/lumen-core](crates/lumen-core/) | 终端状态、会话布局、图片和预览定位 |
+| [crates/lumen-protocol](crates/lumen-protocol/) | 终端与编辑器、富媒体工具之间的消息格式 |
+| [crates/lumen-media](crates/lumen-media/) | 文档、图像和数学排版处理 |
+| [crates/lumen-platform](crates/lumen-platform/) | 伪终端、系统路径、进程生命周期和工具启动器 |
+| [integrations](integrations/) · [platforms](platforms/) | 编辑器、Shell、应用适配以及平台装配与测试 |
 
-[贡献指南](CONTRIBUTING.md) · [架构](docs/ARCHITECTURE.md) · [Rune 使用说明](apps/lumen-rune/README.md) · [开发交接](HANDOFF.md)
+Rune 使用独立的 Cargo 工作区和 Rust 1.99.1。根工作区使用 Rust 1.91.1。`cargo test --workspace --locked` 只覆盖共享工作区，请使用 `npm test` 同时运行两组测试。真实界面和工具联动需要另跑平台验收。
+
+[贡献指南](CONTRIBUTING.md) · [架构说明](docs/ARCHITECTURE.md) · [排版和性能测试](apps/lumen-rune/BENCHMARK.md) · [平台验收记录](EVIDENCE.md)

@@ -94,6 +94,12 @@ impl Terminal {
     pub fn starting(&self) -> bool {
         self.startup.is_some()
     }
+    pub fn media_dir(&self) -> Option<&Path> {
+        Some(self.session.as_ref()?.media_dir.path())
+    }
+    pub fn copy_text(&self) -> String {
+        crate::pointer::copy_text(&self.core, |ticket| self.surface.vectors.source(ticket))
+    }
     pub fn invalidate(&mut self) {
         self.surface.invalidate();
     }
@@ -129,6 +135,9 @@ impl Terminal {
     pub fn send(&mut self, data: Vec<u8>) {
         if data.is_empty() {
             return;
+        }
+        if self.core.term.selection.take().is_some() {
+            self.invalidate();
         }
         if self.core.term.grid().display_offset() > 0 {
             self.scroll_history(Scroll::Bottom);
@@ -232,6 +241,7 @@ impl Terminal {
         let cols = (w / (scale * CW)).floor().clamp(4., 500.) as u16;
         let rows = (h / (scale * CH)).floor().clamp(2., 240.) as u16;
         if (cols, rows) != (self.core.cols, self.core.rows) {
+            self.core.term.selection = None;
             self.core.resize(cols, rows);
             self.invalidate();
             if let Some(s) = &self.session {
@@ -248,7 +258,8 @@ impl Terminal {
             }
         }
         self.surface.font(family);
-        self.surface.paint(&mut self.core, scale, focused)
+        let panel = self.surface.paint(&mut self.core, scale, focused);
+        crate::pointer::highlight(panel, &self.core, scale)
     }
     pub fn scroll_history(&mut self, delta: Scroll) {
         self.surface.scroll(&mut self.core, delta);
@@ -261,21 +272,9 @@ impl Terminal {
             return;
         }
         if mouse {
-            let x = (((e.x - 6.) / (zoom * CW)).floor() as u16).min(self.core.cols - 1) + 1;
-            let y = (((e.y - 6.) / (zoom * CH)).floor() as u16).min(self.core.rows - 1) + 1;
             let code = if n > 0 { 64 } else { 65 };
-            let bytes = if m.contains(TermMode::SGR_MOUSE) {
-                format!("\x1b[<{code};{x};{y}M").into_bytes()
-            } else {
-                vec![
-                    27,
-                    91,
-                    77,
-                    code + 32,
-                    x.min(223) as u8 + 32,
-                    y.min(223) as u8 + 32,
-                ]
-            };
+            let cell = crate::pointer::cell(&self.core, e.x, e.y, zoom);
+            let bytes = crate::pointer::report(m, code, cell, false);
             self.send(bytes.repeat(n.unsigned_abs() as usize));
         } else if m.contains(TermMode::ALT_SCREEN) {
             self.send(if n > 0 { b"\x1b[A" } else { b"\x1b[B" }.repeat(n.unsigned_abs() as usize));
@@ -284,6 +283,10 @@ impl Terminal {
         }
     }
     pub fn key(&mut self, e: &KeyEvent) -> bool {
+        if e.key == Key::Escape && self.core.term.selection.take().is_some() {
+            self.invalidate();
+            return true;
+        }
         if e.mods.shift && matches!(e.key, Key::PageUp | Key::PageDown) {
             self.scroll_history(if e.key == Key::PageUp {
                 Scroll::PageUp

@@ -20,6 +20,7 @@ enum Key {
     Reply(u32, u32),
 }
 struct Tile {
+    copy: Option<String>,
     canvas: El,
     width: f32,
     height: f32,
@@ -90,6 +91,7 @@ fn canvas(scene: Page, scale: f32) -> Tile {
     let width = scene.width as f32;
     let height = scene.height as f32;
     Tile {
+        copy: None,
         width,
         height,
         canvas: el().shape(shape),
@@ -165,7 +167,36 @@ fn regions(core: &Core) -> Vec<Region> {
     }
     out
 }
+
+/// Mark a whole reply block for a partial selection, including visible
+/// fragments if a popup clips the block. Clamp everything to visible regions.
+pub(super) fn touched_blocks(
+    core: &Core,
+    start: alacritty_terminal::index::Point,
+    end: alacritty_terminal::index::Point,
+) -> Vec<[i32; 4]> {
+    let regions = regions(core);
+    let tickets = regions
+        .iter()
+        .filter(|r| {
+            (r.y + r.h - 1, r.x + r.w - 1) >= (start.line.0, start.column.0 as i32)
+                && (r.y, r.x) <= (end.line.0, end.column.0 as i32)
+        })
+        .map(|r| r.ticket)
+        .collect::<std::collections::BTreeSet<_>>();
+    regions
+        .iter()
+        .filter(|r| tickets.contains(&r.ticket))
+        .map(|r| [r.x, r.y, r.w, r.h])
+        .collect()
+}
 impl Cache {
+    pub fn source(&self, ticket: u32) -> Option<&str> {
+        self.tiles.iter().rev().find_map(|(key, tile)| match key {
+            Key::Reply(id, _) if *id == ticket => tile.copy.as_deref(),
+            _ => None,
+        })
+    }
     fn insert(&mut self, key: Key, tile: Tile) {
         self.total += tile.bytes;
         self.tiles.insert(key, tile);
@@ -205,13 +236,18 @@ impl Cache {
                 let Ok((w, h, data)) = lumen_media::media::read_vector(root.path(), &name) else {
                     continue;
                 };
-                let Ok(scene) = Page::decode(&data) else {
+                let Ok((scene, source)) = Page::decode_reply(&data) else {
                     continue;
                 };
                 if (scene.width, scene.height) != (w, h) {
                     continue;
                 }
-                self.insert(key, canvas(scene, scale));
+                let mut tile = canvas(scene, scale);
+                if let Some(text) = source {
+                    tile.bytes += text.len();
+                    tile.copy = Some(text.to_owned());
+                }
+                self.insert(key, tile);
             }
             let Some(t) = self.tiles.get_refresh(&key) else {
                 continue;

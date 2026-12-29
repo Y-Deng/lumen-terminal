@@ -1,5 +1,5 @@
 //! Typst's page is converted in the child. Only bounded path commands and
-//! coordinates cross the process boundary. No font files or executable markup.
+//! coordinates, plus inert copy text for Lcode. No fonts or executable markup.
 use bincode::Options;
 use lumen_media::{math, media, rich};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,10 @@ use typst::{
 
 type P = [f32; 2];
 const LIMIT: usize = 2 * 1024 * 1024;
+// A zero-sized page is invalid. Reserve this prefix for a versioned reply
+// containing the original block followed by an ordinary bounded vector page.
+const REPLY_V1: &[u8] = b"\0\0LC1";
+const MAX_COPY: usize = 32768;
 const MAX_OPS: usize = 100_000;
 
 #[derive(Clone, Copy, Serialize, Deserialize, Debug)]
@@ -116,6 +120,34 @@ impl Page {
         page.bounds()?;
         Ok(page)
     }
+
+    pub fn decode_reply(data: &[u8]) -> Result<(Self, Option<&str>), String> {
+        let Some(body) = data.strip_prefix(REPLY_V1) else {
+            return Self::decode(data).map(|p| (p, None));
+        };
+        if data.len() > LIMIT || body.len() < 2 {
+            return Err("Invalid reply length".into());
+        }
+        let len = u16::from_le_bytes([body[0], body[1]]) as usize;
+        if len > MAX_COPY || len + 2 > body.len() {
+            return Err("Invalid reply text".into());
+        }
+        let text = std::str::from_utf8(&body[2..2 + len]).map_err(|_| "Invalid reply encoding")?;
+        Ok((Self::decode(&body[2 + len..])?, Some(text)))
+    }
+}
+
+fn reply_data(page: &[u8], source: &str) -> Vec<u8> {
+    if source.len() > MAX_COPY || REPLY_V1.len() + 2 + source.len() + page.len() > LIMIT {
+        return page.to_vec();
+    }
+    [
+        REPLY_V1,
+        &(source.len() as u16).to_le_bytes(),
+        source.as_bytes(),
+        page,
+    ]
+    .concat()
 }
 fn color(paint: &Paint) -> Result<[u8; 4], String> {
     let Paint::Solid(c) = paint else {
@@ -444,7 +476,7 @@ pub fn reply(root: &Path, line: &[u8]) -> Result<Value, String> {
         "0000000000000000",
         page.width,
         page.height,
-        &page.data,
+        &reply_data(&page.data, value["source"].as_str().unwrap_or_default()),
         Some(&name),
     )?;
     response(&page, write)
@@ -607,6 +639,12 @@ mod tests {
             .unwrap();
             let b = p.encode().unwrap();
             let q = Page::decode(&b).unwrap();
+            let reply = reply_data(&b, src);
+            assert_eq!(Page::decode_reply(&reply).unwrap().1, Some(src));
+            assert!(Page::decode_reply(&b).unwrap().1.is_none());
+            assert_eq!(reply_data(&b, &"界".repeat(MAX_COPY)), b);
+            assert!(Page::decode_reply(b"\0\0LC1\xff\xff").is_err());
+            assert!(Page::decode_reply(b"\0\0LC1\x01\0\xff").is_err());
             assert!(q.baseline.is_some_and(|y| y > 0. && y <= q.height as f32));
             assert!(q.layers.iter().any(|g| {
                 g.path

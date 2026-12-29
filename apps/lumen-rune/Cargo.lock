@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-rune"
-version = "0.1.0-alpha.12.integration.1"
+version = "0.1.0-alpha.13"
 dependencies = [
  "alacritty_terminal",
  "bincode",
