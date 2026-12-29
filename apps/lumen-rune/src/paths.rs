@@ -20,7 +20,6 @@ enum Key {
     Reply(u32, u32),
 }
 struct Tile {
-    copy: Option<String>,
     canvas: El,
     width: f32,
     height: f32,
@@ -29,6 +28,8 @@ struct Tile {
 #[derive(Default)]
 pub struct Cache {
     tiles: LinkedHashMap<Key, Tile>,
+    // Source lifetime is independent of zoom and of the much larger GPU tiles.
+    sources: LinkedHashMap<u32, String>,
     total: usize,
     pub preview_count: usize,
     pub reply_count: usize,
@@ -91,7 +92,6 @@ fn canvas(scene: Page, scale: f32) -> Tile {
     let width = scene.width as f32;
     let height = scene.height as f32;
     Tile {
-        copy: None,
         width,
         height,
         canvas: el().shape(shape),
@@ -191,11 +191,28 @@ pub(super) fn touched_blocks(
         .collect()
 }
 impl Cache {
-    pub fn source(&self, ticket: u32) -> Option<&str> {
-        self.tiles.iter().rev().find_map(|(key, tile)| match key {
-            Key::Reply(id, _) if *id == ticket => tile.copy.as_deref(),
-            _ => None,
-        })
+    fn remember(&mut self, id: u32, text: &str) {
+        // At most 128 * 32 KiB per pane. The helper may unlink old blocks.
+        self.sources.insert(id, text.to_owned());
+        while self.sources.len() > 128 {
+            self.sources.pop_front();
+        }
+    }
+    pub fn source(&mut self, ticket: u32, root: Option<&std::path::Path>) -> Option<String> {
+        if let Some(text) = self.sources.get_refresh(&ticket) {
+            return Some(text.clone());
+        }
+        // A copy can race the first frame or span already evicted canvases.
+        // Only resolve the current pane's validated ticket. Never use screen text as a path.
+        let name = ticket_name(&format!("{ticket:06x}")).ok()?;
+        let (w, h, bytes) = lumen_media::media::read_vector(root?, &name).ok()?;
+        let (scene, source) = Page::decode_reply(&bytes).ok()?;
+        let text = source?;
+        if (scene.width, scene.height) != (w, h) || text.is_empty() {
+            return None;
+        }
+        self.remember(ticket, text);
+        Some(text.to_owned())
     }
     fn insert(&mut self, key: Key, tile: Tile) {
         self.total += tile.bytes;
@@ -217,6 +234,7 @@ impl Cache {
     pub fn replies(&mut self, core: &Core, scale: f32, mut panel: El) -> El {
         self.reply_count = 0;
         if !core.presentation.capture_keys {
+            self.sources.clear();
             return panel;
         }
         let Some(root) = &core.formulas.media_dir else {
@@ -242,12 +260,12 @@ impl Cache {
                 if (scene.width, scene.height) != (w, h) {
                     continue;
                 }
-                let mut tile = canvas(scene, scale);
                 if let Some(text) = source {
-                    tile.bytes += text.len();
-                    tile.copy = Some(text.to_owned());
+                    self.remember(reg.ticket, text);
+                } else {
+                    self.sources.remove(&reg.ticket);
                 }
-                self.insert(key, tile);
+                self.insert(key, canvas(scene, scale));
             }
             let Some(t) = self.tiles.get_refresh(&key) else {
                 continue;
@@ -275,6 +293,21 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reply_index_survives_tile_eviction_but_not_session_exit() {
+        let mut cache = Cache::default();
+        for id in 1..=128 {
+            cache.remember(id, &format!("source-{id}"));
+        }
+        assert_eq!(cache.source(1, None).as_deref(), Some("source-1"));
+        cache.remember(129, "last");
+        assert_eq!(cache.sources.len(), 128);
+        assert!(cache.source(2, None).is_none());
+        assert_eq!(cache.source(1, None).as_deref(), Some("source-1"));
+        let _ = cache.replies(&Core::new(10, 2), 1., rune::el());
+        assert!(cache.source(1, None).is_none());
+    }
+
     #[test]
     fn marker_tracks_every_visible_cell_after_scroll_or_popup() {
         let mut core = Core::new(30, 8);

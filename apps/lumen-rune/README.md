@@ -1,9 +1,12 @@
 # Lumen Rune
 
-## Windows x64 · 0.1.0-alpha.13
+## Windows x64 · 0.1.0-alpha.14
 
 解压整个目录并启动 **Lumen-Rune.exe**。请将新旧版本分别存放，不要单独移动主程序。命令行输入 `nvim "$env:LUMEN_HOME\sample.md"` 即可试用公式和表格预览。完整使用流程见[项目首页](../../README.md)。
 
+- 在 **设置 → 窗口与布局** 手动保存布局，可选下次启动时直接恢复。默认关闭自动恢复。单窗口合计最多 32 个会话和 32 个标签。恢复超限时不结束已有会话。
+- 对于 Lcode 的矢量回复，原文索引与绘制缓存分开保存。复制时可以从当前会话的预览文件找回原文。若有一块找不到，整次复制会取消并显示提示。单块超过 32 KiB 时仍由原 TUI 显示。
+- Kitty 图片按深负层、单元格背景、普通负层、字符和非负层依次绘制。只有出现普通负层图片才需要分开绘制背景与字符。
 - 在终端拖选文字，按 `Ctrl+Shift+C` 复制。双击选词、三击选行。启用鼠标的应用默认接收点击和拖动，按住 `Shift` 再拖动可选择终端文本。Lcode 的矢量区域按整块复制原文。
 - 在平铺模式拖动分隔线。每个子窗格的比例限制在所属分屏的 15% 至 85%。打开 **设置 → 窗口与布局** 可保存比例。
 - 在同一窗口的同一工程中，Neovim 用 `Space c o c` 将选区或当前行追加到 Lcode 草稿。在 Lcode 按 `Alt+O` 选择回复中的文件引用并回车定位。回到 Neovim 普通模式后按 `Space c o r` 返回。工作目录不同的窗格可使用共同的 `.git` 或 `.lumen-root`。
@@ -85,7 +88,7 @@ Windows 下设置和布局分别保存在 %LOCALAPPDATA%\LumenRune\display.json 
 | 左右分屏，浮动层打开时新建浮窗 | Alt + N |
 | 上下分屏 | Alt + D |
 | 显示或收起浮窗，保留进程 | Alt + F |
-| 在当前层切换窗格 | Alt + H / L，或 Alt + K / J |
+| 平铺按左、下、上、右切换，浮窗按叠放顺序循环 | Alt + H / J / K / L，或 Alt + 方向键 |
 | 放大或还原当前窗格 | Alt + Z |
 | 新标签 | Ctrl + Shift + T，或 Ctrl + T 后按 N |
 | 切换标签 | Ctrl + T 后按 H / L，或在标签栏滚动 |
@@ -94,7 +97,7 @@ Windows 下设置和布局分别保存在 %LOCALAPPDATA%\LumenRune\display.json 
 | 终端历史翻页 | Shift + PageUp / PageDown |
 | 整页只读阅读器与终端切换 | Ctrl + Shift + M，Esc 返回 |
 
-在 Shell 输入 exit 会结束会话。最后一个窗格退出时关闭标签，全部会话退出时关闭程序。普通启动会加载个人 PowerShell 配置。测试参数仅用于隔离的自动化用例。
+关闭主窗口时可按 Esc 取消或按 Enter 确认退出所有会话。在 Shell 输入 exit 会直接结束当前会话。最后一个窗格退出时关闭标签，全部会话退出时关闭程序。普通启动会加载个人 PowerShell 配置。测试参数仅用于隔离的自动化用例。
 
 要试用内置示例，请在解压目录打开 PowerShell。第一条命令启动后，在新窗口输入 nvim sample.md，移入、移出公式查看源码与预览，输入 :q 退出编辑器。第二条命令可打开本地 UTF-8 Markdown 快照，文件上限 1 MiB。
 
@@ -125,6 +128,8 @@ $dest=Join-Path $run 'runtime'
 node platforms/windows/package.mjs $base "$env:CARGO_TARGET_DIR/release/lumen-rune.exe" $dest
 if ($LASTEXITCODE) { throw 'Stage failed' }
 & "$app/test-icon.ps1" -RuneDir $dest -Results "$run/icons"
+# 分别检查关闭保护、最后一个 Shell 退出、手动和启动恢复 32 个隔离会话
+& "$app/test-guards.ps1" -RuneDir $dest -Results "$run/guards"
 & "$app/measure-ime.ps1" -RuneDir $dest -Results "$run/ime"
 node "$app/test-focus.mjs" $dest "$run/focus"
 $env:LUMEN_HOME=$dest

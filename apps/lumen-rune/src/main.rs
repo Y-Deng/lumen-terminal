@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ime;
+mod layout;
 mod navigation;
 mod paths;
 mod pointer;
@@ -14,7 +15,7 @@ mod terminal;
 mod ui;
 #[cfg(test)]
 mod win32_ime;
-use lumen_core::layout::{Axis, Id, MAX_PANES, MAX_WORKSPACES, Snapshot, Workspace};
+use lumen_core::layout::{Axis, Id, MAX_PANES, Workspace};
 use preferences::Preferences;
 use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
 use rune_kit::math;
@@ -136,6 +137,13 @@ impl Tab {
             self.focus(id);
         }
     }
+    fn navigate(&mut self, dir: &str) {
+        if self.ws.focused_float() {
+            self.cycle(matches!(dir, "h" | "k"));
+        } else if let Some(id) = self.ws.focus.and_then(|id| self.ws.neighbor(id, dir)) {
+            self.focus(id);
+        }
+    }
     fn switch_layer(&mut self) {
         if self.ws.focused_float() {
             self.focus(self.tile)
@@ -166,6 +174,8 @@ enum Panel {
     Layout,
     Fonts,
     Close(Id),
+    Quit,
+    CopyFailed,
 }
 struct State {
     conf: Config,
@@ -188,10 +198,12 @@ struct State {
     math_version: u64,
 }
 impl State {
-    // The typesetting probe writes its own PTY commands. Never mix in live
+    // These probes write their own PTY commands. Never mix in live
     // keystrokes (or committed IME text) if its window gains focus.
-    fn scripted_typesetting(&self) -> bool {
-        self.probe.is_some() && std::env::var_os("LUMEN_RUNE_TYPESET_PROBE").is_some()
+    fn scripted_input(&self) -> bool {
+        self.probe.is_some()
+            && (std::env::var_os("LUMEN_RUNE_TYPESET_PROBE").is_some()
+                || std::env::var_os("LUMEN_RUNE_GUARDS").is_some())
     }
 
     fn new() -> Self {
@@ -351,12 +363,33 @@ impl State {
             }
         }
     }
+    fn confirm_exit(&mut self) -> bool {
+        if self.panes.get_mut().is_empty() {
+            return false;
+        }
+        self.open(Panel::Quit);
+        true
+    }
+    fn dismiss(&mut self, tx: &mut Tx) {
+        if self.panel == Panel::Quit {
+            tx.cancel_quit();
+        }
+        self.open(Panel::Closed);
+    }
+    fn accept(&mut self, tx: &mut Tx) {
+        match self.panel {
+            Panel::Quit => tx.quit(),
+            Panel::Close(id) => self.close(id),
+            _ => {}
+        }
+        self.open(Panel::Closed);
+    }
     fn open(&mut self, panel: Panel) {
         self.ime.cancel();
         self.panel = panel;
         self.prefix = false;
         self.note = None;
-        if panel != Panel::Closed
+        if matches!(panel, Panel::Display | Panel::Fonts)
             && let Some(w) = &self.wake
         {
             self.prefs.load_fonts(w.clone());
@@ -384,44 +417,6 @@ impl State {
             self.reading = true;
         }
     }
-    fn save_layout(&mut self) {
-        let snap = Snapshot {
-            version: 1,
-            active: self.current,
-            workspaces: self.tabs.iter().map(|t| t.ws.clone()).collect(),
-        };
-        self.note = Some(
-            if snap.workspaces.len() > MAX_WORKSPACES {
-                "布局最多可保存 16 个标签"
-            } else if preferences::save(&self.prefs.root.join("layout.json"), &snap).is_ok() {
-                "已保存布局，仅记录窗格位置"
-            } else {
-                "保存布局失败"
-            }
-            .into(),
-        );
-    }
-    fn load_layout(&mut self) {
-        let snap = std::fs::read(self.prefs.root.join("layout.json"))
-            .ok()
-            .and_then(|b| Snapshot::decode(&b).ok());
-        let Some(snapshot) = snap.filter(|p| p.workspaces.iter().all(|w| w.tree.is_some())) else {
-            self.note = Some("未找到可用的布局".into());
-            return;
-        };
-        let ids: Vec<_> = snapshot.workspaces.iter().flat_map(|w| w.ids()).collect();
-        if ids.len() + self.panes.get_mut().len() > MAX_PANES {
-            self.note = Some("恢复后会超过 32 个会话上限".into());
-            return;
-        }
-        let map = ids.into_iter().map(|id| (id, self.new_session())).collect();
-        let active = self.tabs.len() + snapshot.active;
-        for mut w in snapshot.workspaces {
-            w.remap(&map);
-            self.tabs.push(Tab::from(w));
-        }
-        self.select(active);
-    }
 }
 fn setup(s: &mut State, wake: Waker) {
     s.math.set_waker(wake.clone());
@@ -429,7 +424,14 @@ fn setup(s: &mut State, wake: Waker) {
         s.prefs.load_fonts(wake.clone());
     }
     s.wake.get_or_insert(wake);
-    s.spawn(true, Axis::Vertical);
+    if s.prefs.display.restore_layout && !s.conf.show_doc {
+        s.load_layout();
+    }
+    if s.tabs.is_empty() {
+        let notice = s.note.take();
+        s.spawn(true, Axis::Vertical);
+        s.note = notice;
+    }
     s.reading = s.conf.show_doc;
     if s.reading {
         s.reader.supplied(std::mem::take(&mut s.conf.document));
@@ -488,7 +490,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed
 }
 fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.scripted_typesetting() {
+    if s.scripted_input() {
         if matches!(e.key, Key::Escape) {
             tx.quit();
         }
@@ -511,6 +513,15 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         probe::dpi_change(96 + (n as u32 - 1) * 24);
         return true;
     }
+    // No PTY input, panel changes or tab shortcuts through a confirmation.
+    if matches!(s.panel, Panel::Quit | Panel::Close(_) | Panel::CopyFailed) {
+        match e.key {
+            Key::Escape => s.dismiss(tx),
+            Key::Enter if !ctrl && !e.mods.alt && !e.mods.shift => s.accept(tx),
+            _ => {}
+        }
+        return true;
+    }
     if ctrl && !e.mods.alt && ch == ',' {
         s.open(if s.panel == Panel::Closed {
             Panel::Display
@@ -531,12 +542,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             } else {
                 Panel::Layout
             }),
-            (Key::Enter, _) => {
-                if let Panel::Close(id) = s.panel {
-                    s.close(id);
-                }
-                s.open(Panel::Closed);
-            }
+            (Key::Enter, _) => s.dismiss(tx),
             (_, '+' | '=') => s.zoom(1),
             (_, '-') => s.zoom(-1),
             (_, '0') if ctrl => s.zoom(0),
@@ -544,7 +550,14 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if e.mods.alt && !ctrl && matches!(ch, 'h' | 'j' | 'k' | 'l') {
+    let direction = match (&e.key, ch) {
+        (Key::Left, _) | (_, 'h') => Some("h"),
+        (Key::Right, _) | (_, 'l') => Some("l"),
+        (Key::Up, _) | (_, 'k') => Some("k"),
+        (Key::Down, _) | (_, 'j') => Some("j"),
+        _ => None,
+    };
+    if e.mods.alt && !ctrl && direction.is_some() {
         s.prefix = false;
     }
     if s.prefix {
@@ -575,6 +588,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
                 let id = s.active().map(|p| p.id);
                 tx.read_clipboard(move |s: &mut State, c, _| {
                     if !s.reading
+                        && s.panel == Panel::Closed
                         && let Some(t) = s.active()
                         && Some(t.id) == id
                     {
@@ -584,7 +598,11 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             }
             'c' if e.mods.shift && !s.reading => {
                 if let Some(t) = s.active() {
-                    tx.copy(t.copy_text());
+                    if let Some(text) = t.copy_text() {
+                        tx.copy(text);
+                    } else {
+                        s.open(Panel::CopyFailed);
+                    }
                 }
             }
             _ => return !s.reading && s.active().is_some_and(|p| p.key(e)),
@@ -603,17 +621,19 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
                     t.zoom = !t.zoom;
                 }
             }
-            'h' | 'l' | 'j' | 'k' => {
+            _ => {
+                let Some(dir) = direction else {
+                    return !s.reading && s.active().is_some_and(|p| p.key(e));
+                };
                 s.stop_reading();
                 if let Some(t) = s.tabs.get_mut(s.current) {
                     let old = t.ws.focus;
-                    t.cycle(ch == 'h' || ch == 'k');
+                    t.navigate(dir);
                     if old != t.ws.focus {
                         s.ime.cancel();
                     }
                 }
             }
-            _ => return !s.reading && s.active().is_some_and(|p| p.key(e)),
         }
         return true;
     }
@@ -672,6 +692,20 @@ fn main() {
     }));
     let app = app
         .with_state(state)
+        .on_close_request(|s, _| {
+            if s.confirm_exit() {
+                rune::CloseResponse::Defer
+            } else {
+                rune::CloseResponse::Close
+            }
+        })
+        .on_quit_request(|s, _| {
+            if s.confirm_exit() {
+                rune::QuitResponse::Defer
+            } else {
+                rune::QuitResponse::Quit
+            }
+        })
         .on_ime(ime::handle)
         .on_focus(|s, focused, _| {
             if !focused {

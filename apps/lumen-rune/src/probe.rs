@@ -2,6 +2,8 @@
 //! apps/lumen-desktop/src/acceptance/performance.rs. Never run on the user's shell.
 use super::*;
 #[cfg(windows)]
+mod guards;
+#[cfg(windows)]
 mod interactions;
 // Isolated test window only. Send the real WM_DPICHANGED on its owning
 // thread. Windows keeps both physical monitors at their original scaling.
@@ -177,6 +179,10 @@ impl Probe {
             && std::env::var_os("LUMEN_RUNE_TYPESET_PROBE").is_some()
         {
             return self.interactions(s, tx, age.as_millis());
+        }
+        #[cfg(windows)]
+        if let Ok(scenario) = std::env::var("LUMEN_RUNE_GUARDS") {
+            return self.guards(s, tx, age.as_millis(), &scenario);
         }
         let draws = s.draws.get();
         let scale = s.prefs.display.scale;

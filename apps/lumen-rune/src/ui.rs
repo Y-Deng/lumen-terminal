@@ -618,7 +618,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .size(w, h)
                     .fill(Color::srgba_u8(4, 8, 13, 168))
                     .on_wheel(|_: &mut State, _: WheelEvent, _: &mut Tx| true)
-                    .on_press(|s: &mut State| s.open(Panel::Closed)),
+                    .on_press(State::dismiss),
             )
             .child(settings(s, w, h));
     }
@@ -791,11 +791,13 @@ fn display(s: &State) -> El {
 fn settings(s: &State, w: f32, h: f32) -> El {
     let a = accent(s);
     let width = (w - 32.).min(548.);
-    let height = (h - 32.).min(if matches!(s.panel, Panel::Close(_)) {
-        198.
-    } else {
-        544.
-    });
+    let height = (h - 32.).min(
+        if matches!(s.panel, Panel::Close(_) | Panel::Quit | Panel::CopyFailed) {
+            198.
+        } else {
+            544.
+        },
+    );
     let mut card = col()
         .key("panel")
         .absolute(((w - width) * 0.5).floor(), ((h - height) * 0.45).floor())
@@ -805,28 +807,45 @@ fn settings(s: &State, w: f32, h: f32) -> El {
         .border(1., c(0x384451))
         .shadow(16., 32., Color::srgba_u8(0, 0, 0, 130));
     let close = tool(&X, "", MID).on_press(|s: &mut State| s.open(Panel::Closed));
-    if let Panel::Close(id) = s.panel {
+    if s.panel == Panel::CopyFailed {
         return card
             .px(24.)
             .py(22.)
-            .gap(18.)
-            .child(label("关闭当前窗格？", TXT, 18.))
+            .gap(14.)
+            .child(label("复制未完成", TXT, 18.))
+            .child(label("部分原文已不可用，剪贴板保持不变。", MID, 14.))
+            .child(label("请滚动到对应回复后重试，或缩小选区。", MID, 13.))
+            .child(spacer())
+            .child(button("知道了").on_press(State::dismiss));
+    }
+    if matches!(s.panel, Panel::Quit | Panel::Close(_)) {
+        let (title, action) = if s.panel == Panel::Quit {
+            (
+                format!("退出 Lumen 并关闭全部 {} 个会话？", s.panes.borrow().len()),
+                "退出 Lumen",
+            )
+        } else {
+            ("关闭当前窗格？".to_owned(), "关闭窗格")
+        };
+        return card
+            .px(24.)
+            .py(22.)
+            .gap(14.)
+            .child(label(title, TXT, 18.))
             .child(label(
                 "正在运行的进程会退出，未保存的内容可能丢失。",
                 MID,
                 13.,
             ))
+            .child(label("Esc 取消    Enter 确认", MID, 12.))
             .child(spacer())
             .child(
                 row()
                     .w_full()
                     .gap(12.)
                     .child(spacer())
-                    .child(button("取消").on_press(|s: &mut State| s.open(Panel::Closed)))
-                    .child(button("关闭窗格").on_press(move |s: &mut State| {
-                        s.close(id);
-                        s.open(Panel::Closed);
-                    })),
+                    .child(button("取消").on_press(State::dismiss))
+                    .child(button(action).on_press(State::accept)),
             );
     }
     let header = row()
@@ -959,9 +978,16 @@ fn settings(s: &State, w: f32, h: f32) -> El {
             ))
             .child(action(
                 &OPEN,
-                "在新标签恢复布局",
-                "打开新会话",
+                "恢复已保存布局",
+                "保留已有会话",
                 State::load_layout,
+            ))
+            .child(control(
+                "启动时恢复已保存布局",
+                switch(s.prefs.display.restore_layout, a).on_press(|s: &mut State| {
+                    s.prefs.display.restore_layout = !s.prefs.display.restore_layout;
+                    s.prefs.save();
+                }),
             ))
             .child(action(&X, "关闭当前窗格", "需确认", |s| {
                 if let Some(id) = s.id() {

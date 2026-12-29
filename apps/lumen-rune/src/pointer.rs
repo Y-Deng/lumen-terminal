@@ -65,7 +65,7 @@ fn select(core: &mut Core, anchor: Point, end: Point, clicks: u32, dragged: bool
 /// Marked OpenTUI cells identify a block, not individual glyphs. Decode each
 /// touched block once. Keep using the terminal's text extraction for plain
 /// spans so combining characters and double-width glyphs survive copying.
-pub fn copy_text<'a>(core: &Core, source: impl Fn(u32) -> Option<&'a str>) -> String {
+pub fn copy_text(core: &Core, mut source: impl FnMut(u32) -> Option<String>) -> Option<String> {
     let text = core
         .term
         .selection_to_string()
@@ -75,7 +75,7 @@ pub fn copy_text<'a>(core: &Core, source: impl Fn(u32) -> Option<&'a str>) -> St
             .chars()
             .any(|c| (0x100000..0x10f000).contains(&(c as u32)))
     {
-        return text;
+        return Some(text);
     }
     let mut first = Point::new(Line(0), Column(0));
     let mut last = Point::new(Line(core.rows as i32 - 1), Column(core.cols as usize - 1));
@@ -111,14 +111,19 @@ pub fn copy_text<'a>(core: &Core, source: impl Fn(u32) -> Option<&'a str>) -> St
             if run < col {
                 line.push_str(&core.term.bounds_to_string(pos(run), pos(col - 1)));
             }
-            if seen.insert(id)
-                && let Some(block) = source(id)
-            {
+            if seen.insert(id) {
+                // Atomic copy: one unresolved marker must not silently delete a
+                // formula or replace the previous clipboard with partial text.
+                let block = source(id)?;
+                let start = line.len();
                 line.extend(
                     block
                         .chars()
                         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t')),
                 );
+                if line[start..].trim().is_empty() {
+                    return None;
+                }
             }
             run = col + 1;
         }
@@ -126,10 +131,10 @@ pub fn copy_text<'a>(core: &Core, source: impl Fn(u32) -> Option<&'a str>) -> St
             line.push_str(&core.term.bounds_to_string(pos(run), pos(to - 1)));
         }
         if run == from || !line.trim().is_empty() {
-            lines.push(line.trim_end().to_owned());
+            lines.push(line);
         }
     }
-    lines.join("\n")
+    Some(lines.join("\n"))
 }
 
 impl Terminal {
@@ -266,10 +271,14 @@ mod tests {
         let b = point(&core, (2, 1));
         select(&mut core, b, a, 1, true);
         assert_eq!(
-            copy_text(&core, |id| (id == 0x123456).then_some("正文 $x$")),
-            "a正文 $x$\nb"
+            copy_text(&core, |id| (id == 0x123456).then(|| "正文 $x$".to_owned())).as_deref(),
+            Some("a正文 $x$\nb")
         );
-        assert_eq!(copy_text(&core, |_| None), "a\nb");
+        assert!(copy_text(&core, |_| None).is_none());
+        assert!(copy_text(&core, |_| Some(String::new())).is_none());
+        core.feed("\x1b[1;3H\x1b[38;2;0;0;2m\u{100002}".as_bytes());
+        select(&mut core, a, b, 1, true);
+        assert!(copy_text(&core, |id| (id != 2).then(|| "first".into())).is_none());
     }
 
     #[test]
