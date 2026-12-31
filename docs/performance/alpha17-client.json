@@ -1,0 +1,111 @@
+{
+  "version": "0.1.0-alpha.17",
+  "sha256": "EAA67A998E62A0A75BA3B8F28249B80D5BC27848CF2578A69A45C38471878F0D",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "visibleInput": {
+    "n": 122,
+    "p50us": 32433,
+    "p95us": 38631,
+    "p99us": 59019,
+    "maxUs": 80734
+  },
+  "visibleScroll": {
+    "n": 122,
+    "p50us": 32658,
+    "p95us": 37161,
+    "p99us": 39512,
+    "maxUs": 262974
+  },
+  "burst": {
+    "count": 96,
+    "reports": 96,
+    "rows": 288
+  },
+  "rich": {
+    "firstMixedFromCommandUs": 423636,
+    "farJumpToMixedUs": 79221,
+    "down": 204,
+    "up": 168,
+    "visibleChanges": 154,
+    "visibleGaps": {
+      "n": 155,
+      "p50us": 16933,
+      "p95us": 32792,
+      "p99us": 36316,
+      "maxUs": 37200
+    },
+    "gapsOver25ms": 13,
+    "reversalGaps": {
+      "n": 11,
+      "p50us": 16034,
+      "p95us": 31401,
+      "p99us": 31401,
+      "maxUs": 31401
+    },
+    "vectors": 9,
+    "pictures": 2,
+    "farLine": 1803,
+    "farVectors": 10,
+    "farPictures": 2,
+    "liveWorkers": 0,
+    "sendingLag": {
+      "n": 288,
+      "p50us": 5486,
+      "p95us": 12512,
+      "p99us": 13139,
+      "maxUs": 13603
+    }
+  },
+  "floatShow": {
+    "n": 18,
+    "p50us": 30898,
+    "p95us": 43524,
+    "p99us": 43524,
+    "maxUs": 43524
+  },
+  "floatHide": {
+    "n": 18,
+    "p50us": 38721,
+    "p95us": 42910,
+    "p99us": 42910,
+    "maxUs": 42910
+  },
+  "sampling": "PrintWindow client readback including capture overhead",
+  "idle": {
+    "firstPtyInputMs": 226,
+    "warmupMs": 9043,
+    "warmupCpuMs": 4203.125,
+    "durationMs": 10928,
+    "cpuMs": 0,
+    "workingSet": 145227776,
+    "peakWorkingSet": 191733760,
+    "privateBytes": 152887296
+  },
+  "imeMessages": "a b中文测试人人𠀋c d",
+  "inputWritten": {
+    "n": 29,
+    "p50us": 819,
+    "p95us": 1954,
+    "p99us": 47338,
+    "maxUs": 47338
+  },
+  "inputRedrawn": {
+    "n": 29,
+    "p50us": 1325,
+    "p95us": 3497,
+    "p99us": 4261,
+    "maxUs": 4261
+  },
+  "worker": {
+    "firstBatchUs": 92288,
+    "batches": {
+      "n": 74,
+      "p50us": 29652,
+      "p95us": 46025,
+      "p99us": 150443,
+      "maxUs": 150443
+    },
+    "peakSampledPrivateBytes": 13537280,
+    "peakSampledWorkingBytes": 25174016
+  }
+}

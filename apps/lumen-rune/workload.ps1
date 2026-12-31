@@ -1,13 +1,14 @@
 # Sourced by measure-flow.ps1. Send messages only to the isolated test process.
 Add-Type -AssemblyName System.Windows.Forms
 if(!('RuneScroll' -as [type])){
-Add-Type @'
+Add-Type @"
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 public static class RuneScroll {
+$pixelProbe
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
@@ -26,7 +27,7 @@ public static class RuneScroll {
     static Point At(IntPtr h,int x,int y,int simulated=0){
         double scale=(simulated>0?simulated:GetDpiForWindow(h))/96.0;
         Point p=new Point{x=(int)(x*scale),y=(int)(y*scale)};
-        if(!ClientToScreen(h,ref p)||WindowFromPoint(p)!=h)throw new Exception("Test area covered");
+        if(!ClientToScreen(h,ref p)||(!Capture && WindowFromPoint(p)!=h))throw new Exception("Test area covered");
         return p;
     }
     static void Send(IntPtr h,uint m,int w,int l){
@@ -40,17 +41,17 @@ public static class RuneScroll {
         Send(h,0x101,111+n,l|unchecked((int)0xc0000000));
     }
     public static long[] Toggle(IntPtr h,int pid,int n){
+        Guard(h,pid);
         var control=At(h,1261,20);
         var pixel=At(h,25,53);
         double scale=GetDpiForWindow(h)/96.0;
         int client=XY((int)(1261*scale),(int)(20*scale));
         var samples=new List<long>();
-        IntPtr dc=GetDC(IntPtr.Zero);
-        try{
-            uint initial=GetPixel(dc,pixel.x,pixel.y);
+        using(var pixels=new Pixels(h)){
+            uint initial=pixels.Read(pixel);
             for(int i=0;i<n;i++){
                 Guard(h,pid);
-                if(WindowFromPoint(control)!=h) throw new Exception("Button covered");
+                if(!Capture && WindowFromPoint(control)!=h) throw new Exception("Button covered");
                 Send(h,0x200,0,client+1);
                 Send(h,0x200,0,client);
                 Thread.Sleep(10);
@@ -59,14 +60,14 @@ public static class RuneScroll {
                 Send(h,0x202,0,client);
                 while(true){
                     Guard(h,pid);
-                    uint current=GetPixel(dc,pixel.x,pixel.y);
+                    uint current=pixels.Read(pixel);
                     long us=(Stopwatch.GetTimestamp()-start)*1000000/Stopwatch.Frequency;
                     if(us>1300000)throw new Exception("Float did not toggle at "+i);
                     if((initial==current)==(i%2==1)){samples.Add(us);break;}
                 }
                 Thread.Sleep(i==0?1450:105);
             }
-        }finally{ReleaseDC(IntPtr.Zero,dc);}
+        }
         return samples.ToArray();
     }
     public static int[] Origin(IntPtr h,int pid){
@@ -77,36 +78,55 @@ public static class RuneScroll {
     // Fixed-rate wheel delivery independent of redraw. Observe the winbar
     // colour that the editor updates only on real WinScrolled events.
     public static long[][] Sweep(IntPtr h,int pid,int direction,int count,int period){
+        Guard(h,pid);
         var p=At(h,25,53);
         var target=At(h,210,182);
         double scale=GetDpiForWindow(h)/96.0;
         int client=XY((int)(210*scale),(int)(182*scale));
         var seen=new List<long>(); var sent=new List<long>();var colors=new List<long>();
-        IntPtr dc=GetDC(IntPtr.Zero);
-        try{
-            uint color=GetPixel(dc,p.x,p.y);
+        using(var pixels=new Pixels(h)){
+            uint color=pixels.Read(p);
             colors.Add(color);
             var clock=Stopwatch.StartNew();
-            for(;;){
+            void Wheel(long us){
                 Guard(h,pid);
-                long us=clock.ElapsedTicks*1000000/Stopwatch.Frequency;
-                if(sent.Count<count && us>=sent.Count*period){
-                    if(WindowFromPoint(target)!=h)throw new Exception("Test window covered");
-                    Send(h,0x200,0,client+1);
-                    Send(h,0x200,0,client);
-                    int dir=direction!=0?direction:((sent.Count/24)%2==0?-1:1);
-                    Send(h,0x20a,(dir*120)<<16,XY(target.x,target.y));
-                    sent.Add(us);
-                }
-                uint cur=GetPixel(dc,p.x,p.y);
-                if(cur!=color){
-                    colors.Add(cur);
-                    seen.Add(clock.ElapsedTicks*1000000/Stopwatch.Frequency);
-                    color=cur;
-                }
-                if(us>=(count-1)*period+190000)break;
+                if(!Capture && WindowFromPoint(target)!=h)throw new Exception("Test window covered");
+                Send(h,0x200,0,client+1);
+                Send(h,0x200,0,client);
+                int dir=direction!=0?direction:((sent.Count/24)%2==0?-1:1);
+                Send(h,0x20a,(dir*120)<<16,XY(target.x,target.y));
+                sent.Add(us);
             }
-        }finally{ReleaseDC(IntPtr.Zero,dc);}
+            // PrintWindow can take longer than one input period. Keep the
+            // posting clock independent from synchronous frame readbacks.
+            using var stop=new CancellationTokenSource();
+            var post=Capture?System.Threading.Tasks.Task.Run(()=>{
+                while(!stop.IsCancellationRequested && sent.Count<count){
+                    var now=clock.ElapsedTicks*1000000/Stopwatch.Frequency;
+                    var left=sent.Count*period-now;
+                    if(left<=0)Wheel(now);
+                    else if(left>2000)Thread.Sleep(1);
+                    else Thread.SpinWait(400);
+                }
+            }):null;
+            try{
+                for(;;){
+                    Guard(h,pid);
+                    long us=clock.ElapsedTicks*1000000/Stopwatch.Frequency;
+                    if(post==null && sent.Count<count && us>=sent.Count*period)Wheel(us);
+                    uint cur=pixels.Read(p);
+                    if(cur!=color){
+                        colors.Add(cur);
+                        seen.Add(clock.ElapsedTicks*1000000/Stopwatch.Frequency);
+                        color=cur;
+                    }
+                    if(us>=(count-1)*period+190000)break;
+                }
+            }finally{
+                stop.Cancel();
+                post?.GetAwaiter().GetResult();
+            }
+        }
         return new long[][]{sent.ToArray(),seen.ToArray(),colors.ToArray()};
     }
     public static int Cross(IntPtr h,int pid,int n,int simulated){
@@ -122,7 +142,7 @@ public static class RuneScroll {
         return p.x;
     }
 }
-'@
+"@
 }
 function Measure-Monitors($h,$owner,$dir,$trace,$bin){
     $screens=@([System.Windows.Forms.Screen]::AllScreens|Sort-Object { $_.Bounds.Left })
@@ -286,7 +306,11 @@ function Save-TestScreen($h,$owner,$file){
     $b=[Drawing.Bitmap]::new($a[2],$a[3])
     $g=[Drawing.Graphics]::FromImage($b)
     try{
-        $g.CopyFromScreen($a[0],$a[1],0,0,$b.Size)
+        if([RuneScroll]::Capture){
+            $dc=$g.GetHdc()
+            try{if(![RuneScroll]::PrintWindow($h,$dc,3)){throw 'Cannot capture test client'}}
+            finally{$g.ReleaseHdc($dc)}
+        }else{$g.CopyFromScreen($a[0],$a[1],0,0,$b.Size)}
         $b.Save($file,[Drawing.Imaging.ImageFormat]::Png)
     }finally{$g.Dispose();$b.Dispose()}
 }

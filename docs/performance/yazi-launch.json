@@ -1,0 +1,36 @@
+[
+  {
+    "aliasSha256": "6e53074829b788cc7ecb871077533621b7c833decb16c21c7bc49676a3ff22f4",
+    "yaziSha256": "314b30de6f68a783d1e89cdfa72b808495288a9a6f67085f5fe88c02c03044c8",
+    "firstUs": 501841,
+    "solo": {
+      "n": 30,
+      "p50us": 64878,
+      "p95us": 73587,
+      "p99us": 76819
+    },
+    "concurrent": {
+      "n": 48,
+      "p50us": 98574,
+      "p95us": 123973,
+      "p99us": 129854
+    }
+  },
+  {
+    "aliasSha256": "f555fa0a3bc09267e67d32e489cfd3f12089f016fae5f057d145c3f3ce47598e",
+    "yaziSha256": "314b30de6f68a783d1e89cdfa72b808495288a9a6f67085f5fe88c02c03044c8",
+    "firstUs": 575481,
+    "solo": {
+      "n": 30,
+      "p50us": 85276,
+      "p95us": 104723,
+      "p99us": 115487
+    },
+    "concurrent": {
+      "n": 48,
+      "p50us": 120579,
+      "p95us": 230815,
+      "p99us": 276976
+    }
+  }
+]

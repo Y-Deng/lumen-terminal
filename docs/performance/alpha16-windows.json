@@ -1,0 +1,103 @@
+{
+  "version": "0.1.0-alpha.16",
+  "sha256": "EBD7929EE170DC6CAB4841C462002213DF44A6BDAF6F0DE05677C0F4ACA1F608",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "idle": {
+    "firstPtyInputMs": 190,
+    "warmupMs": 8948,
+    "warmupCpuMs": 5390.625,
+    "durationMs": 11038,
+    "cpuMs": 0,
+    "workingSet": 150138880,
+    "peakWorkingSet": 196964352,
+    "privateBytes": 152604672
+  },
+  "imeMessages": "a b中文测试人人𠀋c d",
+  "inputWritten": {
+    "n": 29,
+    "p50us": 882,
+    "p95us": 1895,
+    "p99us": 4073,
+    "maxUs": 4073
+  },
+  "inputRedrawn": {
+    "n": 29,
+    "p50us": 1817,
+    "p95us": 3216,
+    "p99us": 3323,
+    "maxUs": 3323
+  },
+  "visibleInput": {
+    "n": 122,
+    "p50us": 11415,
+    "p95us": 16125,
+    "p99us": 19305,
+    "maxUs": 21177
+  },
+  "visibleScroll": {
+    "n": 122,
+    "p50us": 12482,
+    "p95us": 16123,
+    "p99us": 18756,
+    "maxUs": 19634
+  },
+  "burst": {
+    "count": 96,
+    "reports": 96,
+    "rows": 288
+  },
+  "rich": {
+    "firstMixedFromCommandUs": 383755,
+    "farJumpToMixedUs": 90804,
+    "down": 204,
+    "up": 168,
+    "visibleChanges": 210,
+    "visibleGaps": {
+      "n": 211,
+      "p50us": 10834,
+      "p95us": 31789,
+      "p99us": 65792,
+      "maxUs": 121008
+    },
+    "gapsOver25ms": 16,
+    "reversalGaps": {
+      "n": 11,
+      "p50us": 16701,
+      "p95us": 121008,
+      "p99us": 121008,
+      "maxUs": 121008
+    },
+    "vectors": 9,
+    "pictures": 2,
+    "farLine": 1803,
+    "farVectors": 10,
+    "farPictures": 2,
+    "liveWorkers": 0
+  },
+  "floatShow": {
+    "n": 18,
+    "p50us": 13230,
+    "p95us": 23269,
+    "p99us": 23269,
+    "maxUs": 23269
+  },
+  "floatHide": {
+    "n": 18,
+    "p50us": 13574,
+    "p95us": 19892,
+    "p99us": 19892,
+    "maxUs": 19892
+  },
+  "worker": {
+    "firstBatchUs": 85833,
+    "batches": {
+      "n": 74,
+      "p50us": 32185,
+      "p95us": 37812,
+      "p99us": 44261,
+      "maxUs": 44261
+    },
+    "peakSampledPrivateBytes": 13307904,
+    "peakSampledWorkingBytes": 24924160
+  }
+}
