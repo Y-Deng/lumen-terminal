@@ -2,13 +2,13 @@
 
 **Lumen 是面向编程和科研写作的原生图形终端。** 打开窗口就能使用 Shell。你可以在一个窗格里用 Neovim 写论文，在另一个窗格里运行计算，按 `Alt+F` 呼出 Lcode 讨论结果。公式、表格和插图显示在编辑或对话的位置，光标仍由终端程序控制。
 
-[快速开始](#快速开始) · [常用操作](#常用操作) · [编辑和预览](#编辑和预览) · [在回复与文件间往返](#在回复与文件间往返) · [从源码开发](#从源码开发)
+[快速开始](#快速开始) · [常用操作](#常用操作) · [编辑和预览](#编辑和预览) · [在回复与文件间往返](#在回复与文件间往返) · [插件](#插件) · [从源码开发](#从源码开发)
 
 ## 快速开始
 
 ### Windows x64
 
-运行 **Lumen-Setup-0.1.0-alpha.16-windows-x64.exe**，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Lumen`。安装程序自带所有可选组件，可离线安装，无需旧版本或管理员权限。完整安装包含 Neovim 与 LazyVim、Yazi 和 Lcode。仅终端模式保留分屏、浮窗、命令行预览与原生排版。
+运行 **Lumen-Setup-0.1.0-alpha.17-windows-x64.exe**，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Lumen`。安装程序自带所有可选组件，可离线安装，无需旧版本或管理员权限。核心安装包含终端、Neovim、LazyVim、原生排版、工作区和插件管理。完整安装另含 Yazi 与 Lcode，后续可分别选装。
 
 重新运行安装程序可添加、取消勾选或修复组件。在 Lumen 中运行 `lumen component list` 查看组件，`lumen doctor` 检查所选组件的文件是否齐全、大小是否符合清单。Windows PDF 使用系统 PDF 接口。TikZ 另需安装 TeX Live 或 MiKTeX 并提供 pdflatex。
 
@@ -32,7 +32,7 @@
 
 | 平台 | 当前范围 | 说明 |
 | --- | --- | --- |
-| Windows x64 | 本地 `0.1.0-alpha.16` 体验构建 | [打包及 Windows 验收](apps/lumen-rune/README.md#源码复现)。按组件装配当前源码和锁定的上游依赖。 |
+| Windows x64 | 本地 `0.1.0-alpha.17` 体验构建 | [打包及 Windows 验收](apps/lumen-rune/README.md#源码复现)。按组件装配当前源码和锁定的上游依赖。 |
 | macOS | 有应用装配和测试脚本 | [macOS 构建](platforms/macos/README.md)。本次未在 Mac 上复验，应用包不含 Windows 版 Lcode。 |
 | Linux x86_64 | 有运行文件装配和检查脚本 | [Linux 构建](platforms/linux/README.md)。本次未在 Linux 桌面验收。 |
 
@@ -112,6 +112,36 @@ Windows 下显示设置和布局默认保存在 `%LOCALAPPDATA%\LumenRune\displa
 
 `Space` 是随包配置的 Leader。若自定义键位覆盖了映射，可用 `:LcodeSend`、可视选区的 `:'<,'>LcodeSend` 和 `:LcodeReturn`。有多个匹配目标时按提示选择。发送前请关闭 Lcode 的对话框并回到普通输入模式。选区可能包含未保存的内容，请在提交给模型前检查草稿。
 
+## 插件
+
+在 Lumen 内按 `Ctrl+,` → **插件** 查看版本、命令、权限、依赖和最近一次异常退出。复制本地插件目录的完整路径，点击安装或更新，核对清单后确认。设置界面也支持停用、恢复、回滚、卸载和应用剪贴板中的 `键=值`。插件以当前用户身份运行，**请只安装读过或信任的代码**。敏感凭据不要放到插件设置中。
+
+### 试用选区统计
+
+此示例只需用户自行提供 Python 3.10+，无需 pip。若系统未在 PATH 上提供 Python，可从设有 `LUMEN_PYTHON` 的环境启动 Lumen，值为解释器绝对路径。下面的命令在 Lumen 的 PowerShell 中执行。
+
+~~~powershell
+$example = Join-Path $env:LUMEN_HOME 'examples/plugins/science'
+lumen plugin inspect $example
+lumen plugin install $example
+lumen plugin list
+nvim
+~~~
+
+在新缓冲区输入 `2, 4, 6, 8`，按 Esc 后用 `V` 选中这行，再按 **Alt+Shift+M**。浮窗显示样本数、均值 5 和样本标准差 2.58199。按 Enter 关闭浮窗。公式放在 Neovim 的 `l` 寄存器中，按 Esc 再输入 `"lp` 可粘贴，源文件不会自动修改。
+
+| 操作 | 命令 |
+| --- | --- |
+| 查看命令及诊断 | `lumen plugin help`、`lumen plugin doctor` |
+| 在当前 Shell 运行已安装命令 | `lumen plugin run COMMAND`。Yazi 和 Lcode 还可用 `yazi`、`lcode` |
+| 启用、停用和移除 | `lumen plugin enable science`、`lumen plugin disable science`、`lumen plugin remove science` |
+| 从更高版本的本地目录更新并选择回退 | `lumen plugin update DIR`、`lumen plugin rollback science` |
+| 恢复安装器已提供的官方插件 | `lumen plugin install yazi` 或 `lumen plugin install lcode` |
+
+卸载保留用户设置与数据。安装器提供的组件可通过管理器注销，若需回收安装文件，请退出 Lumen 重新运行 Setup 并取消勾选对应组件。首次添加未安装的官方组件也可使用同一离线安装器。没有在线插件市场。
+
+[插件清单和兼容性](docs/plugin-api/manifest.md) · [SDK 和示例](docs/plugin-development/editor.md) · [权限边界](docs/plugin-api/README.md) · [架构图](ARCHITECTURE.md) · [性能测量](docs/performance/README.md)
+
 ## 从源码开发
 
 建议从最新的 `origin/main` 创建独立开发分支。准备 Git、Node.js 22+、rustup 以及平台编译工具。在 Windows 上使用 PowerShell 7 和 MSVC 工具链。
@@ -137,4 +167,4 @@ npm start
 
 Rune 使用独立的 Cargo 工作区和 Rust 1.99.1。根工作区使用 Rust 1.91.1。`cargo test --workspace --locked` 只覆盖共享工作区，请使用 `npm test` 同时运行两组测试。真实界面和工具联动需要另跑平台验收。
 
-[贡献指南](CONTRIBUTING.md) · [架构说明](docs/ARCHITECTURE.md) · [排版和性能测试](apps/lumen-rune/BENCHMARK.md) · [平台验收记录](EVIDENCE.md)
+[贡献指南](CONTRIBUTING.md) · [架构说明](ARCHITECTURE.md) · [排版和性能测试](apps/lumen-rune/BENCHMARK.md) · [平台验收记录](EVIDENCE.md)
