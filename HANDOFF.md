@@ -1,3 +1,42 @@
+# Rune alpha.17 交接 · 2026-12-31
+
+请先读本页、[TASK](TASK.md)、[STATUS](STATUS.md)、[EVIDENCE](EVIDENCE.md) 与 [架构](ARCHITECTURE.md) 的 alpha.17 部分。旧任务仍按原日期留存，下方历史指令不适用于本轮。
+
+## 入口与恢复
+
+- Git 项目为 Y-Deng/lumen-terminal。基线 3b57f72，分支 `feature/rune-plugin-architecture`，本地安装程序内源码为 917c5e4。之后 e8d126d 记录实测指标，4764289 调整 Unix 解锁并添加回归测试，Windows 的 Lease 仍为原有 File。验收记录另作提交。复核当前分支、工作区、远程和已推送范围，优先复用同一工作树。保留本机原有配置、备份和两个安装程序。不要把运行产物加入 Git。
+- Windows x64 开发依赖见 [Windows 构建说明](apps/lumen-rune/README.md#源码复现)。确保 MSVC、Windows SDK、PowerShell 7.2+、Node 22.13+、Git、Rustup 可用。共享包用 1.91.1，Rune 用 1.99.1。首次构建需要网络。只在校验过完整缓存的机器才使用离线选项。
+- 在实际仓库根目录执行。以下命令假设工作树已在所需分支上且干净。如有其他改动，先辨明归属。准备时间和磁盘占用取决于缓存状态。
+
+~~~powershell
+git status -sb
+git remote -v
+git log -6 --oneline
+npm run rune:prepare
+node tools/check-architecture.mjs --rune
+cargo +1.91.1 test --workspace --locked
+cargo +1.91.1 clippy --workspace --all-targets --locked -- -D warnings
+cargo +1.99.1 test --release --locked --manifest-path apps/lumen-rune/Cargo.toml
+node --test tools/opencode/patches.test.mjs platforms/windows/components.test.mjs
+~~~
+
+独立打包时使用 `npm run setup:windows -- --output NEW_DIR`。用空目录替换 NEW_DIR。运行时不需要历史安装程序。验证跨版本升级时才提供旧版安装程序。创建新的短结果目录，使用 `platforms/windows/test-setup.ps1` 的隔离模式，避免写入日常安装。安装与卸载前先退出使用中的程序。测试要验证改动过的配置和自建文件未丢失。旧版 Inno 日志会在最终卸载时清除旧版受管文件，不要在发行文件内保存个人改动。其余命令见 [EVIDENCE](EVIDENCE.md) 和 [性能指南](docs/performance/README.md)。
+
+## 先处理什么
+
+1. 用第二个实际客户端在无核心改动的前提下验证工程内多编辑器选择、未发送草稿、应用返回票据与原消息锚点。新增最小双向确认协议，覆盖过期、编辑器重启、两个同工程 AI 窗格、隐藏浮窗和滚动后返回。保留现有 Lcode 兼容路径直至同一套测试通过。
+2. 交错复测旧版、最小安装、完整安装的 P95/P99 及最慢样本。分解 Yazi 子进程启动、命令校验、注册表写入与回收的耗时，保留权限校验。不要以减少滚轮事件或忽略长尾换数字。增加高 DPI、中文候选及多小时会话验证。
+3. 监测 Unix 上多个进程并行启动、正常退出与崩溃后的锁寿命，保留重复描述符回归测试。针对已安装的官方插件预备可信增量更新策略。保持当前明确选装、无自动下载的原则。补断电后清理和完整子进程的系统级受限执行。分别在真实 macOS、Linux 桌面完成原生打包和交互测试。
+4. 用户当前仅授权在现有公开仓库推送开发分支，本轮没有授权合并、发版或上传可执行文件。验证分支与 main 的差异和实际 CI，获得新授权再处理整合。
+
+## 可直接交给下一位 Agent
+
+> 在 Y-Deng/lumen-terminal 的 feature/rune-plugin-architecture 上接续 Rune alpha.17。先核对工作区、Git 历史与远端，并完整阅读根目录 TASK、STATUS、EVIDENCE、HANDOFF 和 ARCHITECTURE 的当前部分，查看 docs/plugin-api 与 docs/plugin-development/editor.md。使用现有可信进程插件和 SDK 为第二个 AI 客户端做不修改核心的集成验证，优先测同工程两个 Neovim 窗格、选区、草稿、精确跳转与返回原锚点。先用本地合成回复与真实 TUI 验证，避免上传用户数据。若必须修改核心，先用失败用例证明缺口，保留 Lcode 兼容层，提炼无应用名的最小协议。运行两个 Rust 工作区、CLI、编辑器与窗口联动测试，在相同桌面负载下对照输入、反向滚动和 Yazi 启动。记录未验证项目并更新四份交接文档。保留现有配置、Git 历史与本地安装程序。未获新授权不得合入 main、发布版本、改标签或上传二进制。
+
+---
+
+以下为此前交接，路径、基线与权限只适用于相应历史任务。
+
 # Lumen · Rune 单前端交接 · 2026-12-28
 
 后续开发从最新的 `origin/main` 创建短期分支，见[贡献指南](CONTRIBUTING.md)。`refactor/rune-only-20261228`、代码提交 `f56aa4a` 与整合候选 `443b352` 供追溯。Iced 开发版已弃用，只有明确需要历史对照时才运行 `npm run test:iced`。旧 Ubuntu 字形问题仍未修复，不再是 Rune 测试项。
