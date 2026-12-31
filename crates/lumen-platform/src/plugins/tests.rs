@@ -338,6 +338,23 @@ fn invalid_api_platform_permission_or_entry_cannot_be_registered() {
     assert!(store.snapshot().is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn dropping_registry_lock_does_not_wait_for_inherited_descriptors() {
+    let scratch = tempfile::tempdir().unwrap();
+    let store = fixture(&scratch);
+    for shared in [false, true] {
+        let owner = lock(&store.home, "registry.writer", shared).unwrap();
+        let inherited = owner.0.try_clone().unwrap();
+        assert!(lock(&store.home, "registry.writer", false).is_err());
+        drop(owner);
+        let writer = lock(&store.home, "registry.writer", false).unwrap();
+        drop(inherited);
+        assert!(lock(&store.home, "registry.writer", true).is_err());
+        drop(writer);
+    }
+}
+
 #[test]
 fn leases_and_writer_contention_never_force_close_running_plugins() {
     let scratch = tempfile::tempdir().unwrap();

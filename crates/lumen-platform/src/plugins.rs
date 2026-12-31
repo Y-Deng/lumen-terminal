@@ -104,7 +104,24 @@ struct Store<'a> {
     home: PathBuf,
 }
 
-fn lock(dir: &Path, id: &str, shared: bool) -> Result<File, String> {
+// A fork can briefly duplicate the locked file before the child calls exec.
+// On Unix closing only our handle would leave the lock alive until the last
+// duplicate closes. Explicitly end this lease when the owner leaves scope.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct Lease(File);
+
+#[cfg(unix)]
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = File::unlock(&self.0);
+    }
+}
+
+#[cfg(not(unix))]
+pub type Lease = File;
+
+fn lock(dir: &Path, id: &str, shared: bool) -> Result<Lease, String> {
     if !manifest::id_ok(id) {
         return Err("无效的插件 ID".into());
     }
@@ -128,18 +145,20 @@ fn lock(dir: &Path, id: &str, shared: bool) -> Result<File, String> {
         file.try_lock()
     }
     .map_err(|_| format!("{id} 正在使用或更新中，请先退出后重试"))?;
+    #[cfg(unix)]
+    let file = Lease(file);
     Ok(file)
 }
 
-/// Hold this file until the child exits. Resolve the command again after
+/// Hold this lease until the child exits. Resolve the command again after
 /// acquiring it, since the initial GUI or CLI snapshot may be stale.
-pub fn lease(id: &str) -> Result<File, String> {
+pub fn lease(id: &str) -> Result<Lease, String> {
     lock(&state_dir()?, id, true)
 }
 
 /// Resolve and lease from one consistent snapshot. Keep the file open until
 /// the plugin exits. Independent launches can read the same snapshot in parallel.
-pub fn resolve_leased(root: &Path, name: &str) -> Result<(Plugin, File), String> {
+pub fn resolve_leased(root: &Path, name: &str) -> Result<(Plugin, Lease), String> {
     Store {
         root,
         home: state_dir()?,
@@ -203,7 +222,7 @@ pub fn prepare_install(args: &mut Vec<String>) -> Result<String, String> {
 }
 
 impl Store<'_> {
-    fn resolve_leased(&self, name: &str) -> Result<(Plugin, File), String> {
+    fn resolve_leased(&self, name: &str) -> Result<(Plugin, Lease), String> {
         // Same lock order as manage(): registry first, then package. Release
         // the registry as soon as the selected revision cannot be replaced.
         let registry = lock(&self.home, "registry.writer", true)?;
