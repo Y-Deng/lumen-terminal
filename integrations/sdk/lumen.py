@@ -6,14 +6,19 @@ import io
 import os
 from pathlib import Path
 import subprocess
+from lumen_editor import editor, workspace, _root, _session
+
+__all__ = ["editor", "workspace", "display"]
 
 
 def _call(*args: str, text: str | None = None) -> None:
+    if os.getenv("LUMEN_PLUGIN_ID"):
+        _session("display")
     home = os.environ.get("LUMEN_HOME")
     if not home:
         raise RuntimeError("Run the script in a Lumen pane")
     program = Path(home, "bin", "lumen.exe" if os.name == "nt" else "lumen")
-    subprocess.run([str(program), *args], input=None if text is None else text.encode("utf-8"), check=True)
+    subprocess.run([str(program), *args], input=None if text is None else text.encode("utf-8"), check=True, timeout=30)
 
 
 def _csv(rows) -> str:
@@ -38,8 +43,23 @@ class _Display:
         _call("markdown", text=source)
 
     def image(self, path: os.PathLike | str, *, page: int | None = None) -> None:
+        if os.getenv("LUMEN_PLUGIN_ID"):
+            _, grant = _session("display")
+            file = Path(path).resolve(strict=True)
+            roots = [Path(os.environ[key]).resolve(strict=True)
+                     for key in ("LUMEN_PLUGIN_DIR", "LUMEN_PLUGIN_DATA") if os.getenv(key)]
+            if not any(file.is_relative_to(root) for root in roots):
+                _session("workspace.read")
+                project = (workspace.current()["root"] if grant.get("origin")
+                           else _root(Path(grant["cwd"])))
+                if not file.is_relative_to(Path(project)):
+                    raise PermissionError("Media path outside workspace")
+            path = file
         args = [] if page is None else ["--page", str(page)]
         _call("show", os.fspath(path), *args)
+
+    def pdf(self, path: os.PathLike | str, *, page: int = 1) -> None:
+        self.image(path, page=page)
 
     def table(self, rows) -> None:
         _call("table", text=_csv(rows))

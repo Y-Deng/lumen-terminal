@@ -1,0 +1,13 @@
+{
+  "id": "science",
+  "name": "选区统计 · 均值与样本标准差",
+  "version": "1.0.0",
+  "api": 1,
+  "min_host": "0.1.0-alpha.17",
+  "platforms": ["windows", "linux", "macos"],
+  "command": "science",
+  "entry": "main.py",
+  "keybinding": "alt+shift+m",
+  "pane": "float",
+  "permissions": ["editor.selection", "editor.write", "display", "window.float"]
+}
