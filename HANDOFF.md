@@ -1,3 +1,22 @@
+# Rune alpha.18 · 交接
+
+当前工作分支 `feature/pi-client` 从 `df2240c` 分出。先读 [任务](TASK.md)、[状态](STATUS.md)、[证据](EVIDENCE.md) 的 alpha.18 段与 [Pi 指南](docs/plugin-development/pi.md)。最近的程序提交为 `095a023`。未改变 main，早期公开仓库推送授权不适用于新一轮任务。
+
+## 恢复与后续建议
+
+- 在仓库根核对 `git status -sb` 和 `git log -4 --oneline`。Windows 构建环境延用 alpha.17，使用 Node.js 22.19+、npm、Python 3.10+。离线安装器构建依赖预先准备好的工具缓存。运行 `npm run setup:windows -- --output NEW_DIR` 生成独立候选版。
+- 测试使用隔离的 `LUMEN_PLUGIN_STATE` 与 `PI_CODING_AGENT_DIR`。首次安装调用新安装目录的 `bin/lumen.exe plugin install` 加 `examples/plugins/pi` 的绝对路径，然后运行 `plugin run pi --setup`。使用临时项目目录及测试回环服务，避免在个人仓库运行 Agent 写入测试。应用启动时不会替用户安装 Pi。
+- 继续验证长回复滚动的尾延迟、真实中文候选窗与高 DPI。为排版未就绪时的短暂空白补充逐帧验收。编辑器目标测试包含两个接收端和重启后的旧 ID，尚未测试用户真实账号下两个长时间并发模型会话。
+- 优先完善工具调用前的逐项确认与输出审阅。要增加审批能力，先核对 Pi 当前的工具拦截接口并在执行前拒绝未确认操作。不要以收到工具启动事件等同于可阻断工具。保留显式开启写入的边界。
+
+## 下一位 Agent 的启动提示词
+
+> 在 Lumen 仓库核对当前 Git 分支与工作区，阅读 TASK、STATUS、EVIDENCE 和 HANDOFF 最新段及 docs/plugin-development/pi.md。请从 Pi 客户端现有实现出发，验证长回复快速滚动时占位单元、矢量排版与图片是否同步，优先消除缺帧。使用隔离目录、本地回环模型与合成文件，分别在 Lcode 停用的 Pi 浮窗、Pi 标签页和恢复后的 Lcode 中重跑真实窗口测试。对比前后逐帧结果和耗时分布，保留失败与未验证范围，不读取或改写个人登录、日常安装、旧程序及用户项目。遵循当前任务的分支和授权范围，不自动推送公开仓库或合并。
+
+---
+
+以下为历史记录，版本、授权和验证范围均以当时为准。
+
 # Rune alpha.17 交接 · 2026-12-31
 
 请先读本页、[TASK](TASK.md)、[STATUS](STATUS.md)、[EVIDENCE](EVIDENCE.md) 与 [架构](ARCHITECTURE.md) 的 alpha.17 部分。旧任务仍按原日期留存，下方历史指令不适用于本轮。

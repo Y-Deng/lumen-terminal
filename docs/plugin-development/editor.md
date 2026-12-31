@@ -104,7 +104,9 @@ with lumen.editor.draft("本地回复工具") as inbox:
         print(selected.start_line, selected.end_line)
 ```
 
-在同一工程的 Neovim 中选中文字后按 `Space c o c` 或执行 `:LumenSend`。出现多个接收端时手动选择。每个插件窗格一次只能接收一份草稿流。接收端通过 `receive` 等待时更新存活状态。SDK 仅传选区，不向模型自动提交。原有 `:LcodeSend`、`:LcodeReturn`、`Space c o r` 继续可用。通用 `editor.open` 只在编辑器内定位，Lcode 自有的回复滚动位置恢复仍由其适配器处理。
+在同一工程的 Neovim 中选中文字后按 `Space c o c` 或执行 `:LumenSend`。出现多个接收端时手动选择。每个插件窗格一次只能接收一份草稿流。接收端通过 `receive` 等待时更新存活状态。SDK 仅传选区，不向模型自动提交。原有 `:LcodeSend`、`:LcodeReturn`、`Space c o r` 继续可用。通用 `editor.open` 只在编辑器内定位。从 alpha.18 起，请求过键盘透传的前台 TUI 可用 `ticket = lumen.editor.jump(path, line=3, column=5, target=id)` 申请同时切换焦点，需要 `editor.open`。先保存本地消息锚点，编辑器成功定位后，宿主仅在来源仍是前台窗格时切换焦点。使用 `lumen.editor.returned(ticket)` 轮询匹配的返回通知，消费一次后恢复锚点。跳转成功只代表编辑器已定位，不能据此认定 GUI 一定切换了焦点。每个来源只保存最近一次跳转，不跨客户端重启。新客户端无需持有导航令牌。
+
+`inbox.receive(0, accept=callback)` 可以非阻塞接收。回调成功追加草稿后返回 True，返回 False 时向编辑器报告拒绝。建议定时调用，不要在回调中等待模型响应。可参考 [Pi 插件](pi.md)。
 
 ## 安全与验证边界
 

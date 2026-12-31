@@ -1,3 +1,44 @@
+# Rune alpha.18 · Pi 验收记录 · 2026-12-31
+
+Windows x64 10.0.26300，RTX 5060 Ti（Rune wgpu DX12），PowerShell 7，Node.js 24.19.0，npm 11.17.0（Pi 安装）和 11.18.0（宿主打包），Python 3.12.13，Neovim 0.12.6。W 表示本机仓库外的 `../../work/pi18/`，仅保留本机复验材料。下列通过的命令退出码均为 0。供应商请求由回环服务接收，未登录个人账号。
+
+## P1 版本与交付
+
+- 本地 `feature/pi-client` 基于 `df2240caa77e06873f1c3456de794083941425bb`。实现 `9a50c11`，修正及验收代码 `095a023671a6271e864805395662276907f7afe8`，安装清单源码树 `df88dd7f4e35a303b27155d44e6db49511c7a01d`，sourceDirty 为 false。后续说明文件另行提交。没有推送、标签或远端发行。
+- `npm run setup:windows -- --offline --output W/out2` 使用预备缓存，日志 `W/out2.log`。验收后将生成的程序及同名 .sha256 移到 `../Lumen-Setup-0.1.0-alpha.18-windows-x64.exe` 及其旁边。共 182,777,135 字节，未签名，SHA-256 为 `3716cb2f691f21f97c7a984456a7acf1b0015652b63895e35f36f6ea4a479fff`。同目录 alpha.16 和 alpha.17 安装程序的摘要均与各自原校验文件相符。
+- 安装程序包含插件源码与 npm 锁文件。注册并显式执行 `lumen plugin run pi --setup` 才准备 Pi 引擎。首次要联网或有完整缓存。复现步骤见 [Pi 指南](docs/plugin-development/pi.md)。
+
+## P2 编译与回归
+
+- `cargo +1.91.1 test --workspace --locked` 默认并发时 4 个预览测试超时，退出 101，见 `W/shared.log`。设置 `RUST_TEST_THREADS=2` 后原命令 142 通过，4 忽略（计时、重放、Poppler、Yazi），见 `W/shared2.log`。没有据此判定并发延迟问题已修复。
+- `cargo +1.91.1 clippy --workspace --all-targets --locked -- -D warnings` 通过，见 `W/clippy.log`。`pwsh -NoProfile -File apps/lumen-rune/build.ps1 -Offline` 与最终安装器构建各运行 Rune 相关测试 49 通过、1 忽略，见 `W/rune2.log`、`W/out2.log`。
+- `node --test tools/opencode/patches.test.mjs platforms/windows/components.test.mjs` 5 通过，`node tools/check-architecture.mjs --rune` 通过，见 `W/node.log` 和 `W/arch.log`。
+
+## P3 真实引擎与编辑器
+
+- `W/ship-engine.log` 记录首次安装 121 个 npm 包，禁用安装脚本，校验 Pi 1.12.0。指定隔离的 `LUMEN_PLUGIN_DATA` 后运行 `python tests/pi/test_pi.py`，7 项全通过，包含实际 Pi RPC 在临时工程读文件、流式中文、中止、恢复会话、新建会话、切换模型及显式 Agent 写文件。最初取消请求产生连接中断日志，随后新增切换用例暴露 `KeyError: model`，见 `W/unit1.log` 和 `W/unit3.log`。按引擎实际返回的 data 结构修正后复验通过，见 `W/unit4.log`。
+- 设置 `LUMEN_TEST_NVIM` 指向随附程序，运行 `python tests/plugin-editor/test_bridge.py`。首次在默认临时目录 5 个错误，改用短路径 TEMP、TMP 后重测，新增双接收端测试后 8 项全通过。包含指定接收端、拒收和过期、重启后旧目标、中文位置、一次性返回、本地 Lcode 兼容测试。见 `W/bridge.log`、`W/bridge4.log`。100 次选区请求 P50/P95/P99 为 45.86/51.81/54.37 ms，仅是该组桥接测试。
+
+## P4 Windows 安装与窗口验收
+
+- 早期探针在主动清缓存后过早截图，出现空白，已调整为等待可见票据绘制。先用 `9a50c11` 的候选安装器运行 `/ISOLATED=1 /COMPONENTS="core"`，doctor 确认未装 Lcode。Pi 浮窗和标签页两轮均通过，见 `W/ship.log`、`W/doctor18.log`、`W/ship-float.log`、`W/ship-tabs.log`。
+- 最终 `095a023` 安装器以 `/ISOLATED=1 /NOICONS /COMPONENTS="core,nvim,yazi,lcode"` 装入 W/final。逐项核对 manifest.files 中的 8,626 个 SHA-256，全部相符。未指定 LUMEN_PYTHON，注册随包插件，复用已验证的隔离引擎。doctor、重复 setup、禁用 Pi 后拒绝启动、重新启用均符合预期。见 `W/final.log`、`W/verified.log`。
+- 停用 Lcode 后运行下列前两项，重新启用 Lcode 后运行第三项。APP 指隔离安装目录。每项均通过，见 W 下同名 .log 及结果目录中的 interactions.json。
+
+~~~text
+node apps/lumen-rune/typeset-smoke.mjs APP W/final-float --pi
+node apps/lumen-rune/typeset-smoke.mjs APP W/final-tabs --pi --interactions-tabs
+node apps/lumen-rune/typeset-smoke.mjs APP W/final-lcode --interactions-tabs
+~~~
+
+- 三轮均检查选区、拖动分屏、复制、跨目录跳到未保存的 report.md 第 3 行第 5 列，返回前后可见排版标识及位置逐项相等，草稿保留并可追加选区。Pi 两轮各只有一次测试请求，无自动提交草稿，见各自 offline/provider.jsonl。核阅 `W/final-float/return.png` 与 `W/final-tabs/image.png`，可见中文行内分式、表格及本地图片。探针还检查翻页、缓存恢复和退出时窗格预览清理。稳定帧截图不能证明逐帧都无空白。
+- 两套隔离状态均执行 `plugin remove pi`，列表已无 Pi。候选和最终隔离安装卸载成功，见 `W/ship-remove.log`、`W/final-remove.log`。W 内保留测试日志、合成工程、截图及复验缓存。日常安装和凭据未用于验收。
+- 本次没有验证真实提供商和 OAuth、物理快捷键或输入法、混合 DPI、长时压力、macOS 或 Linux。没有验证所有上游扩展兼容性。
+
+---
+
+以下为历史记录，版本、授权和验证范围均以当时为准。
+
 # Rune alpha.17 验收证据 · 2026-12-31
 
 本机 Windows x64 10.0.26300，NVIDIA GeForce RTX 5060 Ti，Rune wgpu DX12。PowerShell 7，Node.js 24，Python 3.12，Neovim 0.12.6。以下 W 代表本次工作区内相对仓库根目录的 `../../work/a17/`，运行结果留在本机。通过的脚本、Cargo 及 Node 命令退出码均为 0，另行标注的负例为预期拒绝。测试采用隔离状态、合成内容和本地夹具。不会把 PTY 记录、用户路径和运行包放进公开仓库。
