@@ -87,18 +87,27 @@ end;
 function FileAttrs(Path: String): Integer;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 
-function MatchesPayload(Name, Digest: String): Boolean;
+function PlainParents(Target: String): Boolean;
 var
-  Target, Parent: String;
+  Parent: String;
 begin
   Result := False;
-  Target := AddBackslash(ExpandConstant('{app}')) + Name;
   Parent := ExtractFileDir(Target);
   while Length(Parent) >= Length(ExpandConstant('{app}')) do begin
     if (FileAttrs(Parent) and $400) <> 0 then exit;
     if ExtractFileDir(Parent) = Parent then exit;
     Parent := ExtractFileDir(Parent);
   end;
+  Result := True;
+end;
+
+function MatchesPayload(Name, Digest: String): Boolean;
+var
+  Target: String;
+begin
+  Result := False;
+  Target := AddBackslash(ExpandConstant('{app}')) + Name;
+  if not PlainParents(Target) then exit;
   if (FileAttrs(Target) and $410) <> 0 then exit;
   try
     Result := CompareText(GetSHA256OfFile(Target), Digest) = 0;
@@ -120,10 +129,31 @@ begin
     Log('Keeping modified or inaccessible optional file: ' + Name);
 end;
 
+procedure RemoveEmptyOwnedDir(Name: String);
+var
+  Dir: String;
+begin
+  Dir := AddBackslash(ExpandConstant('{app}')) + Name;
+  if not PlainParents(Dir) then exit;
+  if (FileAttrs(Dir) and $410) = $10 then
+    RemoveDir(Dir);
+end;
+
+procedure CleanEmptyPluginDirs;
+begin
+#include "empty-dirs.iss"
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
   if Step = usUninstall then begin
 #include "uninstall.iss"
+  end;
+  if Step = usPostUninstall then begin
+    CleanEmptyPluginDirs;
+    { Setup has already retried this directory. Only remove it if empty. }
+    if (FileAttrs(ExpandConstant('{app}')) and $410) = $10 then
+      RemoveDir(ExpandConstant('{app}'));
   end;
 end;
 
@@ -151,6 +181,8 @@ end;
 procedure CurStepChanged(Step: TSetupStep);
 begin
   if Step = ssPostInstall then begin
+    if not (WizardIsComponentSelected('yazi') and WizardIsComponentSelected('lcode')) then
+      CleanEmptyPluginDirs;
     LinkWorker('lumen');
     LinkWorker('lumen-media');
     LinkWorker('lumen-rich');

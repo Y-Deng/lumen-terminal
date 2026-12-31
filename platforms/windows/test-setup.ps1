@@ -60,7 +60,12 @@ if($p.ExitCode -or (Test-Path -LiteralPath "$dest/Lumen-Rune.exe") -or (Get-Cont
 if((Get-Content -LiteralPath $config) -ne '# customized after install'){throw 'Uninstall removed modified template'}
 $unexpected=Get-ChildItem -LiteralPath $dest -File -Force -Recurse | Where-Object FullName -notin @($sentinel,$config)
 if($unexpected){throw "Managed files left behind, first: $(@($unexpected)[0].FullName)"}
-'PASS uninstall preserved the local file and modified template'
+foreach($dir in (Get-ChildItem -LiteralPath $dest -Directory -Recurse -Force)){
+    if(!$config.StartsWith(($dir.FullName + '\'),[StringComparison]::OrdinalIgnoreCase)){
+        throw "Unexpected leftover directory $($dir.FullName)"
+    }
+}
+'PASS uninstall kept only the local file, modified template and necessary parent directories'
 
 if($PreviousSetup){
     $previous=(Resolve-Path -LiteralPath $PreviousSetup).Path
@@ -87,5 +92,6 @@ if($PreviousSetup){
     $p=Start-Process -FilePath "$dest/unins000.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=""$base\remove-upgrade.log""") -WindowStyle Hidden -Wait -PassThru
     if ($p.ExitCode -or (Test-Path -LiteralPath "$dest/Lumen-Rune.exe") -or
         (Get-Content -LiteralPath $custom) -ne 'custom'){throw 'Upgrade uninstall failed'}
-    'PASS upgrade uninstall kept additional file'
+    if(Test-Path -LiteralPath "$dest/extensions"){throw 'Unexpected plugin directories after upgrade uninstall'}
+    'PASS upgrade uninstall kept additional file without plugin directory debris'
 }
