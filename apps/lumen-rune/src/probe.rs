@@ -7,6 +7,8 @@ mod controls;
 mod guards;
 #[cfg(windows)]
 mod interactions;
+#[cfg(windows)]
+mod plugin;
 // Isolated test window only. Send the real WM_DPICHANGED on its owning
 // thread. Windows keeps both physical monitors at their original scaling.
 #[cfg(windows)]
@@ -175,6 +177,10 @@ impl Probe {
             fs::write(d.join("failure.txt"), msg).unwrap();
             tx.quit();
             return false;
+        }
+        #[cfg(windows)]
+        if std::env::var_os("LUMEN_RUNE_PLUGIN_PROBE").is_some() {
+            return self.plugin(s, tx, age.as_millis());
         }
         #[cfg(windows)]
         if std::env::var_os("LUMEN_RUNE_INTERACTIONS").is_some()

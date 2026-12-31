@@ -11,9 +11,9 @@ import {windowsRuntimeInputs} from './runtime-inputs.mjs';
 test('each optional command owns its integration and runtime',()=>{
   const groups={
     nvim:['bin/nvim.exe','nvim/bin/nvim.exe','plugins/a/lua/b.lua','integrations/nvim/bootstrap.lua','nvim-sources.pack'],
-    lcode:['bin/lcode.exe','opencode/opencode.exe','third-party/opencode/build.json','third-party/rune-lcode.json'],
-    yazi:['bin/yazi.exe','yazi/ya.exe','integrations/yazi/plugins/mime-ext.yazi/main.lua'],
-    core:['Lumen-Rune.exe','conpty/conpty.dll','bin/lumen-preview.exe',...aliases],
+    lcode:['extensions/lcode/bin/adapter.exe','extensions/lcode/opencode/opencode.exe','extensions/lcode/third-party/opencode/build.json'],
+    yazi:['extensions/yazi/bin/adapter.exe','extensions/yazi/yazi/ya.exe','extensions/yazi/integrations/yazi/plugins/mime-ext.yazi/main.lua'],
+    core:['bin/lumen-plugin.exe','bin/yazi.exe','bin/lcode.exe','integrations/shell/yazi.ps1','Lumen-Rune.exe','conpty/conpty.dll','bin/lumen-preview.exe',...aliases],
   };
   const sizes={};
   for(const [group,paths] of Object.entries(groups)){

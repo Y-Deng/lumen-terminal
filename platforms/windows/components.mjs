@@ -6,8 +6,9 @@ export function owner(file) {
   const marker=/^components\/(nvim|yazi|lcode)\.installed$/.exec(file);
   if(marker) return marker[1];
   if (/^(?:plugins\/|nvim\/|nvim-sources\.pack$|integrations\/nvim\/|bin\/nvim\.exe$|third-party\/lazyvim-plugins\.json$)/.test(file))return 'nvim';
-  if (/^(?:yazi\/|integrations\/yazi\/|bin\/yazi\.exe$)/.test(file))return 'yazi';
-  if (/^(?:opencode\/|bin\/lcode\.exe$|third-party\/(?:opencode\/|OpenCode-Lumen\.md$|rune-lcode\.json$))/.test(file))return 'lcode';
+  const ext=/^extensions\/(yazi|lcode)\//.exec(file);
+  if(ext)return ext[1];
+  if(/^(?:integrations\/shell\/yazi\.ps1|bin\/(?:lumen-plugin|yazi|lcode)\.exe)$/.test(file))return 'core';
   if (/^(?:Lumen-Rune\.exe$|sample\.md$|components\.json$|manifest\.json$|conpty\/|examples\/|sdk\/|integrations\/display-metrics\.json$|bin\/lumen(?:-preview|-media|-rich)?\.exe$|third-party\/(?:rune|native|windows-runtime))/.test(file))return 'core';
   throw Error('Unassigned file '+file);
 }

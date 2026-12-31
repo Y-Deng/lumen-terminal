@@ -82,22 +82,33 @@ async function tree(folder,prefix) {
   }
 }
 for(const [rel,hash] of Object.entries(dev.files)){
-  await stage(rel.replace(/^mime-ext\.yazi\//,'integrations/yazi/plugins/mime-ext.yazi/'),await readFile(join(runtime,rel)),hash);
+  const file=rel.replace(/^mime-ext\.yazi\//,'integrations/yazi/plugins/mime-ext.yazi/');
+  await stage(/^(yazi|integrations\/yazi)\//.test(file)?'extensions/yazi/'+file:file,await readFile(join(runtime,rel)),hash);
 }
 await record('third-party/windows-runtime.json',dev);
-const sources=run('git',['ls-files','-z','--','integrations/nvim','integrations/yazi','integrations/sdk','integrations/display-metrics.json','examples'],root);
+const sources=run('git',['ls-files','-z','--','integrations/nvim','integrations/yazi','integrations/shell/yazi.ps1','integrations/sdk','integrations/display-metrics.json','examples'],root);
 for(const rel of sources.split('\0').filter(Boolean)){
-  await stage(rel.replace(/^integrations\/sdk\//,'sdk/'),await readFile(join(root,rel)));
+  const file=rel.startsWith('integrations/yazi/')?'extensions/yazi/'+rel:rel.replace(/^integrations\/sdk\//,'sdk/');
+  await stage(file,await readFile(join(root,rel)));
 }
 await tree(join(parts,'editor/plugins'),'plugins');
 await record('third-party/lazyvim-plugins.json',plugins);
 await stage('nvim-sources.pack',Buffer.concat([Buffer.from(JSON.stringify(offsets)+'\n'),...modules]));
-await stage('opencode/opencode.exe',await readFile(cli),base.executableSha256);
-await tree(join(parts,'notices'),'third-party/opencode');
-await record('third-party/rune-lcode.json',{...base,...overlay});
-await stage('third-party/OpenCode-Lumen.md',await readFile(join(root,'integrations/opencode/NOTICE.md')));
+await stage('extensions/lcode/opencode/opencode.exe',await readFile(cli),base.executableSha256);
+await tree(join(parts,'notices'),'extensions/lcode/third-party/opencode');
+await record('extensions/lcode/third-party/rune-lcode.json',{...base,...overlay});
+await stage('extensions/lcode/third-party/OpenCode-Lumen.md',await readFile(join(root,'integrations/opencode/NOTICE.md')));
 await stage('Lumen-Rune.exe',await readFile(exe));
-for(const [name,binary] of Object.entries({nvim:'lumen-nvim',yazi:'lumen-yazi',lcode:'lumen-opencode','lumen-preview':'lumen-preview'})){
+// Shell aliases are small generic dispatchers. Native adapters and their
+// resources remain self-contained inside replaceable, signed-off packages.
+for(const [id,binary] of Object.entries({yazi:'lumen-yazi',lcode:'lumen-opencode'})){
+  const prefix='extensions/'+id+'/';
+  await stage(prefix+'plugin.json',await readFile(join(root,prefix,'plugin.json')));
+  const adapter=await readFile(join(dirname(exe),binary+'.exe'));
+  await stage(prefix+'bin/adapter.exe',adapter);
+  if(id==='yazi')await stage(prefix+'bin/pdftoppm.exe',adapter);
+}
+for(const [name,binary] of Object.entries({nvim:'lumen-nvim',yazi:'lumen-plugin',lcode:'lumen-plugin','lumen-plugin':'lumen-plugin','lumen-preview':'lumen-preview'})){
   await stage('bin/'+name+'.exe',await readFile(join(dirname(exe),binary+'.exe')));
 }
 const worker='bin/lumen-preview.exe';

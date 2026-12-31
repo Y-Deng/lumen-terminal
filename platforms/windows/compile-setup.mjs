@@ -12,7 +12,7 @@ if(!/^\d+\.\d+\.\d+-alpha\.\d+$/.test(version))throw Error('Bad version');
 const exe=join(dest,'Lumen-Setup-'+version+'-windows-x64.exe');
 if (existsSync(exe)||existsSync(exe+'.sha256'))throw Error('Choose a new output folder');
 await mkdir(dest,{recursive:true});
-const files=['[Files]'],cleanup=['[InstallDelete]'];
+const files=['[Files]'],cleanup=['[InstallDelete]'],uninstall=['[UninstallDelete]'];
 const entries={...manifest.files,'manifest.json':await digest(join(stage,'manifest.json'))};
 for(const rel of Object.keys(entries).sort()) {
   const component=owner(rel);
@@ -20,14 +20,19 @@ for(const rel of Object.keys(entries).sort()) {
   const input=join(stage,aliases.includes(rel)?'bin/lumen-preview.exe':name);
   if(await digest(input)!==entries[rel])throw Error('Changed file '+rel);
   const dir=dirname(name)==='.'?'':'\\'+dirname(name);
-  files.push('Source: "'+input+'"; DestDir: "{app}'+dir+'"; DestName: "'+basename(name)+'"; Components: '+component+'; Flags: ignoreversion');
+  const optional=component==='yazi'||component==='lcode';
+  files.push('Source: "'+input+'"; DestDir: "{app}'+dir+'"; DestName: "'+basename(name)+'"; Components: '+component+'; Flags: ignoreversion'+(optional?' uninsneveruninstall':''));
   // Only literal component files from our inventory. Never remove a whole
   // directory, editor state, database, project, or anything under user profiles.
-  if(component!=='core')cleanup.push('Type: files; Name: "{app}\\'+name+'"; Components: not '+component);
+  if(optional){
+    const item='Type: files; Name: "{app}\\'+name+'"; Check: MatchesPayload(\''+name.replaceAll("'","''")+'\',\''+entries[rel]+'\')';
+    cleanup.push(item+'; Components: not '+component);
+    uninstall.push(item);
+  }
 }
 const build=join(parts,'setup');
 await mkdir(build);
-await writeFile(join(build,'inventory.iss'),'\ufeff'+[...files,...cleanup].join('\r\n')+'\r\n');
+await writeFile(join(build,'inventory.iss'),'\ufeff'+[...files,...cleanup,...uninstall].join('\r\n')+'\r\n');
 const script=join(build,'setup.iss');
 await writeFile(script,'\ufeff'+await readFile(join(import.meta.dirname,'setup.iss'),'utf8'));
 const compiler=join(parts,'compiler');

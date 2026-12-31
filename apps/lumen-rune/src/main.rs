@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod extensions;
 mod ime;
 mod layout;
 mod navigation;
@@ -176,6 +177,7 @@ enum Panel {
     Display,
     Layout,
     Fonts,
+    Plugins,
     Close(Id),
     CloseTab(Id),
     Quit,
@@ -198,6 +200,7 @@ struct State {
     panes: RefCell<BTreeMap<Id, Terminal>>,
     editor_returns: BTreeMap<Id, navigation::EditorReturn>,
     prefs: Preferences,
+    plugins: extensions::Manager,
     panel: Panel,
     note: Option<String>,
     probe: Option<probe::Probe>,
@@ -216,7 +219,8 @@ impl State {
     fn scripted_input(&self) -> bool {
         self.probe.is_some()
             && (std::env::var_os("LUMEN_RUNE_TYPESET_PROBE").is_some()
-                || std::env::var_os("LUMEN_RUNE_GUARDS").is_some())
+                || std::env::var_os("LUMEN_RUNE_GUARDS").is_some()
+                || std::env::var_os("LUMEN_RUNE_PLUGIN_PROBE").is_some())
     }
 
     fn new() -> Self {
@@ -231,6 +235,7 @@ impl State {
         }
         Self {
             prefs: Preferences::new(&conf),
+            plugins: Default::default(),
             panel: Panel::Closed,
             note: None,
             probe,
@@ -259,6 +264,9 @@ impl State {
         self.panes.get_mut().get_mut(&id)
     }
     fn new_session(&mut self) -> Id {
+        self.launch_session(None)
+    }
+    fn launch_session(&mut self, launch: Option<terminal::PluginLaunch>) -> Id {
         self.serial += 1;
         let id = self.serial;
         let t = Terminal::new(
@@ -267,6 +275,7 @@ impl State {
             &self.conf.cwd,
             self.wake.clone().unwrap(),
             self.conf.testing,
+            launch,
         );
         self.panes.get_mut().insert(id, t);
         id
@@ -393,7 +402,14 @@ impl State {
     }
     fn accept(&mut self, tx: &mut Tx) {
         match self.panel {
-            Panel::Quit => tx.quit(),
+            Panel::Quit => {
+                // winit can terminate without dropping State. Release live
+                // jobs and per-pane grants before the final window closes.
+                self.stop_reading();
+                self.panes.get_mut().clear();
+                self.tabs.clear();
+                self.editor_returns.clear();
+            }
             Panel::Close(id) => self.close(id),
             Panel::CloseTab(anchor) => {
                 // Tab indices can change while the dialog is open (another
@@ -416,6 +432,10 @@ impl State {
         self.panel = panel;
         self.mode = Mode::Normal;
         self.note = None;
+        self.plugins.confirm = None;
+        if panel == Panel::Plugins {
+            self.plugin_manage(vec![], false);
+        }
         if matches!(panel, Panel::Display | Panel::Fonts)
             && let Some(w) = &self.wake
         {
@@ -451,6 +471,7 @@ fn setup(s: &mut State, wake: Waker) {
         s.prefs.load_fonts(wake.clone());
     }
     s.wake.get_or_insert(wake);
+    s.watch_shortcuts();
     if s.prefs.display.restore_layout && !s.conf.show_doc {
         s.load_layout();
     }
@@ -469,7 +490,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     if math {
         s.math_version += 1;
     }
-    let mut changed = s.prefs.poll() | (math && s.reading);
+    let mut changed = s.prefs.poll() | s.poll_plugins() | (math && s.reading);
     if s.reading && s.reader.pending {
         changed |= s.reader.poll(s.wake.clone().unwrap());
     }
@@ -644,6 +665,9 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if e.mods.alt && !ctrl {
+        if s.plugin_shortcut(e, ch) {
+            return true;
+        }
         // Layer changes must not keep an outgoing terminal over the live grid.
         tx.instant();
         match ch {
@@ -735,6 +759,10 @@ fn main() {
         })
         .on_ime(ime::handle)
         .on_focus(|s, focused, _| {
+            #[cfg(not(windows))]
+            if focused {
+                s.watch_shortcuts();
+            }
             if !focused {
                 s.ime.cancel();
                 s.cancel_prefix();

@@ -73,7 +73,7 @@ impl State {
             }
             EditorNavigation::Return if self.id() == Some(id) => {
                 let Some(jump) = self.editor_returns.remove(&id) else {
-                    self.note = Some("当前编辑器没有可返回的 Lcode 回复".into());
+                    self.note = Some("当前编辑器没有可返回的来源窗格".into());
                     return;
                 };
                 let Some(index) = self.tab_for(jump.origin) else {
@@ -88,6 +88,7 @@ impl State {
                 else {
                     return;
                 };
+                // Existing clients use this protocol-v1 filename regardless of their implementation.
                 let notice = dir.join("lcode-return.json");
                 if let Some((prev, zoom)) = jump.destination {
                     let tab = &mut self.tabs[dest];
@@ -104,7 +105,7 @@ impl State {
                 )
                 .is_err()
                 {
-                    self.note = Some("已返回 Lcode，无法通知它恢复滚动位置".into());
+                    self.note = Some("已返回来源窗格，无法通知它恢复滚动位置".into());
                 }
             }
             EditorNavigation::Return => {}

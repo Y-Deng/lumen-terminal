@@ -16,6 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub struct PluginLaunch {
+    pub id: String,
+    pub command: String,
+    pub origin: Option<std::path::PathBuf>,
+}
 pub struct Terminal {
     pub id: u64,
     session: Option<Session<Batch>>,
@@ -32,12 +37,22 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    pub fn new(id: u64, root: &Path, cwd: &Path, wake: Waker, testing: bool) -> Self {
+    pub fn new(
+        id: u64,
+        root: &Path,
+        cwd: &Path,
+        wake: Waker,
+        testing: bool,
+        launch: Option<PluginLaunch>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let ready = Arc::new(AtomicBool::new(false));
         let preview = Arc::new(AtomicBool::new(false));
         let mut core = Core::new(120, 35);
         core.formulas.accept_vectors = true;
+        if let Some(plugin) = launch.as_ref() {
+            core.title = plugin.command.clone();
+        }
         let (root, cwd) = (root.to_owned(), cwd.to_owned());
         let notify = |flag: Arc<AtomicBool>| -> Waker {
             let wake = wake.clone();
@@ -55,7 +70,14 @@ impl Terminal {
             let mut decoder = Decoder::default();
             let result = Session::spawn_mapped(
                 &root,
-                lumen_platform::DEFAULT_SHELL,
+                match launch.as_ref() {
+                    Some(p) => lumen_platform::session::Program::Plugin {
+                        id: &p.id,
+                        command: &p.command,
+                        origin: p.origin.as_deref(),
+                    },
+                    None => lumen_platform::session::Program::Shell(lumen_platform::DEFAULT_SHELL),
+                },
                 &cwd,
                 (120, 35),
                 testing,
@@ -128,6 +150,7 @@ impl Terminal {
         self.startup = None;
         match result {
             Ok(session) => {
+                self.core.navigation_token = Some(session.navigation_token.clone());
                 self.core.formulas.media_dir = Some(session.media_dir.clone());
                 let _ = session.resize(self.core.cols, self.core.rows);
                 self.session = Some(session);
@@ -237,6 +260,9 @@ impl Terminal {
             tx.wake_after(Duration::from_millis(16));
         }
         if dirty {
+            if !self.core.presentation.capture_keys {
+                self.surface.vectors.end_replies();
+            }
             self.invalidate();
         }
         dirty
