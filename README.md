@@ -8,13 +8,17 @@
 
 ### Windows x64
 
-将完整的便携包解压到新目录，双击 **Lumen-Rune.exe**。请把 `bin`、`nvim`、`plugins`、`integrations` 等目录和主程序放在一起。要让首个窗格从某个工程目录启动，可以在 PowerShell 里运行以下命令。
+运行 **Lumen-Setup-0.1.0-alpha.16-windows-x64.exe**，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Lumen`。安装程序自带所有可选组件，可离线安装，无需旧版本或管理员权限。完整安装包含 Neovim 与 LazyVim、Yazi 和 Lcode。仅终端模式保留分屏、浮窗、命令行预览与原生排版。
 
-```powershell
-.\Lumen-Rune.exe --cwd "D:\work\paper"
-```
+重新运行安装程序可添加、取消勾选或修复组件。在 Lumen 中运行 `lumen component list` 查看组件，`lumen doctor` 检查所选组件的文件是否齐全、大小是否符合清单。Windows PDF 使用系统 PDF 接口。TikZ 另需安装 TeX Live 或 MiKTeX 并提供 pdflatex。
 
-在 Lumen 的 PowerShell 中试试下面的命令。退出一个工具后，仍可在原来的窗格继续工作。
+在开始菜单启动 Lumen Rune。也可用 PowerShell 指定首个窗格的工程目录。
+
+~~~powershell
+& "$env:LOCALAPPDATA\Programs\Lumen\Lumen-Rune.exe" --cwd "D:\work\paper"
+~~~
+
+以下示例假定已装对应组件。退出工具后仍可在原来的窗格继续工作。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -28,7 +32,7 @@
 
 | 平台 | 当前范围 | 说明 |
 | --- | --- | --- |
-| Windows x64 | 本地 `0.1.0-alpha.15` 体验构建 | [打包及 Windows 验收](apps/lumen-rune/README.md#源码复现)。本次重点是按键模式、浮窗移动和缩放、窗格交换与快捷键透传。 |
+| Windows x64 | 本地 `0.1.0-alpha.16` 体验构建 | [打包及 Windows 验收](apps/lumen-rune/README.md#源码复现)。按组件装配当前源码和锁定的上游依赖。 |
 | macOS | 有应用装配和测试脚本 | [macOS 构建](platforms/macos/README.md)。本次未在 Mac 上复验，应用包不含 Windows 版 Lcode。 |
 | Linux x86_64 | 有运行文件装配和检查脚本 | [Linux 构建](platforms/linux/README.md)。本次未在 Linux 桌面验收。 |
 
@@ -120,7 +124,7 @@ npm run build
 npm start
 ```
 
-无需安装 npm 依赖。首次准备会获取固定版本的 Rune 源码。已有缓存时可用 `node apps/lumen-rune/prepare.mjs --offline` 检查。`npm run build` 编译 GUI 和预览进程。`npm start -- --runtime-dir "/absolute/path/to/runtime"` 可借用完整的运行目录。Windows 便携包装配还需要对应的工具和插件清单，详见[源码复现](apps/lumen-rune/README.md#源码复现)。
+无需安装 npm 依赖。首次准备会获取固定版本的 Rune 源码。已有缓存时可用 `node apps/lumen-rune/prepare.mjs --offline` 检查。`npm run build` 编译 GUI 和预览进程。`npm start -- --runtime-dir "/absolute/path/to/runtime"` 可借用完整的运行目录。Windows 的 `npm run setup:windows` 自动获取打包工具及锁定依赖并生成安装程序，详见[源码复现](apps/lumen-rune/README.md#源码复现)。
 
 | 目录 | 职责 |
 | --- | --- |

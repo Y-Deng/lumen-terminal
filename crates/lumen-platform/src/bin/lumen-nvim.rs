@@ -28,7 +28,7 @@ fn command(root: &Path, state: &Path) -> Result<Command, String> {
     for file in [&nvim, &helper] {
         if !file.is_file() {
             return Err(format!(
-                "Incomplete Lumen Iced package: {}. No host fallback.",
+                "Incomplete Lumen package: {}. No host fallback.",
                 file.display()
             ));
         }
@@ -44,7 +44,7 @@ fn command(root: &Path, state: &Path) -> Result<Command, String> {
         "plugins/LazyVim/lua/lazyvim/init.lua",
     ] {
         if !root.join(file).is_file() {
-            return Err(format!("Incomplete Lumen Iced package: {file}. Extract the complete archive; no system config fallback."));
+            return Err(format!("Incomplete Lumen package: {file}. Extract the complete archive; no system config fallback."));
         }
     }
     let profile = state.join("config/lumen-iced");

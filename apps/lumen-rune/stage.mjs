@@ -1,6 +1,4 @@
-// Node 22+. Read tools and plugins from the sealed Rune alpha.12 inventory.
-// Pre-populated files must match. Never overwrite an unrecognized installation.
-import { readFile, mkdir, readdir, writeFile, stat } from 'node:fs/promises';
+import { readFile, mkdir, readdir, writeFile, stat, link, copyFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { resolve, join, dirname, basename } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -11,9 +9,19 @@ import { inputsFingerprint } from '../../tools/opencode/inputs.mjs';
 const app = dirname(fileURLToPath(import.meta.url));
 const rune = resolve(app, '../../runtime/lumen-rune-src-521264d');
 const sha = data => createHash('sha256').update(data).digest('hex');
-const [runtime, exe, out, cli] = process.argv.slice(2).map(p => resolve(p));
-if (!out || existsSync(join(out, 'manifest.json')) || existsSync(join(out,'Lumen-Iced.exe')))
-  throw Error('Provide Rune alpha.12, built Rune executable, new staging directory and optionally a rebuilt Rune Lcode binary.');
+import {root,sourceRevision} from '../../tools/integrity.mjs';
+import {catalog,aliases} from '../../platforms/windows/components.mjs';
+import {windowsRuntimeVersions,windowsRuntimeInputs} from '../../platforms/windows/runtime-inputs.mjs';
+import assert from 'node:assert/strict';
+const [parts, exe, out] = process.argv.slice(2).map(p => resolve(p));
+if(process.platform!=='win32'||!out || existsSync(out))throw Error('Expected prepared components, Rune executable and a fresh staging path');
+const runtime=join(parts,'tools');
+const json=async f=>JSON.parse(await readFile(f,'utf8'));
+const version=(await json(join(root,'package.json'))).version;
+const readVersion="$ErrorActionPreference='Stop';(Get-Item -LiteralPath $env:LUMEN_APP_BINARY).VersionInfo.ProductVersion";
+const actual=execFileSync('pwsh.exe',['-NoProfile','-Command',readVersion],
+  {env:{...process.env,LUMEN_APP_BINARY:exe},windowsHide:true,encoding:'utf8'}).trim();
+assert.equal(actual,version,'Rebuild the native binaries before packaging');
 const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, encoding:'utf8', windowsHide:true, maxBuffer:32*1024*1024});
 const win=join(rune+'-input','crates/rune-window/src/win32');
 const pointer=join(win,'pointer.rs');
@@ -31,96 +39,72 @@ const wheelBlob=run('git',['hash-object','--',pointer],app).trim();
 if(wheelBlob!=='8b99560ac4783ce9d81909b6cb0fa4b903fcdf98') throw Error('Missing or unexpected patched Rune source');
 const revision = run('git', ['rev-parse','HEAD'], rune).trim();
 if (revision !== '521264d37095fc50112d955e08dfcfebd3f56433') throw Error('Unexpected Rune revision');
-const manifest = await readFile(join(runtime,'manifest.json'));
-const dev = JSON.parse(manifest);
-if (sha(manifest)!=='83d1fffc474ab193e966f87516d0293abc78c5a6353afd320e9ccd50da882500' ||
-    dev.sourceCommit!=='b8f562eaf434e06b14aafcd1cc57b8b8c516a957')
-  throw Error('Expected the exact Rune alpha.12 runtime inventory');
+const dev=await json(join(runtime,'runtime-manifest.json'));
+assert.deepEqual(dev.inputs,windowsRuntimeInputs);
+assert.deepEqual(dev.versions,windowsRuntimeVersions);
+const plugins=await json(join(parts,'editor/inventory.json'));
+assert.deepEqual(plugins,await json(join(root,'integrations/nvim/plugins.lock.json')));
+const cli=join(parts,'opencode.exe');
+const base=await json(join(parts,'notices/build.json'));
+assert.equal(base.inputsSha256,await inputsFingerprint());
+assert.equal(base.commit,'4e517ca4987fd57daffef1b47dd16c31c165b114');
+const overlay=await json(join(parts,'overlay.json'));
+assert.equal(overlay.overlay,sha(await readFile(join(app,'lcode-vector.ts'))));
+assert.equal(overlay.builder,sha(await readFile(join(app,'build-lcode.mjs'))));
 const meta = JSON.parse(run('cargo',['+1.99.1','metadata','--locked','--offline','--format-version','1',
   '--filter-platform','x86_64-pc-windows-msvc','--manifest-path',join(app,'Cargo.toml')], app));
-const allowed = /^(bin|conpty|examples|integrations|nvim|opencode|plugins|sdk|third-party|yazi)\//;
-let count=0;
-async function stage(rel, data, hash=sha(data)) {
-  if (rel.split(/[\\/]/).some(s => !s || s==='..' || s.includes(':'))) throw Error(rel);
+const hashes={},sizes={};
+await mkdir(out);
+async function stage(rel,data,expected) {
+  const hash=sha(data);
+  if(expected!==undefined && expected!==hash)throw Error('Source mismatch '+rel);
+  if(rel.split('/').some(s=>!s||s==='.'||s==='..'||/[\\:]/.test(s)))throw Error('Invalid path '+rel);
   const dest=join(out,rel);
-  if (sha(data)!==hash) throw Error('Source mismatch '+rel);
-  if (existsSync(dest)) {
-    if (sha(await readFile(dest))!==hash) throw Error('Refusing to overwrite '+rel);
-    return;
-  }
   await mkdir(dirname(dest),{recursive:true});
   await writeFile(dest,data,{flag:'wx'});
+  hashes[rel]=hash;sizes[rel]=Buffer.byteLength(data);
 }
-const overrides=['lumen.lua','math.lua','media.lua','bootstrap.lua','lineheight.lua',
-  'worker.lua','reader.lua','tex_prose.lua','focus.lua','styles.lua','profile/lua/config/options.lua']
-  .map(f=>'integrations/nvim/'+f);
-const binaries = new Map(Object.entries({
-  'bin/nvim.exe':'lumen-nvim.exe', 'bin/yazi.exe':'lumen-yazi.exe',
-  'bin/lcode.exe':'lumen-opencode.exe', 'bin/lumen-rich.exe':'lumen-rich.exe',
-  'bin/lumen.exe':'lumen.exe', 'bin/lumen-media.exe':'lumen-media.exe',
-  'bin/lumen-preview.exe':'lumen-preview.exe',
-}));
-// One sequential read for cold-start Lua modules. Keep original files for
-// tooling, licenses and local changes. Never include the user's profile.
-const modules = [], offsets = {};
-let offset = 0;
-const cliPath='opencode/opencode.exe';
-const bundled=join(runtime,cliPath);
-const infoPath='third-party/opencode/build.json';
-const baseInfo=await readFile(join(runtime,infoPath));
-if(sha(baseInfo)!==dev.files[infoPath])throw Error('OpenCode base metadata mismatch');
-const base=JSON.parse(baseInfo);
-if(base.commit!=='4e517ca4987fd57daffef1b47dd16c31c165b114'||base.executableSha256!==dev.files['opencode/opencode.exe'])
-  throw Error('Unexpected OpenCode base revision');
-const cliBytes=await readFile(cli ?? bundled);
-const cliHash=sha(cliBytes);
-const inputs={
-  baseInputsSha256:await inputsFingerprint(),
-  baseAdapterSha256:sha(await readFile(resolve(app,'../../integrations/opencode/lumen-markdown.ts'))),
-  overlaySha256:sha(await readFile(join(app,'lcode-vector.ts'))),
-  buildScriptSha256:sha(await readFile(join(app,'build-lcode.mjs'))),
-};
-const replacements=new Map();
-if (cliHash===base.executableSha256) {
-  if(Object.entries(inputs).some(([key,value])=>base[key]!==value))
-    throw Error('Lcode inputs changed. Rebuild with build-lcode.mjs and supply the new executable.');
-} else {
-  // Only a deliberately supplied local build may replace the pinned binary.
-  if (!cli || cli.toLowerCase()===bundled.toLowerCase() || !cliBytes.includes(Buffer.from('--compose')))
-    throw Error('Expected the bundled Rune Lcode or an explicit local vector build');
-  replacements.set(infoPath,{...base,...inputs,executableSha256:cliHash,localBuild:true});
-  replacements.set('third-party/rune-lcode.json',{
-    version:base.version,upstream:base.commit,adapter:'apps/lumen-rune/lcode-vector.ts',
-    sha256:cliHash,supersedes:base.executableSha256,
-  });
+const record=(rel,obj)=>stage(rel,JSON.stringify(obj,null,2)+'\n');
+const offsets={},modules=[];
+let offset=0;
+async function tree(folder,prefix) {
+  for (const entry of (await readdir(folder,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name,'en'))){
+    const path=join(folder,entry.name),rel=prefix+'/'+entry.name;
+    if(entry.isDirectory()){await tree(path,rel);continue;}
+    if(!entry.isFile())throw Error('Unexpected link '+path);
+    const data=await readFile(path);
+    await stage(rel,data);
+    if(/^plugins\/[^/]+\/lua\/.+\.lua$/.test(rel)){
+      const stamp=(await stat(join(out,rel),{bigint:true})).mtimeNs;
+      offsets[rel.slice(8)]=[offset,data.length,Number(stamp/1000000000n),Number(stamp%1000000000n)];
+      modules.push(data);offset+=data.length;
+    }
+  }
 }
-for (const [rel, hash] of Object.entries(dev.files)) {
-  if (!allowed.test(rel)) continue;
-  // Regenerate notices, launchers and editor sources from this checkout.
-  if (/^third-party\/rune(?:\/|-(?:cargo|fonts)[/.])/.test(rel) ||
-      binaries.has(rel) || overrides.includes(rel) || rel==='integrations/nvim/tex-colors.json') continue;
-  if (replacements.has(rel)) {
-    await stage(rel,JSON.stringify(replacements.get(rel),null,2)+'\n');
-    continue;
-  }
-  if (rel===cliPath) {
-    await stage(rel,cliBytes,cliHash);
-    continue;
-  }
-  const data=await readFile(join(runtime,rel));
-  await stage(rel,data,hash);
-  if (/^plugins\/[^/]+\/lua\/.+\.lua$/.test(rel)) {
-    const stamp = (await stat(join(out,rel),{bigint:true})).mtimeNs;
-    offsets[rel.slice(8)]=[offset,data.length,Number(stamp/1000000000n),Number(stamp%1000000000n)];
-    modules.push(data);
-    offset+=data.length;
-  }
-  count++;
+for(const [rel,hash] of Object.entries(dev.files)){
+  await stage(rel.replace(/^mime-ext\.yazi\//,'integrations/yazi/plugins/mime-ext.yazi/'),await readFile(join(runtime,rel)),hash);
 }
+await record('third-party/windows-runtime.json',dev);
+const sources=run('git',['ls-files','-z','--','integrations/nvim','integrations/yazi','integrations/sdk','integrations/display-metrics.json','examples'],root);
+for(const rel of sources.split('\0').filter(Boolean)){
+  await stage(rel.replace(/^integrations\/sdk\//,'sdk/'),await readFile(join(root,rel)));
+}
+await tree(join(parts,'editor/plugins'),'plugins');
+await record('third-party/lazyvim-plugins.json',plugins);
 await stage('nvim-sources.pack',Buffer.concat([Buffer.from(JSON.stringify(offsets)+'\n'),...modules]));
+await stage('opencode/opencode.exe',await readFile(cli),base.executableSha256);
+await tree(join(parts,'notices'),'third-party/opencode');
+await record('third-party/rune-lcode.json',{...base,...overlay});
+await stage('third-party/OpenCode-Lumen.md',await readFile(join(root,'integrations/opencode/NOTICE.md')));
 await stage('Lumen-Rune.exe',await readFile(exe));
-for (const [rel,name] of binaries) await stage(rel,await readFile(join(dirname(exe),name)));
-for (const rel of overrides) await stage(rel,await readFile(resolve(app,'../..',rel)));
+for(const [name,binary] of Object.entries({nvim:'lumen-nvim',yazi:'lumen-yazi',lcode:'lumen-opencode','lumen-preview':'lumen-preview'})){
+  await stage('bin/'+name+'.exe',await readFile(join(dirname(exe),binary+'.exe')));
+}
+const worker='bin/lumen-preview.exe';
+for(const name of aliases){
+  await link(join(out,worker),join(out,name)).catch(()=>copyFile(join(out,worker),join(out,name),1));
+  hashes[name]=hashes[worker];sizes[name]=sizes[worker];
+}
 await stage('integrations/nvim/tex-colors.json',await readFile(resolve(app,'../../assets/tex-colors.json')));
 await stage('sample.md',await readFile(join(app,'sample.md')));
 await stage('third-party/rune-fonts/LICENSE-NerdFonts.txt',await readFile(join(app,'fonts/LICENSE-NerdFonts.txt')));
@@ -142,4 +126,8 @@ for(const p of meta.packages) {
   inventory.push(entry);
 }
 await stage('third-party/rune-cargo.json',JSON.stringify({revision,wheelBlob,imeBlobs,inventory},null,2)+'\n');
-console.log({verifiedRuntimeFiles:count,sourceOverrides:overrides,packages:inventory.length,runeNotices:notices.length});
+for(const id of ['nvim','yazi','lcode'])await stage('components/'+id+'.installed',version);
+await record('components.json',catalog(version,sizes));
+await record('manifest.json',{version,platform:'windows-x64',...sourceRevision(),runtimeVersions:dev.versions,
+  runeCommit:revision,files:{...hashes}});
+console.log({version,files:Object.keys(hashes).length,plugins:plugins.length,packages:inventory.length});

@@ -1,8 +1,9 @@
 // Build a new Windows runtime from verified upstream inputs, without a previous Lumen installation.
-import {cp,mkdir,mkdtemp,readFile,realpath,rm,stat,writeFile} from 'node:fs/promises';
+import {fetchAll} from './download.mjs';
+import {cp,mkdir,mkdtemp,realpath,rm,stat,writeFile} from 'node:fs/promises';
 import {dirname,join,resolve,sep} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {root,fileHashes,sha256} from '../../tools/integrity.mjs';
+import {root,fileHashes} from '../../tools/integrity.mjs';
 import {windowsRuntimeInputs,windowsRuntimeVersions,windowsRuntimeDirectories} from './runtime-inputs.mjs';
 
 if(process.platform!=='win32'||process.arch!=='x64')throw Error('Windows x64 runtime only');
@@ -10,22 +11,7 @@ const destination=resolve(process.argv[2]??join(root,'runtime/windows/prepared')
 const downloads=resolve(process.argv[3]??join(root,'runtime/windows/downloads'));
 if(await stat(destination).then(()=>true,()=>false))throw Error('Choose a fresh runtime destination');
 await mkdir(downloads,{recursive:true});
-const sources=[];
-for(const pin of windowsRuntimeInputs){
-  const file=join(downloads,pin.file);
-  let data;
-  if(await stat(file).then(()=>true,()=>false))data=await readFile(file);
-  else{
-    data=execFileSync('curl.exe',['--fail','--location','--silent','--show-error',pin.url],
-      {windowsHide:true,timeout:120000,maxBuffer:64*1024*1024});
-    if(sha256(data)!==pin.sha256)throw Error('Downloaded archive hash mismatch: '+pin.file);
-    await mkdir(dirname(file),{recursive:true});
-    await writeFile(file,data,{flag:'wx'});
-  }
-  if(sha256(data)!==pin.sha256)throw Error('Cached input hash mismatch: '+pin.file);
-  sources.push(file);
-}
-
+const sources=await fetchAll(downloads,windowsRuntimeInputs,process.argv.includes('--offline'));
 const cache=await realpath(downloads);
 const scratch=await mkdtemp(join(cache,'extract-runtime-'));
 try{
