@@ -106,10 +106,12 @@ class Provider(BaseHTTPRequestHandler):
         self.end_headers()
         text = str(body["messages"][-1])
         slow = "SLOW_TEST" in text
-        tool = "CALL_TOOL" in text
+        write = "TEST_WRITE" in text
+        tool = "CALL_TOOL" in text or write
         if tool:
             chunks = [{"role":"assistant", "tool_calls":[{"index":0,"id":"call_1","type":"function",
-                       "function":{"name":"read","arguments":json.dumps({"path":"hello.txt"})}}]}]
+                       "function":{"name":"write" if write else "read","arguments":json.dumps(
+                           {"path":"new.txt","content":"AGENT_OK"} if write else {"path":"hello.txt"})}}]}]
         else:
             chunks = [{"content": t} for t in (["slow"] * 80 if slow else ["中文", " streaming", " $x^2$"])]
         try:
@@ -183,6 +185,24 @@ class TestLive(unittest.TestCase):
                     rpc.send("get_messages")
                     fresh = self.collect(rpc, lambda e: e.get("command") == "get_messages")[-1]
                     self.assertEqual(fresh["data"]["messages"], [])
+                options.agent, options.resume, options.ephemeral = True, False, True
+                with client.RPC(client.command(options)) as rpc:
+                    rpc.send("get_available_models")
+                    offered = self.collect(rpc, lambda e: e.get("command") == "get_available_models")[-1]
+                    self.assertTrue(any(m["id"] == "fixture" for m in offered["data"]["models"]))
+                    rpc.send("set_model", provider="lumen-fixture", modelId="fixture")
+                    changed = self.collect(rpc, lambda e: e.get("command") == "set_model")[-1]
+                    self.assertEqual(changed["data"]["id"], "fixture")
+                    from unittest.mock import Mock
+                    app = main.App(Mock(), view.View(None), None, True)
+                    app.response(changed)
+                    self.assertEqual(app.model, changed["data"].get("name") or "fixture")
+                    self.assertNotIn("未配置", app.model)
+                    rpc.send("prompt", message="TEST_WRITE")
+                    result = self.collect(rpc, lambda e: e["type"] == "agent_settled")
+                    self.assertTrue(any(e["type"] == "tool_execution_end" and not e.get("isError") for e in result))
+                    self.assertEqual(Path("new.txt").read_text(), "AGENT_OK")
+                    self.assertEqual(Path("hello.txt").read_text(), "TOOL_OK")
             finally:
                 os.chdir(before)
 

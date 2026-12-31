@@ -32,6 +32,20 @@ local function signal(name)
   return true
 end
 local function stopped()
+  if signal("choose") then
+    local old = vim.ui.select
+    vim.ui.select = function(items, _, callback)
+      local selected
+      for _, item in ipairs(items) do
+        if item.title == "Pi B" then selected = item end
+      end
+      assert(selected)
+      vim.fn.writefile({#items.." "..selected.title}, vim.fs.joinpath(media, "chosen"))
+      callback(selected)
+    end
+    editor.send()
+    vim.ui.select = old
+  end
   if signal("send") then editor.send() end
   if signal("lcode") then vim.cmd("1LcodeSend") end
   if signal("back") then vim.cmd("LcodeReturn") end

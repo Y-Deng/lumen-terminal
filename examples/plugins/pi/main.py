@@ -239,7 +239,8 @@ class App:
             self.rpc.send("get_state")
         elif cmd in ("get_state", "set_model"):
             self.ready = True
-            model = data.get("model") or {}
+            # set_model returns the model itself. get_state wraps it.
+            model = data if cmd == "set_model" else data.get("model") or {}
             self.model = clean(model.get("name") or model.get("id") or "未配置模型")
             if not model:
                 self.notice = "运行 lumen plugin run pi --login 登录，或配置 Pi 的 models.json"

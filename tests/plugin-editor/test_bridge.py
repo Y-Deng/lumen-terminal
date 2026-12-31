@@ -154,6 +154,58 @@ class TestPlugin(unittest.TestCase):
                 lumen.display.pdf(figure, page=3)
                 call.assert_called_once_with("show", str(figure.resolve()), "--page", "3")
 
+
+    def test_two_clients_scope_stale_origin_and_declined_draft(self):
+        """Run two actual draft receivers with separate grants against one real editor."""
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            src = root / "project" / "src"
+            src.mkdir(parents=True)
+            (src.parent / ".lumen-root").touch()
+            (src / "data.tex").write_text("saved", encoding="utf8")
+            scope = secrets.token_hex(16)
+
+            def client(name):
+                media = root / ("lumen-preview-" + name)
+                media.mkdir()
+                token = secrets.token_hex(16)
+                bridge._write(media / f"plugin-{token}.json", dict(
+                    v=1, id="pi", scope=scope, pid=os.getpid(), cwd=str(src.parent),
+                    permissions=["editor.selection", "workspace.read", "editor.open"]))
+                return dict(LUMEN_MEDIA_DIR=str(media), LUMEN_EDITOR_SCOPE=scope,
+                            LUMEN_PLUGIN_ID="pi", LUMEN_PLUGIN_SESSION=token)
+
+            first, second = client("first"), client("second")
+            with editor(root, "editor", scope) as home, patch.dict(os.environ, first), \
+                    lumen.editor.draft("Pi A") as a:
+                target = lumen.editor.instances()[0]
+                with patch.dict(os.environ, second), lumen.editor.draft("Pi B") as b:
+                    (home / "choose").touch()
+                    result = b.receive(3)
+                    self.assertEqual(result.text, "2, 4, 6, 8")
+                    self.assertEqual(result.target, target.id)
+                    wait_for(home / "chosen")
+                    self.assertEqual((home / "chosen").read_text().strip(), "2 Pi B")
+                self.assertIsNone(a.receive(0))
+                (home / "send").touch()
+                rejected = []
+                self.assertIsNone(a.receive(0.5, accept=lambda s: rejected.append(s.text)))
+                self.assertEqual(rejected, ["2, 4, 6, 8"])
+                for sender, age in ((target.id, 60), ("b" * 32, 0)):
+                    key = secrets.token_hex(16)
+                    point = dict(line=1, column=1)
+                    bridge._write(a.inbox / f"{key}.json", dict(
+                        v=1, sender=sender, target=a.id, id=key, file="data.tex",
+                        createdAt=(time.time()-age)*1000, modified=False,
+                        ranges=[dict(start=point, end=point, text="stale")]))
+                    self.assertIsNone(a.receive(0))
+                    ack = a.inbox / f"{key}.ack.json"
+                    self.assertFalse(bridge._read(ack)["ok"])
+                    ack.unlink()
+            with editor(root, "neweditor", scope), patch.dict(os.environ, first):
+                with self.assertRaises(LookupError):
+                    lumen.editor.jump("src/data.tex", target=target.id)
+
     def test_live(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
