@@ -1,0 +1,38 @@
+import {execFileSync} from 'node:child_process';
+import {join,dirname,resolve,basename} from 'node:path';
+import {existsSync} from 'node:fs';
+import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {digest} from './download.mjs';
+import {owner,aliases} from './components.mjs';
+
+const [parts,stage,dest,icon]=process.argv.slice(2).map(p=>resolve(p));
+const manifest=JSON.parse(await readFile(join(stage,'manifest.json'),'utf8'));
+const version=manifest.version;
+if(!/^\d+\.\d+\.\d+-alpha\.\d+$/.test(version))throw Error('Bad version');
+const exe=join(dest,'Lumen-Setup-'+version+'-windows-x64.exe');
+if (existsSync(exe)||existsSync(exe+'.sha256'))throw Error('Choose a new output folder');
+await mkdir(dest,{recursive:true});
+const files=['[Files]'],cleanup=['[InstallDelete]'];
+const entries={...manifest.files,'manifest.json':await digest(join(stage,'manifest.json'))};
+for(const rel of Object.keys(entries).sort()) {
+  const component=owner(rel);
+  const name=rel.replaceAll('/','\\');
+  const input=join(stage,aliases.includes(rel)?'bin/lumen-preview.exe':name);
+  if(await digest(input)!==entries[rel])throw Error('Changed file '+rel);
+  const dir=dirname(name)==='.'?'':'\\'+dirname(name);
+  files.push('Source: "'+input+'"; DestDir: "{app}'+dir+'"; DestName: "'+basename(name)+'"; Components: '+component+'; Flags: ignoreversion');
+  // Only literal component files from our inventory. Never remove a whole
+  // directory, editor state, database, project, or anything under user profiles.
+  if(component!=='core')cleanup.push('Type: files; Name: "{app}\\'+name+'"; Components: not '+component);
+}
+const build=join(parts,'setup');
+await mkdir(build);
+await writeFile(join(build,'inventory.iss'),'\ufeff'+[...files,...cleanup].join('\r\n')+'\r\n');
+const script=join(build,'setup.iss');
+await writeFile(script,'\ufeff'+await readFile(join(import.meta.dirname,'setup.iss'),'utf8'));
+const compiler=join(parts,'compiler');
+execFileSync(join(compiler,'ISCC.exe'),['/Qp','/DVersion='+version,'/DOut='+dest,'/DIcon='+icon,
+  '/DChinese='+join(compiler,'ChineseSimplified.isl'),script],{windowsHide:true,stdio:'inherit'});
+const sha=await digest(exe);
+await writeFile(exe+'.sha256',sha+'  '+basename(exe)+'\n',{flag:'wx'});
+console.log({exe,sha});

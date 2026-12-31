@@ -1,8 +1,8 @@
 # Lumen Rune
 
-## Windows x64 · 0.1.0-alpha.15
+## Windows x64 · 0.1.0-alpha.16
 
-解压整个目录并启动 **Lumen-Rune.exe**。请将新旧版本分别存放，不要单独移动主程序。命令行输入 `nvim "$env:LUMEN_HOME\sample.md"` 即可试用公式和表格预览。完整使用流程见[项目首页](../../README.md)。
+运行 Windows 安装程序，选择要使用的组件。可在开始菜单中启动 Lumen Rune。选择 Neovim 后，命令行输入 `nvim "$env:LUMEN_HOME\sample.md"` 即可试用公式和表格预览。完整使用流程见[项目首页](../../README.md)。
 
 - 按 `Ctrl+P` 进入窗格模式，`Ctrl+T` 进入标签模式，`X` 请求关闭对应窗格或标签。按 `Ctrl+G` 开关快捷键透传。[完整键位表](../../README.md#zellij-风格的窗格和标签操作)
 - 用 `Ctrl+H` 后接方向键，可以交换平铺窗格或移动浮窗。`Ctrl+N` 后接方向键或加减键可调整大小。两种模式都支持连按，`Esc` 或 `Enter` 返回。Neovim、Lcode 等全屏程序中使用 `Ctrl+Shift+P/H/N` 进入对应模式。
@@ -117,65 +117,48 @@ Windows 前端沿用 Lumen 的 ConPTY、终端解析、布局模型与富媒体�
 
 ## 源码复现
 
-以下步骤用于源码仓库。体验包直接运行即可。Windows 的 `build.ps1` 会同时构建当前源码的 Rune、预览进程、媒体工具和平台启动器。单独执行 `npm run build` 只构建 Rune 工作区。
+### 从干净的源码仓库生成 Windows 安装程序
 
-**复用已解压的原版 Rune alpha.12 运行文件**。以下命令在仓库根目录执行。按实际路径修改 `$base`，为每次测试选择新的 `$run`。装配脚本校验原包清单指纹、所用文件的哈希和 Lcode 适配层，重新生成许可证清单与 Lua 索引。请保留原目录和用户配置。此路径只复用当前适配层匹配的原包 Lcode。
+准备 Windows x64、MSVC C++ 工具链、Windows SDK、PowerShell 7.2+、Git、Node.js 22.13+、Rustup 及系统自带的 curl.exe、tar.exe。建议使用较短的工作路径，预留编译和包管理缓存空间。以下命令在仓库根目录执行。
 
 ~~~powershell
-$app='apps/lumen-rune'
-$base=(Resolve-Path '../Lumen-Rune-0.1.0-alpha.12-windows-x64').Path
-$run=Join-Path $PWD ('work/accept-' + [guid]::NewGuid().ToString('N'))
-$env:CARGO_TARGET_DIR=Join-Path $run 'target'
-& "$app/build.ps1"
-$dest=Join-Path $run 'runtime'
-node platforms/windows/package.mjs $base "$env:CARGO_TARGET_DIR/release/lumen-rune.exe" $dest
-if ($LASTEXITCODE) { throw 'Stage failed' }
-& "$app/test-icon.ps1" -RuneDir $dest -Results "$run/icons"
-# 检查关闭保护、最后一个 Shell 退出、手动与启动恢复 32 个会话、窗格与浮窗操作、Neovim 收键
-& "$app/test-guards.ps1" -RuneDir $dest -Results "$run/guards"
-& "$app/measure-ime.ps1" -RuneDir $dest -Results "$run/ime"
-node "$app/test-focus.mjs" $dest "$run/focus"
-$env:LUMEN_HOME=$dest
-foreach ($case in 'capabilities','worker','typeset','scroll','sources') {
-    & "$dest/nvim/bin/nvim.exe" -u NONE -i NONE -n --headless -l "tests/neovim/nvim_rune_$case.lua"
-    if ($LASTEXITCODE) { throw "Failed $case" }
-}
-node "$app/typeset-smoke.mjs" $dest "$run/focus-gui" --focus
-node "$app/typeset-smoke.mjs" $dest "$run/editor-gui" --editor-only
-node "$app/typeset-smoke.mjs" $dest "$run/pdf-gui" --pdf
-node "$app/typeset-smoke.mjs" $dest "$run/lcode-gui"
-node "$app/typeset-smoke.mjs" $dest "$run/interactions" --interactions
-node "$app/typeset-smoke.mjs" $dest "$run/interactions-tabs" --interactions-tabs
+rustup toolchain install 1.99.1 --profile minimal
+npm run setup:windows
 ~~~
 
-**从源码重新构建 Lcode（可选）**。更改 OpenCode 补丁或矢量适配层后，在独立源码树中构建 Lcode，并显式传入本次生成的可执行文件。仍从校验过的 Rune alpha.12 读取 Neovim、Yazi 和插件。
-
-- 使用 Windows x64、MSVC C++ 工具链、Windows SDK、Rustup、Git、Node 22 或更高版本和 PowerShell 7.2 或更高版本。预先安装 Rust 1.99.1 工具链。Rune 与共享库使用各自的 Cargo 工作区及锁文件。
-- `build.rs` 将 `icons/lumen-small.svg`（16–32 px）和 `icons/lumen.svg`（40–256 px）生成多尺寸图标。构建时自动查找 Windows SDK 的 `rc.exe`，也可用环境变量 `RC` 指定路径。资源仅链接到主程序。
-- 在仓库根目录执行下列命令。build.ps1 通过 prepare.mjs 在仓库的 runtime/ 下准备 Rune 的干净检出，固定到 521264d37095fc50112d955e08dfcfebd3f56433。随后将其导出到单独的 lumen-rune-src-521264d-input 目录，应用 win32-wheel.patch 和 win32-ime.patch，并复制 src/win32_ime.rs。离线已有依赖可加 -Offline。已有目录与预期版本不符时不会覆盖。
-- 将同次编译的预览进程、媒体工具和启动器与主程序放在同一目录。stage.mjs 重新生成 nvim-sources.pack 并核对随包插件，不读取个人配置。自建 Lcode 由调用者提供，只接受可信的本地构建，装配时记录实际哈希。
+输出文件为 dist/Lumen-Setup-0.1.0-alpha.16-windows-x64.exe 和对应 SHA-256 文件。构建脚本拒绝覆盖已有安装程序。如需更换输出路径，可传入新的目录。
 
 ~~~powershell
-$env:RUSTUP_TOOLCHAIN='1.99.1'
+npm run setup:windows -- --output D:\delivery --cache D:\lumen-cache
+~~~
+
+- 首次联网获取 Rune 固定提交、Rust 锁文件依赖、Neovim、ConPTY、Yazi、34 个插件，以及 OpenCode 源码、Bun、pnpm、Inno Setup 编译器和语言文件。文件固定值位于 platforms/windows 的输入清单、integrations/nvim/plugins.lock.json 和 integrations/opencode/build/pnpm-lock.yaml。安装时无需下载这些资源。
+- Lcode 在临时上游源码树中打补丁，使用冻结的 pnpm 锁和源文件映射，禁用安装脚本及工作区符号链接。脚本生成依赖声明和构建记录，不从个人 Neovim 或系统 OpenCode 复制内容。
+- 默认下载缓存为 runtime/windows/downloads。再次构建可加 --offline，需保留该缓存及 pnpm 存储、Rune 检出、Rust 工具链和 Cargo 缓存。校验不符时停止，检查报错指向的缓存文件后再重试。
+- 安装器支持 full、minimal、custom。重装前退出 Lumen。用户设置与插件状态在程序目录外。安装目录中的应用文件由安装器管理，不要将个人文档或配置放在其中。组件选择不会修改系统 PATH。四个命令入口在支持硬链接的磁盘上共享一份辅助程序，工作进程依然独立。
+- manifest.json 记录完整发行文件。components.json 按组件记录安装文件和大小。最小版缺少未选项符合预期。命令行诊断只检查选中组件的大小及存在性。
+- Windows 系统 PDF 引擎在本地渲染，TikZ 需额外的 pdflatex，使用模型需 OpenCode 凭据。没有捆绑系统 TeX 环境或用户凭据。
+
+### Windows 验收
+
+~~~powershell
+node --test platforms/windows/components.test.mjs
+$setup = (Resolve-Path 'dist/Lumen-Setup-0.1.0-alpha.16-windows-x64.exe').Path
+$run = Join-Path $PWD ('work/accept-' + [guid]::NewGuid().ToString('N'))
+& ./platforms/windows/test-setup.ps1 -Setup $setup -Results "$run/install"
 $app='apps/lumen-rune'
-& "$app/build.ps1"
-$base=(Resolve-Path '../Lumen-Rune-0.1.0-alpha.12-windows-x64').Path
-$dest='../Rune-local'
-$exe=if ($env:CARGO_TARGET_DIR) { "$env:CARGO_TARGET_DIR/release/lumen-rune.exe" } else { "$app/target/release/lumen-rune.exe" }
-# 按 integrations/opencode/BUILD.md 准备固定提交及适配层的独立源码树，使用 Bun 1.4.4
-$oc=(Resolve-Path '../../work/opencode-4e517ca4987fd57daffef1b47dd16c31c165b114').Path
-node "$app/build-lcode.mjs" $oc lumen-rune-local
-$cli="$oc/packages/cli/lumen-rune-local/cli-windows-x64/bin/opencode.exe"
-node platforms/windows/package.mjs $base $exe $dest $cli
-& "$app/test-icon.ps1" -RuneDir $dest -Results '../rune-icon-test'
-node "$app/test-focus.mjs" $dest '../rune-focus-test'
-node "$app/typeset-smoke.mjs" $dest '../rune-focus-gui' --focus
-node "$app/typeset-smoke.mjs" $dest '../rune-editor-gui' --editor-only
-node "$app/typeset-smoke.mjs" $dest '../rune-typst-gui'
-$before='../Lumen-Rune-0.1.0-alpha.8-windows-x64'
-node "$app/measure-typeset.mjs" $before $dest '../rune-typeset-measurements'
-node "$app/measure-typeset.mjs" $before $dest '../rune-typeset-cjk' --cjk
-node "$app/measure-latex.mjs" $before '../rune-latex-before' --baseline
+$dest="$env:LOCALAPPDATA\Programs\Lumen" # 已完成完整安装的目录
+& "$app/test-icon.ps1" -RuneDir $dest -Results "$run/icons"
+& "$app/test-guards.ps1" -RuneDir $dest -Results "$run/guards"
+node "$app/test-focus.mjs" $dest "$run/focus"
+node "$app/typeset-smoke.mjs" $dest "$run/pdf" --pdf
+node "$app/typeset-smoke.mjs" $dest "$run/float" --interactions
+node "$app/typeset-smoke.mjs" $dest "$run/tabs" --interactions-tabs
+~~~
+
+### 可选性能测量
+
+~~~powershell
 node "$app/measure-latex.mjs" $dest '../rune-latex-after'
 & "$app/measure-residency.ps1" -Runtime $dest -Results '../rune-residency'
 & "$app/measure-ime.ps1" -RuneDir $dest -Results '../rune-ime-check'

@@ -8,7 +8,41 @@ use std::time::Duration;
 
 const LIMIT: u64 = 100_000;
 
+#[cfg(windows)]
+#[path = "support/components.rs"]
+mod components;
+
 fn main() -> Result<(), String> {
+    // The Windows installer exposes four hard links to this binary. The workers
+    // still have independent lifetime, job limits and stdin/stdout protocols.
+    #[cfg(windows)]
+    {
+        use lumen_media::commands;
+        let path = std::env::current_exe().map_err(|e| e.to_string())?;
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        match name.to_ascii_lowercase().as_str() {
+            "lumen-media" => {
+                commands::media::main();
+                return Ok(());
+            }
+            "lumen-rich" => {
+                commands::rich::main();
+                return Ok(());
+            }
+            "lumen" => {
+                if components::handle(&path)? {
+                    return Ok(());
+                }
+                commands::cli::main();
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    worker()
+}
+
+fn worker() -> Result<(), String> {
     let _limit = lumen_platform::memory_limit()?;
     let root =
         PathBuf::from(std::env::var_os("LUMEN_MEDIA_DIR").ok_or("Missing preview directory")?);

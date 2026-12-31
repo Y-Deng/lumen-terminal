@@ -1,9 +1,7 @@
 # Windows development and acceptance
 
 The only maintained Windows frontend is [Rune](../../apps/lumen-rune/README.md#源码复现).
-Use `apps/lumen-rune/build.ps1` and a fresh destination. The Windows entry point
-`node platforms/windows/package.mjs RUNE_ALPHA12_DIR BUILT_RUNE_EXE NEW_RUNTIME [REBUILT_LCODE]`
-uses the same staging code as `apps/lumen-rune/stage.mjs`.
+Run `npm run setup:windows` from the repository root. The builder downloads hash-pinned inputs, rebuilds Lcode, compiles Rune and creates a per-user Windows installer in dist/. See the Rune guide for prerequisites and offline builds.
 
 ## Deprecated Iced · optional historical comparisons
 

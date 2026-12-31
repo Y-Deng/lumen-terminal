@@ -1,4 +1,5 @@
 //! Shared rasterization and bounded preview-cache formats. No GUI dependency.
+pub mod commands;
 pub mod document;
 #[doc(hidden)]
 pub mod fixtures;

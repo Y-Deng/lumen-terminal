@@ -3,7 +3,7 @@ resolver = "3"
 
 [package]
 name = "lumen-rune"
-version = "0.1.0-alpha.15"
+version = "0.1.0-alpha.16"
 edition = "2024"
 publish = false
 default-run = "lumen-rune"

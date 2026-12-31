@@ -1,5 +1,7 @@
 # Pinned OpenCode presentation fork
 
+For Rune on Windows, use `npm run setup:windows`. The maintained automated path in platforms/windows/prepare-components.mjs pins Bun and pnpm, disables workspace symlinks and uses frozen dependencies. The manual experiments below document the older standalone workflow.
+
 Source: `anomalyco/opencode`, v2.4.3, commit
 `4e517ca4987fd57daffef1b47dd16c31c165b114` (MIT).
 Download `https://codeload.github.com/anomalyco/opencode/zip/4e517ca4987fd57daffef1b47dd16c31c165b114`.

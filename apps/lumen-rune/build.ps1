@@ -12,9 +12,9 @@ foreach ($step in 'test','build') {
     cargo "+$Toolchain" $step @flags
     if ($LASTEXITCODE) { throw "cargo $step failed" }
 }
-# Keep the fallback renderer on the same TeX implementation as the vector worker.
+# The Rune worker now also serves the three media command names.
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PSScriptRoot 'target' }
-$media = @('--release','--locked','--manifest-path',"$repo/Cargo.toml",'-p','lumen-media','-p','lumen-platform','--bins','--target-dir',$target)
+$media = @('--release','--locked','--manifest-path',"$repo/Cargo.toml",'-p','lumen-platform','--bins','--target-dir',$target)
 if ($Offline) { $media+='--offline' }
 cargo "+$Toolchain" build @media
-if ($LASTEXITCODE) { throw 'Shared media and launcher build failed' }
+if ($LASTEXITCODE) { throw 'Platform launcher build failed' }
