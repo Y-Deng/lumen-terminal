@@ -221,6 +221,11 @@ class TestPlugin(unittest.TestCase):
                     lumen.editor.open("src/other.tex", line=0)
                 with self.assertRaisesRegex(RuntimeError, "Unknown method"):
                     bridge._request(target, "evaluate", code="quit")
+                with self.assertRaisesRegex(RuntimeError, "outside project"):
+                    lumen.editor.jump("../private")
+                with self.assertRaisesRegex(RuntimeError, "Invalid position"):
+                    lumen.editor.jump("src/other.tex", column=-1)
+                self.assertFalse((first / "jumped.json").exists())
                 (first / "outside").touch()
                 wait_for(first / "outside.done")
                 self.assertEqual(lumen.editor.instances()[0].file, "")
@@ -235,6 +240,21 @@ class TestPlugin(unittest.TestCase):
                     self.assertEqual(received.text, selection.text)
                     self.assertEqual(received.target, target.id)
                 self.assertFalse((media / "lcode-editor.json").exists())
+                with editor(root, "second", scope):
+                    with self.assertRaises(LookupError):
+                        lumen.editor.jump("src/other.tex")
+                    ticket = lumen.editor.jump("src/other.tex", line=2, column=2, target=target.id)
+                    notice = bridge._read(first / "jumped.json")
+                    self.assertEqual((notice["origin"], notice["cursor"], notice["ticket"]),
+                                     (media.name, [2, 3], ticket))
+                    self.assertFalse(lumen.editor.returned(ticket))
+                    bridge._write(media / "lcode-return.json", dict(ticket=ticket))
+                    self.assertFalse(lumen.editor.returned("b" * 32))
+                    self.assertTrue(lumen.editor.returned(ticket))
+                    self.assertFalse(lumen.editor.returned(ticket))
+                    (first / "restore.done").unlink()
+                    (first / "restore").touch()
+                    wait_for(first / "restore.done")
                 with lumen.editor.subscribe("editor.opened") as events:
                     lumen.editor.open("src/other.tex", line=2, column=3)
                     self.assertTrue(events.next(2)["file"].endswith("other.tex"))

@@ -274,7 +274,14 @@ local function receive_jumps()
       if request.v~=1 or request.id~=id or request.target~=owner or not token(id)
         or type(request.createdAt)~='number' or math.abs(os.time()*1000-request.createdAt)>12000
         then error('请求已失效') end
-      if request.method~=nil or request.plugin~=nil or request.session~=nil then return api.call(request) end
+      if request.method~=nil or request.plugin~=nil or request.session~=nil then
+        if request.method == "jump" and not navigation then error("编辑器导航授权失效") end
+        local result = api.call(request)
+        if request.method == "jump" then
+          notify_window({control="editor-navigation",event="jumped",origin=request.origin,ticket=id})
+        end
+        return result
+      end
       if request.selection=='object' then
         if not legacy then error('请使用已授权的编辑器接口') end
         if type(request.source)~='string' or #request.source>65536 or request.source:find('%z')

@@ -232,6 +232,25 @@ class _Editor:
         pane = _target("editor.open", target)
         _request(pane, "open", file=str(Path(pane.root) / file), line=line, column=column)
 
+    def jump(self, file: str | Path, *, line: int = 1, column: int = 1, target: str | None = None) -> str:
+        """Ask the active TUI to hand focus to Neovim. Keep this opaque ticket in memory."""
+        pane = _target("editor.open", target)
+        ticket = _request(pane, "jump", file=str(Path(pane.root) / file), line=line, column=column)
+        if not isinstance(ticket, str) or not _NONCE.fullmatch(ticket):
+            raise RuntimeError("Invalid editor return ticket")
+        return ticket
+
+    def returned(self, ticket: str) -> bool:
+        """Consume only the matching return notice, leaving other clients' notices alone."""
+        if not _NONCE.fullmatch(ticket):
+            raise ValueError("Invalid editor return ticket")
+        media, _ = _session("editor.open")
+        notice = media / "lcode-return.json"  # protocol v1, shared with the original client
+        if (_read(notice) or {}).get("ticket") != ticket:
+            return False
+        notice.unlink(missing_ok=True)
+        return True
+
     def register(self, text: str, *, target: str | None = None) -> None:
         """Set Neovim's named register l without changing the source buffer."""
         _request(_target("editor.write", target), "register", text=text)
@@ -294,9 +313,10 @@ class _Draft:
             raise
         return self
 
-    def receive(self, timeout: float = 10) -> Selection | None:
+    def receive(self, timeout: float = 10, *, accept=None) -> Selection | None:
+        """Optionally validate and append a selection before acknowledging delivery."""
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while True:
             if time.monotonic() >= self.next_update:
                 self._announce()
             for path in self.inbox.glob("*.json"):
@@ -313,13 +333,17 @@ class _Draft:
                         result = _selection(value, value["sender"])
                 except (OSError, KeyError, TypeError, ValueError, IndexError):
                     pass
+                if result is not None and accept is not None and not accept(result):
+                    result = None
                 path.unlink(missing_ok=True)
                 _write(self.inbox / f"{path.stem}.ack.json",
-                       dict(v=1, id=path.stem, ok=result is not None, error=None if result else "Invalid selection"))
+                       dict(v=1, id=path.stem, ok=result is not None, error=None if result else "Invalid selection or draft full"))
                 if result is not None:
                     return result
-            time.sleep(0.05)
-        return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            time.sleep(min(0.05, remaining))
 
     def __exit__(self, *args):
         if (_read(self.descriptor) or {}).get("id") == self.id:

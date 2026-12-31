@@ -380,7 +380,16 @@ impl Formulas {
             let data = STANDARD.decode(bytes).ok()?;
             let f: Frame = serde_json::from_slice(&data).ok()?;
             if !matches!(f.v, 1..=3)
-                || f.owner != "nvim"
+                || (f.owner != "nvim"
+                    && !(f.owner == "plugin"
+                        && f.v == 3
+                        && f.items.iter().all(|i| {
+                            i.kind == "image"
+                                && i.source.is_empty()
+                                && i.image
+                                    .and_then(|idx| f.images.get(idx))
+                                    .is_some_and(|id| lumen_media::media::valid_id(id))
+                        })))
                 || (f.cols, f.rows) != (cols, rows)
                 || f.items.len() > if f.v == 3 { 256 } else { 24 }
                 || f.images.len() > if f.v == 3 { 256 } else { 8 }
@@ -891,6 +900,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn plugin_frames_accept_only_pane_assets_and_can_clear() {
+        let mut f = Formulas::default();
+        let mut frame = serde_json::json!({"v":3,"owner":"plugin","cols":40,"rows":12,
+            "foreground":"#ffffff","background":"#14181b","images":["asset-test.lmp"],
+            "items":[{"kind":"image","image":0,"row":1,"col":2,"width":8,"height":3}]});
+        f.receive(STANDARD.encode(frame.to_string()).as_bytes(), 40, 12);
+        assert_eq!(f.errors, 0);
+        frame["images"][0] = serde_json::json!("../secret");
+        f.receive(STANDARD.encode(frame.to_string()).as_bytes(), 40, 12);
+        assert_eq!(f.errors, 1);
+        frame["items"] = serde_json::json!([]);
+        frame["images"] = serde_json::json!([]);
+        f.receive(STANDARD.encode(frame.to_string()).as_bytes(), 40, 12);
+        assert_eq!(f.errors, 1);
+        assert!(f.overlays.is_empty());
+    }
     #[test]
     fn measured_baselines_and_reservations_validate_as_v3() {
         let data = serde_json::json!({"v":3,"owner":"nvim","cols":159,"rows":43,"foreground":"#c8d3f5","background":"#222436",

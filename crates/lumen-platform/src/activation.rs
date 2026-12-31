@@ -86,6 +86,22 @@ fn interpreter() -> Result<PathBuf> {
                     ["python3", "python"].map(move |name| p.join(crate::paths::executable(name)))
                 }),
         );
+    // uv installs versioned interpreters without necessarily adding them to
+    // PATH. Prefer its stable minor-version links over Windows Store stubs.
+    #[cfg(windows)]
+    let candidates = candidates.chain(
+        env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .into_iter()
+            .flat_map(|dir| {
+                (10..=14).rev().map(move |minor| {
+                    dir.join(format!(
+                        "uv/python/cpython-3.{minor}-windows-x86_64-none/python.exe"
+                    ))
+                })
+            }),
+    );
     candidates
         .filter(|p| {
             !cfg!(windows)

@@ -61,6 +61,17 @@ pub(super) fn drag(size: (f32, f32), start: (f32, f32), end: (f32, f32)) {
     assert!(g.sent);
 }
 
+fn reply_painted(t: &Terminal) -> bool {
+    let visible: std::collections::BTreeSet<_> = t
+        .core
+        .term
+        .grid()
+        .display_iter()
+        .filter_map(|cell| crate::paths::marker(&cell).map(|m| m.0))
+        .collect();
+    !visible.is_empty() && t.vector_counts().1 >= visible.len()
+}
+
 fn anchors(t: &Terminal) -> Value {
     // Native replies occupy marked grid cells. Check visible scene tickets
     // and source rows instead of the conversation title or hidden Markdown.
@@ -96,6 +107,7 @@ impl Probe {
             size.1 - ui::BAR - if s.prefs.display.status { ui::FOOT } else { 0. },
         );
         let scale = s.prefs.display.scale;
+        let plugin = std::env::var_os("LUMEN_RUNE_PI_PROBE").is_some();
         let tabs = std::env::var("LUMEN_RUNE_INTERACTIONS").as_deref() == Ok("tabs");
         let t = s.active().unwrap();
         tx.wake_after(Duration::from_millis(50));
@@ -204,9 +216,12 @@ impl Probe {
                 } else {
                     alt(s, tx, "f");
                 }
-                s.active()
-                    .unwrap()
-                    .send(b"cd chat; lcode --standalone\r".to_vec());
+                let command = if plugin {
+                    "cd chat; lumen plugin run pi --no-session --model lumen-fixture/fixture\r"
+                } else {
+                    "cd chat; lcode --standalone\r"
+                };
+                s.active().unwrap().send(command.as_bytes().to_vec());
             }
             13 if ms > 2500
                 && t.core.presentation.capture_keys
@@ -217,7 +232,45 @@ impl Probe {
             14 if ms > 400 && t.core.plain_text().contains("LUMEN_RICH_ACCEPTANCE") => {
                 t.send(vec![13]);
             }
-            15 if ms > 5500 && t.vector_counts().1 > 0 => {
+            15 if plugin
+                && ms > 5500
+                && t.vector_counts().1 > 0
+                && self.scroll["scrollFrom"].is_null() =>
+            {
+                self.scroll["scrollFrom"] = anchors(t);
+                hotkey(s, tx, Key::PageUp, false, false, false);
+                return false;
+            }
+            15 if plugin
+                && !self.scroll["scrollFrom"].is_null()
+                && self.scroll["image"].is_null() =>
+            {
+                if t.core
+                    .formulas
+                    .overlays
+                    .iter()
+                    .any(|o| o.item.kind == "image")
+                    && reply_painted(t)
+                {
+                    self.scroll["image"] = anchors(t);
+                    assert_ne!(self.scroll["image"], self.scroll["scrollFrom"]);
+                    capture(tx, "image.png");
+                }
+                return false;
+            }
+            15 if plugin && !self.scroll["image"].is_null() && self.scroll["down"].is_null() => {
+                if d.join("image.png").exists() {
+                    self.scroll["down"] = json!(true);
+                    hotkey(s, tx, Key::PageDown, false, false, false);
+                }
+                return false;
+            }
+            15 if ms > 5500
+                && t.vector_counts().1 > 0
+                && (!plugin
+                    || (t.core.formulas.overlays.is_empty()
+                        && anchors(t) == self.scroll["scrollFrom"])) =>
+            {
                 assert!(t.core.presentation.capture_keys);
                 hotkey(s, tx, Key::Command('p'), true, true, false);
                 assert_eq!(s.mode, Mode::Pane);
@@ -226,7 +279,8 @@ impl Probe {
                 assert_eq!(s.mode, Mode::Tab);
                 hotkey(s, tx, Key::Escape, false, false, false);
                 assert_eq!(s.id(), Some(4));
-                self.scroll["lcodeModes"] = json!(true);
+                self.scroll["client"] = json!(if plugin { "pi" } else { "lcode" });
+                self.scroll["clientModes"] = json!(true);
                 s.active().unwrap().send(b"KEEP_DRAFT".to_vec());
             }
             16 if ms > 650 && t.core.plain_text().contains("KEEP_DRAFT") => {
@@ -249,7 +303,7 @@ impl Probe {
                 assert_eq!(copied, "LUMEN_NAV_END");
                 self.scroll["copiedReply"] = json!(copied);
                 // Clear both in-memory caches. Copy again before the next paint
-                // to require recovery from the actual Lcode-issued ticket.
+                // to require recovery from the client's actual ticket.
                 s.active().unwrap().clear_probe_vectors();
                 let recovered = clipboard_request(s);
                 assert_eq!(recovered, "LUMEN_NAV_END");
@@ -267,7 +321,15 @@ impl Probe {
                 let rows = anchors(s.active().unwrap());
                 assert!(rows.as_array().unwrap().len() > 3);
                 self.scroll["before"] = rows;
-                capture(tx, "before.png");
+            }
+            17 if self.scroll["captured"].is_null() => {
+                // Cache eviction above deliberately empties the scene. Only
+                // capture after the async loader has restored the reply.
+                if reply_painted(t) && ms > 400 {
+                    self.scroll["captured"] = json!(true);
+                    capture(tx, "before.png");
+                }
+                return false;
             }
             17 if d.join("before.png").exists() => {
                 s.editor_navigation(
@@ -343,11 +405,26 @@ impl Probe {
                 tx.wake_after(Duration::from_millis(100));
                 return false;
             }
-            29 if d.join("original-draft.png").exists() => {
+            29 if plugin && d.join("original-draft.png").exists() => {
+                // Explicitly discard the fixture draft and close, without submitting.
+                t.send(b"\x15/quit\r".to_vec());
+            }
+            29 | 30
+                if d.join("original-draft.png").exists()
+                    && (!plugin
+                        || (!t.alt_screen()
+                            && !t.core.presentation.capture_keys
+                            && !t.media_dir().unwrap().join("lcode-editor.json").exists()
+                            && t.core.formulas.overlays.is_empty()
+                            && t.vector_counts().1 == 0
+                            && !fs::read_dir(t.media_dir().unwrap()).unwrap().flatten().any(
+                                |entry| entry.file_name().to_string_lossy().starts_with("asset-"),
+                            ))) =>
+            {
                 fs::write(d.join("interactions.json"), self.scroll.to_string()).unwrap();
                 fs::write(
                     d.join("returned.txt"),
-                    "Selection, two split axes, Neovim jump, return to Lcode and append passed",
+                    "Selection, two split axes, Neovim jump, return to AI client and append passed",
                 )
                 .unwrap();
                 tx.quit();

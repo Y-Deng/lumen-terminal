@@ -1,0 +1,13 @@
+{
+  "id": "pi",
+  "name": "Pi · Lumen",
+  "version": "0.1.0",
+  "api": 1,
+  "min_host": "0.1.0-alpha.18",
+  "entry": "main.py",
+  "command": "pi",
+  "keybinding": "alt+shift+p",
+  "permissions": ["editor.selection", "editor.open", "workspace.read", "display", "network", "process"],
+  "resources": ["client.py", "view.py", "keys.py", "package.json", "package-lock.json"],
+  "settings": {"model": ""}
+}

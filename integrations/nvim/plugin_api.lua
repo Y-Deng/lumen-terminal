@@ -5,7 +5,7 @@ return function(editor, project, read_json, publish, media, inbox, scope)
   local uv = vim.uv
   local api = vim.api
   local permissions = {
-    selection = "editor.selection", context = "workspace.read", open = "editor.open",
+    selection = "editor.selection", context = "workspace.read", open = "editor.open", jump = "editor.open",
     register = "editor.write", scratch = "editor.write", subscribe = "events", unsubscribe = "events",
   }
   local function nonce(s)
@@ -127,13 +127,14 @@ return function(editor, project, read_json, publish, media, inbox, scope)
         "Select text in Neovim first")
       return editor.capture()
     end
-    if r.method == "open" then
+    if r.method == "open" or r.method == "jump" then
       assert(type(r.file) == "string" and #r.file <= 4096 and not r.file:find("%c"), "Invalid path")
       local file = assert(project.resolve_file(root, r.file), "Path outside project")
       for _, n in pairs({line=r.line or 0, column=r.column or 0}) do
         assert(type(n) == "number" and n >= 1 and n <= 2147483647 and n % 1 == 0, "Invalid position")
       end
       editor.open_location(file, r.line, r.column)
+      if r.method == "jump" then return r.id end
       return true
     end
     assert(type(r.text) == "string" and #r.text <= 65536 and not r.text:find("%z"), "Invalid result")
