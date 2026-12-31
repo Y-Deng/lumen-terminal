@@ -51,11 +51,16 @@ foreach($file in $manifest.files.GetEnumerator()){
 "PASS $($manifest.files.Count) files matched"
 & $cli component list
 if ($LASTEXITCODE){throw 'Component listing failed'}
+# Change an installed file after Setup exits. Its digest must be checked
+# at uninstall time, including after repeated add and repair operations.
+Set-Content -LiteralPath $config -Value '# customized after install'
 $uninstaller=(Get-Item -LiteralPath "$dest/unins000.exe").FullName
 $p=Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=""$base\uninstall.log""") -WindowStyle Hidden -Wait -PassThru
 if($p.ExitCode -or (Test-Path -LiteralPath "$dest/Lumen-Rune.exe") -or (Get-Content -LiteralPath $sentinel) -ne 'preserve'){throw 'Uninstall failed'}
-if(Get-ChildItem -LiteralPath $dest -File -Recurse | Where-Object FullName -ne $sentinel){throw 'Managed files left behind'}
-'PASS uninstall preserved the local file'
+if((Get-Content -LiteralPath $config) -ne '# customized after install'){throw 'Uninstall removed modified template'}
+$unexpected=Get-ChildItem -LiteralPath $dest -File -Force -Recurse | Where-Object FullName -notin @($sentinel,$config)
+if($unexpected){throw "Managed files left behind, first: $(@($unexpected)[0].FullName)"}
+'PASS uninstall preserved the local file and modified template'
 
 if($PreviousSetup){
     $previous=(Resolve-Path -LiteralPath $PreviousSetup).Path

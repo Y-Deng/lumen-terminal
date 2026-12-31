@@ -107,6 +107,26 @@ begin
   end;
 end;
 
+procedure RemoveOwnedFile(Name, Digest: String);
+var
+  Target: String;
+begin
+  Target := AddBackslash(ExpandConstant('{app}')) + Name;
+  if not FileExists(Target) then exit;
+  if MatchesPayload(Name, Digest) then begin
+    if not DeleteFile(Target) then
+      Log('Unable to remove optional file: ' + Name);
+  end else
+    Log('Keeping modified or inaccessible optional file: ' + Name);
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if Step = usUninstall then begin
+#include "uninstall.iss"
+  end;
+end;
+
 function OriginalTool(Dir, Name, Digest: String): Boolean;
 begin
   Result := MatchesPayload(AddBackslash(Dir) + Name, Digest);

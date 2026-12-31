@@ -12,7 +12,7 @@ if(!/^\d+\.\d+\.\d+-alpha\.\d+$/.test(version))throw Error('Bad version');
 const exe=join(dest,'Lumen-Setup-'+version+'-windows-x64.exe');
 if (existsSync(exe)||existsSync(exe+'.sha256'))throw Error('Choose a new output folder');
 await mkdir(dest,{recursive:true});
-const files=['[Files]'],cleanup=['[InstallDelete]'],uninstall=['[UninstallDelete]'];
+const files=['[Files]'],cleanup=['[InstallDelete]'],uninstall=[];
 const entries={...manifest.files,'manifest.json':await digest(join(stage,'manifest.json'))};
 for(const rel of Object.keys(entries).sort()) {
   const component=owner(rel);
@@ -27,12 +27,15 @@ for(const rel of Object.keys(entries).sort()) {
   if(optional){
     const item='Type: files; Name: "{app}\\'+name+'"; Check: MatchesPayload(\''+name.replaceAll("'","''")+'\',\''+entries[rel]+'\')';
     cleanup.push(item+'; Components: not '+component);
-    uninstall.push(item);
+    // UninstallDelete would register the decision before the first install
+    // has laid down its files. Evaluate the digest at uninstall time instead.
+    uninstall.push("    RemoveOwnedFile('"+name.replaceAll("'","''")+"','"+entries[rel]+"');");
   }
 }
 const build=join(parts,'setup');
 await mkdir(build);
-await writeFile(join(build,'inventory.iss'),'\ufeff'+[...files,...cleanup,...uninstall].join('\r\n')+'\r\n');
+await writeFile(join(build,'inventory.iss'),'\ufeff'+[...files,...cleanup].join('\r\n')+'\r\n');
+await writeFile(join(build,'uninstall.iss'),'\ufeff'+uninstall.join('\r\n')+'\r\n');
 const script=join(build,'setup.iss');
 await writeFile(script,'\ufeff'+await readFile(join(import.meta.dirname,'setup.iss'),'utf8'));
 const compiler=join(parts,'compiler');
