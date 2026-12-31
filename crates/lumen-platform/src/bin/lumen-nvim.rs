@@ -89,6 +89,18 @@ fn command(root: &Path, state: &Path) -> Result<Command, String> {
         root.join("integrations/nvim/bootstrap.lua"),
     );
     cmd.env("LUMEN_HOME", root);
+    cmd.env_remove("LUMEN_NAV_TOKEN");
+    if let Some(media) = std::env::var_os("LUMEN_MEDIA_DIR") {
+        let file = Path::new(&media).join(".navigation");
+        if file
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == 32)
+        {
+            if let Ok(token) = std::fs::read_to_string(file) {
+                cmd.env("LUMEN_NAV_TOKEN", token);
+            }
+        }
+    }
     cmd.env("TERM_PROGRAM", "LumenIced");
     let mut paths = vec![root.join("nvim/bin")];
     if let Some(path) = std::env::var_os("PATH") {

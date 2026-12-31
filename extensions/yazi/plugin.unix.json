@@ -1,0 +1,13 @@
+{
+  "id": "yazi",
+  "name": "Yazi",
+  "version": "26.9.1",
+  "api": 1,
+  "min_host": "0.1.0-alpha.17",
+  "platforms": ["linux", "macos"],
+  "command": "yazi",
+  "entry": "bin/adapter",
+  "resources": ["yazi/yazi", "yazi/ya", "integrations/yazi/yazi.toml", "integrations/yazi/init.lua"],
+  "permissions": ["process", "display", "workspace.read"],
+  "pane": "current"
+}

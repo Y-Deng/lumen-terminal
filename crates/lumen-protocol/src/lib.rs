@@ -91,9 +91,21 @@ pub enum EditorNavigation {
 
 impl EditorNavigation {
     pub fn parse(bytes: &[u8]) -> Option<Self> {
+        Self::decode(bytes, None)
+    }
+    /// Parsing a well-formed event never grants authority to switch panes.
+    pub fn authorized(bytes: &[u8], expected: &str) -> Option<Self> {
+        if expected.is_empty() {
+            return None;
+        }
+        Self::decode(bytes, Some(expected))
+    }
+    fn decode(bytes: &[u8], expected: Option<&str>) -> Option<Self> {
         #[derive(Deserialize)]
         struct Packet {
             control: String,
+            #[serde(rename = "navToken")]
+            token: Option<String>,
             #[serde(flatten)]
             event: EditorNavigation,
         }
@@ -101,7 +113,9 @@ impl EditorNavigation {
             return None;
         }
         let packet: Packet = serde_json::from_slice(bytes).ok()?;
-        if packet.control != "editor-navigation" {
+        if packet.control != "editor-navigation"
+            || expected.is_some_and(|s| packet.token.as_deref() != Some(s))
+        {
             return None;
         }
         if let Self::Jumped { origin, ticket } = &packet.event {

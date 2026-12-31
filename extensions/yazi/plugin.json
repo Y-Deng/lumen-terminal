@@ -1,0 +1,19 @@
+{
+  "id": "yazi",
+  "name": "Yazi",
+  "version": "26.9.1",
+  "api": 1,
+  "min_host": "0.1.0-alpha.17",
+  "platforms": [
+    "windows"
+  ],
+  "command": "yazi",
+  "entry": "bin/adapter.exe",
+  "resources": ["yazi/yazi.exe", "yazi/ya.exe", "bin/pdftoppm.exe", "integrations/yazi/yazi.toml", "integrations/yazi/init.lua"],
+  "permissions": [
+    "process",
+    "display",
+    "workspace.read"
+  ],
+  "pane": "current"
+}

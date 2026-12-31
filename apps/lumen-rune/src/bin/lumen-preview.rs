@@ -30,6 +30,7 @@ fn main() -> Result<(), String> {
                 return Ok(());
             }
             "lumen" => {
+                lumen_platform::activation::cli_if_requested();
                 if components::handle(&path)? {
                     return Ok(());
                 }

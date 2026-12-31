@@ -43,7 +43,23 @@ impl PendingSize {
         self.0.lock().ok()?.take()
     }
 }
+/// The launch target comes from the desktop, never from parsed terminal output.
+pub enum Program<'a> {
+    Shell(&'a str),
+    Plugin {
+        id: &'a str,
+        command: &'a str,
+        origin: Option<&'a Path>,
+    },
+}
+impl<'a> From<&'a str> for Program<'a> {
+    fn from(name: &'a str) -> Self {
+        Self::Shell(name)
+    }
+}
+
 pub struct Session<T = Vec<u8>> {
+    pub navigation_token: String,
     pub media_dir: Arc<tempfile::TempDir>,
     #[cfg(windows)]
     _job: crate::windows::process_job::ProcessJob,
@@ -93,9 +109,9 @@ impl Session {
 impl<T: Send + 'static> Session<T> {
     /// Transform reads on the existing reader thread, before notifying the GUI.
     /// The bounded FIFO preserves protocol ordering and applies backpressure.
-    pub fn spawn_mapped(
+    pub fn spawn_mapped<'a>(
         root: &Path,
-        shell: &str,
+        program: impl Into<Program<'a>>,
         cwd: &Path,
         (cols, rows): (u16, u16),
         testing: bool,
@@ -104,13 +120,31 @@ impl<T: Send + 'static> Session<T> {
     ) -> Result<Self, String> {
         #[cfg(windows)]
         crate::windows::conpty_runtime::pin(root).map_err(|e| e.to_string())?;
-        let mut cmd = crate::shell::shell_command(shell, testing)?;
+        let mut cmd = match program.into() {
+            Program::Shell(shell) => crate::shell::shell_command(shell, testing)?,
+            Program::Plugin {
+                id,
+                command,
+                origin,
+            } => {
+                let mut c =
+                    portable_pty::CommandBuilder::new(crate::paths::tool(root, "lumen-plugin"));
+                c.args(["--pane", id, command]);
+                if let Some(origin) = origin {
+                    c.env("LUMEN_PLUGIN_REQUEST_ORIGIN", origin);
+                }
+                c
+            }
+        };
         let media_dir = Arc::new(
             tempfile::Builder::new()
                 .prefix("lumen-preview-")
                 .tempdir()
                 .map_err(|e| e.to_string())?,
         );
+        let navigation_token = crate::activation::nonce()?;
+        std::fs::write(media_dir.path().join(".navigation"), &navigation_token)
+            .map_err(|e| e.to_string())?;
         cmd.env("LUMEN_MEDIA_DIR", media_dir.path());
         cmd.env("LUMEN_EDITOR_SCOPE", std::process::id().to_string());
         cmd.cwd(cwd);
@@ -121,6 +155,9 @@ impl<T: Send + 'static> Session<T> {
             cmd.env("TMP", cwd.join("temp"));
             cmd.env("TMPDIR", cwd.join("temp"));
             cmd.env("LUMEN_NVIM_STATE", cwd.join("editor-state"));
+            if std::env::var_os("LUMEN_PLUGIN_STATE").is_none() {
+                cmd.env("LUMEN_PLUGIN_STATE", cwd.join("plugin-state"));
+            }
             cmd.env("LUMEN_YAZI_STATE", cwd.join("yazi-state"));
         }
         #[cfg(target_os = "macos")]
@@ -281,6 +318,7 @@ impl<T: Send + 'static> Session<T> {
             wake();
         });
         Ok(Self {
+            navigation_token,
             media_dir,
             #[cfg(windows)]
             _job: job,

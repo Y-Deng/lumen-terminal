@@ -5,11 +5,11 @@ use std::{
     process::{Command, ExitCode},
 };
 
-fn command(root: &Path) -> Result<Command, String> {
+fn command(root: &Path, runtime: &Path) -> Result<Command, String> {
     let cli = root
         .join("opencode")
         .join(lumen_platform::paths::executable("opencode"));
-    let renderer = root
+    let renderer = runtime
         .join("bin")
         .join(lumen_platform::paths::executable("lumen-rich"));
     for file in [&cli, &renderer] {
@@ -85,7 +85,8 @@ fn run() -> Result<i32, String> {
         .parent()
         .and_then(Path::parent)
         .ok_or("Launcher must be in package/bin")?;
-    let mut cmd = command(root)?;
+    let runtime = std::env::var_os("LUMEN_HOME").map(std::path::PathBuf::from);
+    let mut cmd = command(root, runtime.as_deref().unwrap_or(root))?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     // The presentation fork discovers the normal OpenCode service and shares
     // its data. Only an explicit --standalone requests a separate backend.
@@ -137,7 +138,7 @@ mod tests {
     #[test]
     fn launcher_uses_bundled_absolute_tools_without_overwriting_user_config() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(command(dir.path()).is_err());
+        assert!(command(dir.path(), dir.path()).is_err());
         for p in [
             dir.path()
                 .join("opencode")
@@ -149,7 +150,7 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, "fixture").unwrap();
         }
-        let cmd = command(dir.path()).unwrap();
+        let cmd = command(dir.path(), dir.path()).unwrap();
         assert!(Path::new(cmd.get_program()).is_absolute());
         assert!(!cmd.get_envs().any(
             |(name, _)| name.to_string_lossy().starts_with("XDG_") || name == "OPENCODE_CONFIG"

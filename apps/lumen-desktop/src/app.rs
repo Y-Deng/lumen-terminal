@@ -826,6 +826,7 @@ impl App {
                 serde_json::json!({"font": self.chinese_font.unwrap_or("")}).to_string(),
             );
         }
+        core.navigation_token = session.as_ref().map(|s| s.navigation_token.clone());
         core.formulas.media_dir = session.as_ref().map(|s| s.media_dir.clone());
         self.panes.insert(
             id,

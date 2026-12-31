@@ -1,10 +1,12 @@
 //! OS boundary. No dependency on the terminal model, media cache, or GUI.
+pub mod activation;
 pub mod fonts;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 pub mod paths;
+pub mod plugins;
 #[cfg(any(target_os = "linux", test))]
 mod poppler;
 pub mod session;
@@ -20,6 +22,8 @@ pub use linux::{process_running, render_pdf, DEFAULT_SHELL, MONOSPACE_FONT, POSI
 pub use macos::{process_running, render_pdf, DEFAULT_SHELL, MONOSPACE_FONT, POSIX_SHELL};
 #[cfg(unix)]
 pub use unix::limits::memory_limit;
+#[cfg(windows)]
+pub use windows::plugin_watch::watch_registry;
 #[cfg(windows)]
 pub use windows::process_job::ProcessJob;
 #[cfg(windows)]
