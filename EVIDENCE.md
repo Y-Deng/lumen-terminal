@@ -1,3 +1,46 @@
+# Rune alpha.19 · Windows x64 验证记录 · 2027-01-01
+
+本轮本地证据目录记作 `W`，相对长期工作区为 `../../work/host19`。安装程序在 `../Lumen-Setup-0.1.0-alpha.19-windows-x64.exe`，另有同名 `.exe.sha256`。日志、发行资产和临时路径不进入 Git。命令从本分支仓库根执行，RUNTIME、PYTHON、OUT 分别代指隔离安装根、Python 解释器和不存在的结果目录。复测请使用新的输出路径及独立 LUMEN_PLUGIN_STATE。
+
+## E19-1
+
+本地分支 `refactor/plugin-host-alpha19`，基线 `de56cf6`，生成二进制的源码提交 `e3bee06fb326065bbf93cc8ba7757b07de6e7ab9`，Git 树 `0d33a13a8d9b9aeaafdfdfffce33201bbb118d9b`。manifest.json 记录 sourceDirty=false。后续只有交付文档变化。Windows 10.0.26300 x64、PowerShell 7、Node 24.19.0、Python 3.12.13、Neovim 0.12.6、RTX 5060 Ti / DX12，Rune 源码固定在 `521264d37095fc50112d955e08dfcfebd3f56433`。以下成功命令退出码均为 0。
+
+| 范围 | 命令摘要 | 结果和 W 内证据 |
+| --- | --- | --- |
+| 共享工作区 | `cargo +1.91.1 test --offline --locked --workspace` | 145 通过，4 忽略，含宿主 20 项，shared4.log。Yazi 后单独运行，余下为两个计时测试和 Poppler 外部夹具 |
+| 边界和静态检查 | `node tools/check-architecture.mjs --rune` 与 `cargo +1.91.1 clippy --workspace --all-targets --locked --offline -- -D warnings` | arch-final.log、clippy.log |
+| 发行装配 | `node --test tools/opencode/patches.test.mjs platforms/windows/components.test.mjs` | 5 通过，node.log |
+| Rune | `pwsh -NoProfile -File apps/lumen-rune/build.ps1 -Offline` | Rust 1.99.1 release 测试 49 通过，1 个 CPU 基准忽略，build4.log、setup.log 两次运行不重复累计 |
+| 安装器 | `npm run setup:windows -- --offline --cache ABSOLUTE_CACHE --output OUT` | setup.log、build-scope.json。生成时使用本地既有下载缓存和 LUMEN_RUNE_CHECKOUT。安装包 182733137 字节，SHA-256 为 `4fdf5c706785a58d638e484e05d76ceb2f38843b3bb4a61a38c32942c6907dec` |
+
+回归过程中曾出现 Store 初始化缺少 policy（first.log，E0063）、Program::Child 与 navigation 尚未接入（build-init.log、release2.log，E0599、E0433）以及 rustdoc 缺少 OUT_DIR（shared3.log），这些构建未用于交付。完成接口迁移和构建输入准备后重跑了上表各项。Windows 环境创建目录联接受限，改为从核实过的上游检出生成本地构建输入。没有改写原检出。
+
+## E19-2
+
+安装器用 `/ISOLATED=1 /NOICONS /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 指定不同的 /DIR，分别选择 core 和 core,nvim,yazi,lcode。两个进程均为 0，见 core-install.log、full-install.log。两种安装分别运行 `pwsh -NoProfile -File platforms/windows/test-plugins.ps1 -Runtime RUNTIME -Results OUT -Python PYTHON`，核心版补 `-CoreOnly`，均为 0。
+
+- 先读取 Lumen-Rune.exe、bin 下全部程序及 sdk，再在安装目录以外创建带中文和空格路径的 counter 插件。拒绝 API 99 的首次安装，核对清单并显式安装兼容的 1.0.0，停用、启用、配置 cm，升级 2.0.0 后保留配置。拒绝 API 99 的 3.0.0 后仍可运行 2.0.0。回滚 1.0.0 成功。模拟崩溃返回预期码 23，双实例运行时阻止更新和删除。退出后可卸载，授权已清理，独立数据保留，移除后命令不可用。见 lifecycle-core.log、lifecycle-full.log。
+- 两种安装的 freeze-core/ 和 freeze-full/ 均有 baseline、installed、updated、failed-update、rolled-back、removed 六份 JSON。共 12 份，每份含 13 个文件，快照本身的 SHA-256 全部为 `6ac3b6d585717d643dbfd1f58477489efc4498bf83fd3c2b6407b1dfe6740bac`。其中 Lumen-Rune.exe 为 `e730a6406b5ba3d05a4bd03af4ddd3dc50951cc35cc75a2b8ed87cfe331473a3`。脚本没有调用编译器或修改安装树。
+
+## E19-3
+
+下列回归均通过，退出码 0。客户端使用隔离状态和本地测试数据，无个人账号或付费调用。
+
+- `python tests/plugin-editor/test_bridge.py` 指向核心安装的 Neovim，8 项通过，editor.log。100 次选区请求 P50/P95/P99 为 21.00/28.63/30.94 ms，仅为此次样本。
+- `node apps/lumen-rune/typeset-smoke.mjs RUNTIME OUT --editor-only` 在无 Lcode、Yazi 组件的核心安装中运行。Markdown 5、TeX 8 个矢量预览，进入公式变 7、离开恢复 8，分屏及换行后 16。退出无残留，preview.log。
+- `pwsh -NoProfile -File tests/plugin-editor/windows.ps1 -Runtime RUNTIME -Python PYTHON -Results OUT` 在完整安装中实际选区并启动统计浮窗。结果写回寄存器，modified=false，浮窗剩余 0，预览目录与 Shell 正常释放。见 science.log、science/editor-result.json、science/plugin-result.json。
+- 同一 smoke 脚本以 `--interactions-tabs` 验证 Lcode。通过 `lumen plugin install` 独立安装示例 Pi，使用离线 npm 缓存 `lumen plugin run pi --setup`，停用 Lcode 后以 `--pi` 验证 Pi 1.12.0。两次均跳到 report.md 第 3 行第 5 列，未保存缓冲区保持原状，追加选区与路径保留原草稿，返回时 before 和 after 相同。见 lcode、pi 各目录 interactions.json 与截图。随后恢复测试状态下的 Lcode，`python tests/pi/test_pi.py` 7 项通过（pi-unit.log），移除测试 Pi（unregister-pi.log）。
+- `LUMEN_TEST_RUNTIME` 指向完整安装，`cargo +1.91.1 test --offline --locked -p lumen-launchers --test yazi_shell -- --ignored --nocapture` 通过真实 ConPTY 验证 q/Q 在中文路径下切换和保留父 Shell 目录，见 yazi.log。
+
+## E19-4
+
+GUI 回归后按安装清单重新核验 SHA-256，核心版已选文件 7911 个一致，716 个未选，完整版 8627 个一致，见 core-verified.json、full-verified.json。仅卸载两套隔离测试实例，均返回 0，见 core-remove.log、full-remove.log。交付目录复核 alpha.16、.17、.18 三份旧安装器与 prior.sha256 一致。没有向远程写入。未进行 macOS 或 Linux 原生测试。
+
+---
+
+以下为历史记录，版本、验证和授权仅适用于当时的任务。
+
 # Rune alpha.18 · Pi 验收记录 · 2026-12-31
 
 Windows x64 10.0.26300，RTX 5060 Ti（Rune wgpu DX12），PowerShell 7，Node.js 24.19.0，npm 11.17.0（Pi 安装）和 11.18.0（宿主打包），Python 3.12.13，Neovim 0.12.6。W 表示本机仓库外的 `../../work/pi18/`，仅保留本机复验材料。下列通过的命令退出码均为 0。供应商请求由回环服务接收，未登录个人账号。

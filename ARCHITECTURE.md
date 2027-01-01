@@ -40,20 +40,28 @@ flowchart LR
   W --> R
 ~~~
 
-## 实际依赖边界
+## alpha.19 的实际依赖边界
 
-箭头表示本仓库内 Cargo 直接依赖。运行 `node tools/check-architecture.mjs --rune` 从两个 Cargo 工作区核对。构建新前端无需检出历史前端。
+箭头代表 Cargo 直接依赖。虚线表示仅在独立媒体命令行入口启用的依赖。Rune 构建关闭 lumen-tools 的默认 feature。运行 `node tools/check-architecture.mjs --rune` 可核对依赖图、版本、应用专用路径与前端隔离。
 
 ~~~mermaid
 flowchart TD
-  Rune --> Core[lumen-core] & Media[lumen-media] & Platform[lumen-platform]
+  Rune --> Core[lumen-core] & Media[lumen-media] & Platform[lumen-platform] & Host[lumen-plugin-host] & Tools[lumen-tools]
   Core --> Media & Wire[lumen-protocol]
   Media --> Platform & Wire
   Platform --> Wire
-  Platform --- Host[plugins / activation / session]
+  Host --> Platform & Wire
+  Tools --> Host
+  Tools -. media-cli .-> Media
+  Adapters[lumen-launchers] --> Platform & Wire
 ~~~
 
-- [平台库](crates/lumen-platform/src/) 负责平台路径、终端和子进程。清单、事务和权限都在现有进程边界内。没有插件守护进程，也不加载第三方动态库。Rust 共享库沿用 1.91.1，GUI 用 1.99.1。新增直接依赖用 semver 比较版本，sha2 核对批准确切内容，getrandom 产生会话随机数。没有增加常驻脚本运行时。
+- [平台库](crates/lumen-platform/src/) 管理 PTY、进程、字体与系统接口。只接收 Shell 或明确的可执行文件、参数、环境变量。平台库、媒体库、终端核心均不依赖插件宿主。旧用户状态目录沿用原名称，升级无需迁移。
+- [插件宿主](crates/lumen-plugin-host/src/) 负责清单、依赖冲突、注册表、安装事务、运行锁、进程授权、退出记录、编辑器返回回执和 Windows 目录通知。无常驻插件服务。传入 `Policy::empty(version)` 可以只接受显式安装的本地包。插件进程与用户拥有相同的系统权限。
+- [发行装配](apps/lumen-tools/) 读取 [发行清单](extensions/distribution.json)，对目标平台获准自动注册的清单生成 ID 与 SHA-256 配对，并提供保留命令与别名规则。新插件经用户确认安装到独立可写目录，运行、更新、回退和移除都不改安装树。改变下一版默认预装名单仍需重新构建发行策略。不可用扫描任意扩展目录代替审批。
+- [应用适配器](integrations/launchers/Cargo.toml) 单独构建。编辑器启动器位于 integrations/launchers，文件管理器和对话客户端启动器随各扩展维护。GUI 不链接这些适配器。平台安装脚本选择要装配的资源和命令名，随包 PowerShell 入口负责加载已知的 Shell 集成。
+- [协议](crates/lumen-protocol/src/) 处理显示帧类型及旧版标识，通用终端身份为 `Lumen`。新编辑器端点使用 `editor.json`，新选区接收端使用 `draft.json`，返回使用 `return.json`。内置编辑器同时发布旧描述符并共享同一个收件箱。旧接收端走原回执，宿主只向其中一个端点发布。客户端保留滚动锚点和未提交草稿。旧版协议兼容分支与测试夹具仍保留。应用专有展示与上游补丁不属于公共 API。
+- [验收脚本](platforms/windows/test-plugins.ps1) 在创建样例入口前锁定安装目录中的主程序、bin 与 sdk 文件哈希。安装、更新、失败更新、回退、移除后逐轮比较文件集合及每个摘要。核心安装加 `-CoreOnly`，完整安装同时检验随包组件别名。脚本不执行 Cargo。两个安装各自使用新的 Results 目录。
 - [终端内核](crates/lumen-core/src/) 保持终端网格、图片协议、动画、预览锚点、布局和选择逻辑。插件包、依赖图、LazyVim 和 OpenCode 配置都留在外部。核心仍通过媒体库间接使用平台库，媒体库仍负责打开和解码本地内容。
 - [GUI](apps/lumen-rune/src/extensions.rs) 只持有设置页快照和快捷键索引。Windows 后台等待注册表文件名变化，Unix 在启动、聚焦或刷新设置后更新。未匹配的按键立即交给 PTY。设置操作一次一个，在后台执行，启动进程再检查有效命令和租约。窗格通过已有 Session 和 Workspace 创建。保存布局只保存几何与选中状态，恢复时不执行插件或重放输入。
 - [编辑器](integrations/nvim/editor.lua) 统一工程匹配、选区、位置和编辑器收件箱，[Lcode 命令](integrations/nvim/lcode.lua) 保留既有用户入口。[插件 API](integrations/nvim/plugin_api.lua) 检查会话权限。普通文本不进入新的排版路径。OpenCode 的上游 TUI 源码补丁、草稿格式和定位回执仍是专用适配。替换 AI 客户端时可复用编辑器桥和显示协议，要完全复刻其页面、原位回复和返回位置仍需在客户端实现锚点与草稿逻辑。
@@ -63,7 +71,7 @@ flowchart TD
 
 | 风险 | 本次处理 | 证据入口 |
 | --- | --- | --- |
-| 路径同名、重复状态、意外加载 | 只内置构建时绑定的清单。用户注册表用一份原子文件选择版本，进程启动核对 ID。禁止包内链接。 | [管理器测试](crates/lumen-platform/src/plugins/tests.rs) |
+| 路径同名、重复状态、意外加载 | 只内置构建时绑定的清单。用户注册表用一份原子文件选择版本，进程启动核对 ID。禁止包内链接。 | [管理器测试](crates/lumen-plugin-host/src/plugins/tests.rs) |
 | 依赖环、命令冲突、升级中断 | 启用前检查完整依赖图。先锁注册表，再为选中的包取得运行期共享锁。更新保留上一版。 | 同一组 512 个三节点图和运行锁测试 |
 | GUI 绘制同步读取回复 | 每个活跃富回复窗格按需使用一个线程，最多 8 个待办、2 个返回，每帧最多构建 3 个画布。缓存按缩放复用，目标预算 48 MiB、384 项，至少留一项。 | [路径缓存](apps/lumen-rune/src/paths.rs)、[回归](apps/lumen-rune/typeset-smoke.mjs) |
 | 预览失效或复制缺块 | 回复原文另存最多 128 项，每项上限 32 KiB。退出捕获时丢弃该通道与缓存。显式复制缺失的原文仍可能同步读取。 | 鼠标复制、两种分屏与返回位置检查 |
@@ -72,7 +80,7 @@ flowchart TD
 
 ## 后续目标
 
-1. 将返回票据、草稿输入和视口恢复从兼容适配抽成应用无关的协议，用第二个 AI 客户端验证。引入前先明确确认消息与同一编辑器多个会话的关联。
+1. 逐步收敛旧版描述符。保持同一编辑器、多个会话间的授权与一次性回执语义，增加语言无关的公开接口示例。
 2. 继续测量同版核心安装与完整安装的尾延迟，专门追踪磁盘读取、字体与矢量上传、回复返回时的同步通知。性能数字见[实测记录](docs/performance/README.md)。
 3. 扩展能力前先加入可选的系统隔离与签名来源验证。当前完整子进程能访问当前用户资源，不能用于不可信插件。Lua 适合编辑器侧集成，Wasm 等待具体受限工作负载，暂不引入新的 ABI。
 4. 分别验收 Unix 打包、前后台信号、目录切换、缩放、输入法与真实编辑器链路。跨平台编译结果与桌面实测分列。

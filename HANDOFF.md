@@ -1,3 +1,18 @@
+# Rune alpha.19 · 交接
+
+- 工作区 `outputs/lumen-terminal` 的原分支为 `feature/pi-client`。本次从 `de56cf6` 创建 `refactor/plugin-host-alpha19`，程序提交 `e3bee06`。原分支开始时存在与构建缓存有关的 4 个已跟踪改动和 2 个未跟踪文件（README.md、apps/lumen-rune/build.ps1、package.json、platforms/windows/package.mjs、tools/cache.mjs、tools/cache.test.mjs）。这些改动没有纳入本轮提交。切勿覆盖、自动暂存或清理。
+- 先在项目根核对 `git status -sb`、`git worktree list` 和 `git log -3 refactor/plugin-host-alpha19 --oneline`。若主工作区仍有独立开发中的改动，使用隔离的空闲工作树。只在原工作区干净时直接切换。交付以本地分支和独立安装器为准，无远程合并。
+- 共享包用 Rust 1.91.1，Rune 用 1.99.1，Node.js 22+、PowerShell 7、MSVC、Python 3.10+。运行 `npm run rune:prepare`。可通过 LUMEN_RUNE_CHECKOUT 复用已校验的上游检出，实际编译输入始终在本工作树下生成。用 `npm run setup:windows -- --output NEW_DIR` 构建，离线时补 `--offline --cache ABSOLUTE_CACHE`。不要覆盖旧包。Windows 验收使用独立测试目录和 LUMEN_PLUGIN_STATE，避免使用个人登录或模型服务。
+- 接下来优先将新式编辑器端点和 v1 描述符的兼容用例长期纳入 CI。评估独立第三方开发者仅靠发行包和 SDK 能完成哪些工作。当前进程插件具有本机用户权限，不能运行不可信包。跨平台脚本的改动没有得到对应桌面的实际验证。
+
+## 下一位 Agent 的启动提示词
+
+> 在 Lumen 仓库核实当前 Git 工作区与 refactor/plugin-host-alpha19 分支，先阅读 ARCHITECTURE.md、TASK.md、STATUS.md、EVIDENCE.md 与本文件的最新段落。保护已有未提交缓存改动、用户数据和旧安装器。保持 Pi 与 Lcode 的业务功能冻结，从宿主公开能力出发，优先在已安装且冻结哈希的 Windows 宿主上验证一个独立科研插件能否仅靠 SDK 实现选区、浮窗、公式和返回。按需在隔离工作树开发，记录缺失能力和失败复现，再决定是否扩展协议。复测核心和完整安装，检查升级、回退、运行锁、卸载及资源释放。不要把本地验证外推到 macOS 或 Linux，不经本轮授权不要推送公开仓库、合并或发布。
+
+---
+
+以下为历史记录，版本、验证和授权仅适用于当时的任务。
+
 # Rune alpha.18 · 交接
 
 当前工作分支 `feature/pi-client` 从 `df2240c` 分出。先读 [任务](TASK.md)、[状态](STATUS.md)、[证据](EVIDENCE.md) 的 alpha.18 段与 [Pi 指南](docs/plugin-development/pi.md)。最近的程序提交为 `095a023`。未改变 main，早期公开仓库推送授权不适用于新一轮任务。

@@ -8,7 +8,7 @@
 
 ### Windows x64
 
-运行 **Lumen-Setup-0.1.0-alpha.18-windows-x64.exe**，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Lumen`。宿主和安装器列出的组件均可离线安装，无需旧版本或管理员权限。核心安装包含终端、Neovim、LazyVim、原生排版、工作区和插件管理。完整安装另含 Yazi 与 Lcode，后续可分别选装。Pi 插件源码随核心提供，引擎首次使用前需[单独安装](#试用-pi)。
+运行 **Lumen-Setup-0.1.0-alpha.19-windows-x64.exe**，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Lumen`。宿主和安装器列出的组件均可离线安装，无需旧版本或管理员权限。核心安装包含终端、Neovim、LazyVim、原生排版、工作区和插件管理。完整安装另含 Yazi 与 Lcode，后续可分别选装。Pi 插件源码随核心提供，引擎首次使用前需[单独安装](#试用-pi)。
 
 重新运行安装程序可添加、取消勾选或修复组件。在 Lumen 中运行 `lumen component list` 查看组件，`lumen doctor` 检查所选组件的文件是否齐全、大小是否符合清单。Windows PDF 使用系统 PDF 接口。TikZ 另需安装 TeX Live 或 MiKTeX 并提供 pdflatex。
 
@@ -33,7 +33,7 @@
 
 | 平台 | 当前范围 | 说明 |
 | --- | --- | --- |
-| Windows x64 | 本地 `0.1.0-alpha.18` 体验构建 | [打包及 Windows 验收](apps/lumen-rune/README.md#源码复现)。按组件装配当前源码和锁定的上游依赖。 |
+| Windows x64 | 本地 `0.1.0-alpha.19` 体验构建 | [打包及 Windows 验收](apps/lumen-rune/README.md#源码复现)。按组件装配当前源码和锁定的上游依赖。 |
 | macOS | 有应用装配和测试脚本 | [macOS 构建](platforms/macos/README.md)。本次未在 Mac 上复验，应用包不含 Windows 版 Lcode。 |
 | Linux x86_64 | 有运行文件装配和检查脚本 | [Linux 构建](platforms/linux/README.md)。本次未在 Linux 桌面验收。 |
 
@@ -117,6 +117,21 @@ Windows 下显示设置和布局默认保存在 `%LOCALAPPDATA%\LumenRune\displa
 
 在 Lumen 内按 `Ctrl+,` → **插件** 查看版本、命令、权限、依赖和最近一次异常退出。复制本地插件目录的完整路径，点击安装或更新，核对清单后确认。设置界面也支持停用、恢复、回滚、卸载和应用剪贴板中的 `键=值`。插件以当前用户身份运行，**请只安装读过或信任的代码**。敏感凭据不要放到插件设置中。
 
+### 独立安装和更新
+
+alpha.19 已分离插件宿主。使用本地插件只需要发行包、可信的插件目录和插件声明的运行环境。在 PowerShell 依次执行下面的命令。示例中的两个路径表示同一插件的不同版本，`sample` 是示例 ID，`analyze` 是示例命令。将它们换成实际值，或直接使用后面的随包统计示例。
+
+~~~powershell
+lumen plugin inspect C:\MyPlugins\sample-v1
+lumen plugin install C:\MyPlugins\sample-v1
+lumen plugin run analyze
+lumen plugin update C:\MyPlugins\sample-v2
+lumen plugin rollback sample
+lumen plugin remove sample
+~~~
+
+升级需要相同 ID 和更高版本。先关闭使用该插件的所有窗格。宿主保留一个可回退版本，卸载保留独立数据与配置。安装目录里的宿主文件不需要修改。[Windows 验收脚本](platforms/windows/test-plugins.ps1) 可在隔离目录核验各阶段的哈希。
+
 ### 试用 Pi
 
 Pi 与 Lcode 可分别使用。核心安装已带 Pi 插件源码。请先准备 Python 3.10+、Node.js 22.19+ 和 npm，在 Lumen 的 PowerShell 中执行以下命令。安装引擎时需要访问 npm 或已有完整缓存。
@@ -157,7 +172,7 @@ nvim
 
 ## 从源码开发
 
-建议从最新的 `origin/main` 创建独立开发分支。准备 Git、Node.js 22+、rustup 以及平台编译工具。在 Windows 上使用 PowerShell 7 和 MSVC 工具链。
+本次 alpha.19 基于本地 `refactor/plugin-host-alpha19`，尚未合并至主分支。准备 Git、Node.js 22+、rustup 以及平台编译工具。在 Windows 上使用 PowerShell 7 和 MSVC 工具链。
 
 ```sh
 rustup toolchain install 1.99.1 1.91.1
