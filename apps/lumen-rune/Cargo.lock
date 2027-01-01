@@ -1516,7 +1516,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-rune"
-version = "0.1.0-alpha.19"
+version = "0.1.0-alpha.20"
 dependencies = [
  "alacritty_terminal",
  "bincode",
@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-tools"
-version = "0.1.0-alpha.19"
+version = "0.1.0-alpha.20"
 dependencies = [
  "lumen-plugin-host",
  "serde_json",

@@ -161,17 +161,34 @@ pub(super) fn load(policy: Policy, dir: &Path, bundled: bool) -> Result<(Plugin,
     for resource in &m.resources {
         package::asset(dir, resource)?;
     }
+    let gui = m.entry.ends_with(".gui.json");
+    if gui
+        && (!m.args.is_empty()
+            || !m.dependencies.is_empty()
+            || !m.resources.is_empty()
+            || !seen.contains("display")
+            || seen
+                .iter()
+                .any(|k| !matches!(*k, "display" | "window.float" | "window.split")))
+    {
+        return Err(
+            "GUI 仅允许 display、window.float、window.split，禁止外部资源、进程参数和依赖".into(),
+        );
+    }
     #[cfg(windows)]
-    if !matches!(
-        entry.extension().and_then(|x| x.to_str()),
-        Some("exe" | "py")
-    ) {
-        return Err("Windows 插件入口应为 .exe 或 .py 文件".into());
+    if !gui
+        && !matches!(
+            entry.extension().and_then(|x| x.to_str()),
+            Some("exe" | "py")
+        )
+    {
+        return Err("Windows 插件入口应为 .gui.json、.exe 或 .py".into());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if entry.extension().is_none_or(|x| x != "py")
+        if !gui
+            && entry.extension().is_none_or(|x| x != "py")
             && entry
                 .metadata()
                 .map_err(|e| e.to_string())?
@@ -195,6 +212,7 @@ pub(super) fn load(policy: Policy, dir: &Path, bundled: bool) -> Result<(Plugin,
             keybinding: m.keybinding,
             pane,
             permissions: m.permissions,
+            revoked: Default::default(),
             dependencies: m.dependencies,
             settings: m.settings,
             enabled: true,

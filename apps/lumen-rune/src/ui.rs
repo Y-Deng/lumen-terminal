@@ -1,5 +1,6 @@
 //! Compact native shell. UI elements have stable keys so a tab exit cannot
 //! retarget an outstanding press to the next shell.
+pub(crate) mod guest;
 mod plugins;
 use super::*;
 use crate::{preferences::COLORS, surface::BG};
@@ -217,6 +218,9 @@ fn header(s: &State, w: f32) -> El {
 }
 fn pane(s: &State, p: &mut Terminal, r: Rect, focus: bool, border: bool) -> El {
     let id = p.id;
+    if let Some(g) = &p.guest {
+        return guest::pane(s, id, g, r, focus);
+    }
     let mut shell = el()
         .key(format!("term-{id}"))
         .transition(rune::Transition::none())

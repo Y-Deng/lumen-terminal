@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { inputsFingerprint } from '../../tools/opencode/inputs.mjs';
 
+import {input,manifest} from './manifest.mjs';
 const app = dirname(fileURLToPath(import.meta.url));
 const localRune = resolve(app, '../../runtime/lumen-rune-src-521264d');
 const rune = process.env.LUMEN_RUNE_CHECKOUT ? resolve(process.env.LUMEN_RUNE_CHECKOUT) : localRune;
@@ -24,7 +25,7 @@ const actual=execFileSync('pwsh.exe',['-NoProfile','-Command',readVersion],
   {env:{...process.env,LUMEN_APP_BINARY:exe},windowsHide:true,encoding:'utf8'}).trim();
 assert.equal(actual,version,'Rebuild the native binaries before packaging');
 const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, encoding:'utf8', windowsHide:true, maxBuffer:32*1024*1024});
-const win=join(localRune+'-input','crates/rune-window/src/win32');
+const win=join(input,'crates/rune-window/src/win32');
 const pointer=join(win,'pointer.rs');
 const imeBlobs={
   'ime/mod.rs':'d3abc2aea4014440bcbeee79fe379a12201c3237',
@@ -33,10 +34,10 @@ const imeBlobs={
   'lumen_ime.rs':run('git',['hash-object','--',join(app,'src/win32_ime.rs')],app).trim(),
 };
 for(const [file,id] of Object.entries(imeBlobs)){
-  if(run('git',['hash-object','--',join(win,file)],app).trim()!==id)
+  if(run('git',['hash-object','--',join(win,file)],input).trim()!==id)
     throw Error('Unexpected input source '+file);
 }
-const wheelBlob=run('git',['hash-object','--',pointer],app).trim();
+const wheelBlob=run('git',['hash-object','--',pointer],input).trim();
 if(wheelBlob!=='8b99560ac4783ce9d81909b6cb0fa4b903fcdf98') throw Error('Missing or unexpected patched Rune source');
 const revision = run('git', ['rev-parse','HEAD'], rune).trim();
 if (revision !== '521264d37095fc50112d955e08dfcfebd3f56433') throw Error('Unexpected Rune revision');
@@ -53,7 +54,7 @@ const overlay=await json(join(parts,'overlay.json'));
 assert.equal(overlay.overlay,sha(await readFile(join(app,'lcode-vector.ts'))));
 assert.equal(overlay.builder,sha(await readFile(join(app,'build-lcode.mjs'))));
 const meta = JSON.parse(run('cargo',['+1.99.1','metadata','--locked','--offline','--format-version','1',
-  '--filter-platform','x86_64-pc-windows-msvc','--manifest-path',join(app,'Cargo.toml')], app));
+  '--filter-platform','x86_64-pc-windows-msvc','--manifest-path',manifest], app));
 const hashes={},sizes={};
 await mkdir(out);
 async function stage(rel,data,expected) {

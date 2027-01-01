@@ -21,6 +21,26 @@ use std::{
 use tempfile::{NamedTempFile, TempDir};
 
 type Config = BTreeMap<String, String>;
+type Denials = BTreeMap<String, BTreeSet<String>>;
+pub fn brokered(name: &str) -> bool {
+    matches!(
+        name,
+        "display"
+            | "events"
+            | "workspace.read"
+            | "editor.selection"
+            | "editor.open"
+            | "editor.write"
+    )
+}
+impl Plugin {
+    pub fn is_gui(&self) -> bool {
+        self.entry
+            .file_name()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| v.ends_with(".gui.json"))
+    }
+}
 type Catalog = BTreeMap<String, Plugin>;
 const LIMIT: usize = 256;
 const MAX_STATE: u64 = 4 * 1024 * 1024;
@@ -37,6 +57,7 @@ pub struct Plugin {
     pub keybinding: Option<String>,
     pub pane: String,
     pub permissions: Vec<String>,
+    pub revoked: BTreeSet<String>,
     pub settings: Config,
     pub enabled: bool,
     pub error: Option<String>,
@@ -200,13 +221,18 @@ pub fn manage(policy: Policy, root: &Path, args: &[String]) -> Result<String, St
 
 fn summary(p: &Plugin) -> String {
     format!(
-        "{} {} ({}) · API 1 · 命令 {} · 权限 [{}] · 依赖 {:?}。本地进程没有沙箱，仅安装可信插件。",
+        "{} {} ({}) · API 1 · 命令 {} · 权限 [{}] · 依赖 {:?}。{}",
         p.name,
         p.version,
         p.id,
         p.command,
         p.permissions.join(", "),
-        p.dependencies
+        p.dependencies,
+        if p.is_gui() {
+            "受限 GUI，仅解释界面数据。"
+        } else {
+            "本地进程没有沙箱，仅安装可信插件。"
+        }
     )
 }
 
@@ -254,9 +280,56 @@ impl Store<'_> {
         if let Some(reason) = p.error.as_ref() {
             return Err(reason.clone());
         }
+        let mut p = p;
+        p.permissions.retain(|cap| {
+            !(p.revoked.contains(cap) || cap == "events" && p.revoked.contains("workspace.read"))
+        });
         let lease = lock(&self.home, &p.id, true)?;
         drop(registry);
         Ok((p, lease))
+    }
+
+    // Sidecar keeps the v1 registry readable to older applications. Denials
+    // follow an ID across upgrade, rollback and reinstall, like preferences.
+    fn denials(&self) -> Result<Denials, String> {
+        let path = self.home.join("blocked.json");
+        if !package::exists(&path)? {
+            return Ok(Denials::new());
+        }
+        let (rules, _): (Denials, _) = package::json(&path, MAX_STATE)?;
+        if rules
+            .iter()
+            .any(|(id, set)| !manifest::id_ok(id) || set.iter().any(|cap| !brokered(cap)))
+        {
+            return Err("权限记录无效，拒绝加载".into());
+        }
+        Ok(rules)
+    }
+    fn change_permission(&self, op: &str, p: &Plugin, cap: &str) -> Result<String, String> {
+        if p.is_gui() || !brokered(cap) || !p.permissions.iter().any(|v| v == cap) {
+            return Err("只能更改已声明的进程插件宿主接口权限".into());
+        }
+        let mut rules = self.denials()?;
+        let blocked = rules.entry(p.id.clone()).or_default();
+        if op == "revoke" {
+            blocked.insert(cap.into());
+        } else {
+            blocked.remove(cap);
+        }
+        if blocked.is_empty() {
+            rules.remove(&p.id);
+        }
+        let bytes = serde_json::to_vec(&rules).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_STATE {
+            return Err("权限记录已满".into());
+        }
+        let mut tmp = NamedTempFile::new_in(&self.home).map_err(|e| e.to_string())?;
+        tmp.write_all(&bytes)
+            .and_then(|_| tmp.as_file().sync_all())
+            .map_err(|e| e.to_string())?;
+        tmp.persist(self.home.join("blocked.json"))
+            .map_err(|e| e.to_string())?;
+        Ok(format!("{op} {} {cap} 完成", p.id))
     }
 
     fn load(&self) -> Result<Registry, String> {
@@ -369,6 +442,7 @@ impl Store<'_> {
         if ids.len() > LIMIT {
             return Err("超出插件数量限制".into());
         }
+        let mut blocked = self.denials()?;
         let mut items = Catalog::new();
         for id in ids {
             let record = registry.entries.get(&id);
@@ -397,6 +471,9 @@ impl Store<'_> {
                 bundled,
                 ..Plugin::default()
             });
+            if !plugin.is_gui() {
+                plugin.revoked = blocked.remove(&id).unwrap_or_default();
+            }
             plugin.enabled = record.is_none_or(|r| !r.disabled);
             if let Some(r) = record {
                 for (key, value) in &mut plugin.settings {
@@ -422,6 +499,9 @@ impl Store<'_> {
                     p.error = package::verify(&p.dir, files).err();
                 }
             }
+            if !p.revoked.is_empty() {
+                lines.push(format!("{id} 已撤销 {:?}", p.revoked));
+            }
             failed |= p.error.is_some();
             let status = if !p.enabled {
                 "已禁用"
@@ -433,7 +513,13 @@ impl Store<'_> {
             lines.push(format!(
                 "{id} {}  {status}  {}  {}  {}",
                 p.version,
-                if p.bundled { "安装程序" } else { "本地" },
+                if p.is_gui() {
+                    "GUI"
+                } else if p.bundled {
+                    "安装程序"
+                } else {
+                    "本地"
+                },
                 p.command,
                 p.error.unwrap_or_default()
             ));
@@ -461,6 +547,10 @@ impl Store<'_> {
         };
         let confirmation = match (op, rest) {
             ("install" | "update", [path, token]) if Path::new(path).is_absolute() => Some(token),
+            ("grant" | "revoke", [_, _]) => None,
+            ("grant" | "revoke", _) => {
+                return Err("用法: lumen plugin grant|revoke ID CAPABILITY".into())
+            }
             ("config", [_, _, _]) | (_, [_]) => None,
             _ => {
                 return Err("命令参数数量无效".into());
@@ -468,6 +558,9 @@ impl Store<'_> {
         };
         if op == "inspect" {
             let (p, _) = manifest::load(self.policy, Path::new(arg), false)?;
+            if p.is_gui() {
+                crate::gui::load(&p.entry)?;
+            }
             return Ok(summary(&p));
         }
         let source = Path::new(arg);
@@ -494,6 +587,9 @@ impl Store<'_> {
             return serde_json::to_string(&current.unwrap().settings).map_err(|e| e.to_string());
         }
         let _exclusive = lock(&self.home, &id, false)?;
+        if matches!(op, "grant" | "revoke") {
+            return self.change_permission(op, current.unwrap(), &rest[1]);
+        }
         let old = registry.entries.get(&id).cloned().unwrap_or_default();
         let mut next = old.clone();
         let mut staging = None;
@@ -574,6 +670,19 @@ impl Store<'_> {
             let plugin = after
                 .get(&id)
                 .ok_or("未找到官方插件，请重新运行安装程序选装，或指定可信本地目录")?;
+            if matches!(op, "update" | "rollback")
+                && current.is_some_and(|old| {
+                    old.is_gui() != plugin.is_gui()
+                        || plugin
+                            .permissions
+                            .iter()
+                            .any(|k| !old.permissions.contains(k))
+                })
+            {
+                return Err(
+                    "禁止更新或回退时切换运行类型或扩大权限。请审查后卸载，再明确安装。".into(),
+                );
+            }
             if let Some(error) = &plugin.error {
                 return Err(error.clone());
             }
@@ -635,6 +744,9 @@ impl Store<'_> {
             .map_err(|e| e.to_string())?;
         let digest = package::copy(source, temp.path())?;
         let (plugin, hash) = manifest::load(self.policy, temp.path(), false)?;
+        if plugin.is_gui() {
+            crate::gui::load(&plugin.entry)?;
+        }
         if plugin.id != id || hash != approval {
             return Err("安装来源已改变".into());
         }

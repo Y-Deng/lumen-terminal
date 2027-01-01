@@ -8,7 +8,7 @@
 
 ### Windows x64
 
-运行 **Lumen-Setup-0.1.0-alpha.19-windows-x64.exe**，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Lumen`。宿主和安装器列出的组件均可离线安装，无需旧版本或管理员权限。核心安装包含终端、Neovim、LazyVim、原生排版、工作区和插件管理。完整安装另含 Yazi 与 Lcode，后续可分别选装。Pi 插件源码随核心提供，引擎首次使用前需[单独安装](#试用-pi)。
+运行 **Lumen-Setup-0.1.0-alpha.20-windows-x64.exe**，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Lumen`。宿主和安装器列出的组件均可离线安装，无需旧版本或管理员权限。核心安装包含终端、Neovim、LazyVim、原生排版、工作区和插件管理。完整安装另含 Yazi 与 Lcode，后续可分别选装。Pi 插件源码随核心提供，引擎首次使用前需[单独安装](#试用-pi)。
 
 重新运行安装程序可添加、取消勾选或修复组件。在 Lumen 中运行 `lumen component list` 查看组件，`lumen doctor` 检查所选组件的文件是否齐全、大小是否符合清单。Windows PDF 使用系统 PDF 接口。TikZ 另需安装 TeX Live 或 MiKTeX 并提供 pdflatex。
 
@@ -33,7 +33,7 @@
 
 | 平台 | 当前范围 | 说明 |
 | --- | --- | --- |
-| Windows x64 | 本地 `0.1.0-alpha.19` 体验构建 | [打包及 Windows 验收](apps/lumen-rune/README.md#源码复现)。按组件装配当前源码和锁定的上游依赖。 |
+| Windows x64 | 本地 `0.1.0-alpha.20` 体验构建 | [打包及 Windows 验收](apps/lumen-rune/README.md#源码复现)。按组件装配当前源码和锁定的上游依赖。 |
 | macOS | 有应用装配和测试脚本 | [macOS 构建](platforms/macos/README.md)。本次未在 Mac 上复验，应用包不含 Windows 版 Lcode。 |
 | Linux x86_64 | 有运行文件装配和检查脚本 | [Linux 构建](platforms/linux/README.md)。本次未在 Linux 桌面验收。 |
 
@@ -115,7 +115,25 @@ Windows 下显示设置和布局默认保存在 `%LOCALAPPDATA%\LumenRune\displa
 
 ## 插件
 
-在 Lumen 内按 `Ctrl+,` → **插件** 查看版本、命令、权限、依赖和最近一次异常退出。复制本地插件目录的完整路径，点击安装或更新，核对清单后确认。设置界面也支持停用、恢复、回滚、卸载和应用剪贴板中的 `键=值`。插件以当前用户身份运行，**请只安装读过或信任的代码**。敏感凭据不要放到插件设置中。
+在 Lumen 内按 `Ctrl+,` → **插件** 查看版本、命令、权限、依赖和最近一次异常退出。复制本地插件目录的完整路径，点击安装或更新，核对清单后确认。设置界面也支持停用、恢复、回滚、卸载和应用剪贴板中的 `键=值`。可执行进程插件以当前用户身份运行，**请只安装读过或信任的代码**。敏感凭据不要放到插件设置中。
+
+### 原生 GUI 插件
+
+alpha.20 支持只包含两个 JSON 文件的界面插件。宿主直接绘制正文、公式、PNG、表格、可筛选列表和按钮。可以在项目之外用[独立 SDK](integrations/sdk/README.md) 创建和打包插件。Python 只在制作阶段使用，安装后可直接从 Lumen 运行。以下命令从 Windows SDK 解压根目录或已安装的 Lumen 根目录执行，使用两个新目录。
+
+~~~powershell
+python .\sdk\lumen_gui.py init "$HOME\labboard-src"
+python .\sdk\lumen_gui.py build "$HOME\labboard-src" "$HOME\labboard"
+~~~
+
+打开 Lumen 终端运行以下命令。输入 Muon、按 Tab 和 Esc 可依次验证筛选、切页和返回 Shell。
+
+~~~powershell
+lumen plugin install "$HOME\labboard"
+lumen plugin run labboard
+~~~
+
+声明式插件不能执行脚本、启动进程、读取工程或请求网络。可信进程插件可以用同一份 GUI 协议和 Python 的 display.gui()，在设置里可单独撤销和恢复由宿主提供的接口权限。这些开关不会限制普通程序的操作系统权限。可在启动 Lumen 前设置 LUMEN_GUI_ONLY=1，只允许插件管理器启动声明式 GUI。应用启动器也受限制，日常使用 Yazi、Lcode 或 Pi 时保持默认设置即可。
 
 ### 独立安装和更新
 
@@ -172,7 +190,7 @@ nvim
 
 ## 从源码开发
 
-本次 alpha.19 基于本地 `refactor/plugin-host-alpha19`，尚未合并至主分支。准备 Git、Node.js 22+、rustup 以及平台编译工具。在 Windows 上使用 PowerShell 7 和 MSVC 工具链。
+本次 alpha.20 开发分支为 `feature/rune-alpha20`，尚未合并至主分支。准备 Git、Node.js 22+、rustup 以及平台编译工具。在 Windows 上使用 PowerShell 7 和 MSVC 工具链。
 
 ```sh
 rustup toolchain install 1.99.1 1.91.1

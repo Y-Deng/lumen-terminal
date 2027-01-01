@@ -34,6 +34,7 @@ pub struct Core {
     pub title: String,
     pub presentation: crate::presentation::Presentation,
     pub navigation_token: Option<String>,
+    pub pending_view: Option<String>,
     editor_navigation: Option<EditorNavigation>,
     synchronized: Vec<Token>,
     synchronized_bytes: usize,
@@ -65,6 +66,7 @@ impl Core {
             title: String::new(),
             presentation: crate::presentation::Presentation::default(),
             navigation_token: None,
+            pending_view: None,
             editor_navigation: None,
             synchronized: vec![],
             synchronized_bytes: 0,
@@ -184,7 +186,13 @@ impl Core {
                         continue;
                     }
                     if self.term.mode().contains(TermMode::ALT_SCREEN) {
-                        if let Some(event) = self
+                        if let Some(id) = self
+                            .navigation_token
+                            .as_deref()
+                            .and_then(|t| lumen_protocol::view_session(&v, t))
+                        {
+                            self.pending_view = Some(id);
+                        } else if let Some(event) = self
                             .navigation_token
                             .as_deref()
                             .and_then(|t| EditorNavigation::authorized(&v, t))
@@ -241,6 +249,7 @@ impl Core {
                             }
                         }
                         self.editor_navigation = None;
+                        self.pending_view = None;
                         self.formulas.close_session();
                     }
                 }

@@ -1528,7 +1528,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-tools"
-version = "0.1.0-alpha.19"
+version = "0.1.0-alpha.20"
 dependencies = [
  "lumen-media",
  "lumen-plugin-host",

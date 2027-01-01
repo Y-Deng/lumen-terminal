@@ -1,6 +1,12 @@
 # Lumen 本地插件清单与生命周期
 
-API 1 面向用户明确选择的可信本地目录。插件以当前用户身份运行，能够直接访问用户有权访问的文件、进程和网络。权限表只约束 Lumen 提供的接口，无法隔离恶意程序。请先审查整个目录及其依赖，确认来源后再安装或升级。系统不会根据终端输出自动安装或启动插件。
+API 1 支持[受限 GUI 数据包](../../integrations/sdk/README.md)和可信进程插件。GUI 入口只包含描述数据。进程插件以当前用户身份运行，能够直接访问用户有权访问的文件、进程和网络。权限表只约束 Lumen 提供的接口，无法隔离恶意程序。请先审查整个目录及其依赖，确认来源后再安装或升级。系统不会根据终端输出自动安装或启动插件。
+
+## 运行时选择与授权
+
+- 同一插件升级和回退均不得改变 GUI 与进程类型，也不得新增权限。若确实需要，核对来源及清单后再卸载并重新安装。
+- 进程插件可执行 lumen plugin revoke ID CAPABILITY 或 lumen plugin grant ID CAPABILITY。仅限清单中已声明的宿主接口，完整列表见 SDK。规则写入插件状态目录独立的 blocked.json，ID 不变时跨升级和重装保留。不改变旧注册表结构，旧版本不能强制执行新规则。
+- 清单的 network、process 供审阅。进程插件使用系统用户身份，不能把清单解释为系统级限制。启动进程时设置 LUMEN_GUI_ONLY=1 可禁止通过插件入口启动进程插件。
 
 ## 从选区统计开始
 
@@ -44,7 +50,7 @@ lumen plugin doctor
 | `version` | 最多 96 字节的 SemVer 版本，例如 `1.2.0` 或 `1.2.0-beta.1`。 |
 | `api` | 整数 `1`。 |
 | `command` | 遵守 ID 格式且不能含点。保留 `lumen`、`lumen-media`、`lumen-preview`、`lumen-rich`、`nvim`、`opencode`、`powershell`、`pwsh`、`cmd`。`yazi` 和 `lcode` 的命令与 ID 必须一一同名。 |
-| `entry` | 包内普通文件的相对路径，使用 `/` 分隔。Windows 支持 `.exe` 和 `.py`，Unix 上非 Python 入口要求执行位。 |
+| `entry` | 包内普通文件的相对路径，使用 `/` 分隔。GUI 入口以 .gui.json 结尾。Windows 的进程插件支持 `.exe` 和 `.py`，Unix 上非 Python 入口要求执行位。 |
 
 | 可选字段 | 默认值与约束 |
 | --- | --- |

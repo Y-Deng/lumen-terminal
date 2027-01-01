@@ -2,7 +2,7 @@
   "name": "lumen-workspace-tools",
   "private": true,
   "type": "module",
-  "version": "0.1.0-alpha.19",
+  "version": "0.1.0-alpha.20",
   "scripts": {
     "rune:prepare": "node apps/lumen-rune/prepare.mjs",
     "setup:windows": "node platforms/windows/package.mjs",

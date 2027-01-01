@@ -23,6 +23,8 @@ pub struct PluginLaunch {
 }
 pub struct Terminal {
     pub id: u64,
+    pub guest: Option<crate::ui::guest::Guest>,
+    guest_wake: Waker,
     session: Option<Session<Batch>>,
     startup: Option<mpsc::Receiver<Result<Session<Batch>, String>>>,
     pending: Vec<u8>,
@@ -64,6 +66,7 @@ impl Terminal {
         };
         core.formulas.on_ready = Some(notify(preview.clone()));
         let output = notify(ready.clone());
+        let guest_wake = wake.clone();
         // Only ConPTY initialization moves off the GUI thread. All grid changes
         // and queued keystrokes are consumed by the owner of this particular ID.
         std::thread::spawn(move || {
@@ -92,6 +95,8 @@ impl Terminal {
         Self {
             id,
             core,
+            guest: None,
+            guest_wake,
             session: None,
             startup: Some(rx),
             pending: vec![],
@@ -193,6 +198,10 @@ impl Terminal {
         }
     }
     pub fn paste(&mut self, text: &str) {
+        if let Some(g) = &mut self.guest {
+            g.append(text);
+            return;
+        }
         let clean = text.replace('\x1b', "").replace("\r\n", "\n");
         let message = if self.core.term.mode().contains(TermMode::BRACKETED_PASTE) {
             format!("\x1b[200~{clean}\x1b[201~")
@@ -259,6 +268,23 @@ impl Terminal {
         if self.core.is_animating() {
             self.core.graphics.tick(Instant::now());
             tx.wake_after(Duration::from_millis(16));
+        }
+        if !self.alt_screen() {
+            self.guest = None;
+        }
+        if let Some(id) = self.core.pending_view.take()
+            && self.alt_screen()
+            && self.guest.is_none()
+            && let Some(dir) = self.media_dir()
+        {
+            self.guest = Some(crate::ui::guest::Guest::open(
+                dir.join(format!("gui-{id}.json")),
+                self.guest_wake.clone(),
+            ));
+            dirty = true;
+        }
+        if let Some(g) = &mut self.guest {
+            dirty |= g.poll(self.guest_wake.clone());
         }
         if dirty {
             if !self.core.presentation.capture_keys {
@@ -340,6 +366,10 @@ impl Terminal {
         self.forward_key(e)
     }
     pub fn forward_key(&mut self, e: &KeyEvent) -> bool {
+        if let Some(g) = &mut self.guest {
+            g.key(e);
+            return true;
+        }
         if let Some(bytes) = encode(e, *self.core.term.mode()) {
             self.send(bytes);
             true

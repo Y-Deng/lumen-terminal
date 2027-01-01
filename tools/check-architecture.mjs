@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
+import {manifest} from '../apps/lumen-rune/manifest.mjs';
 import {root} from './integrity.mjs';
 const cargo=(...args)=>execFileSync('cargo',args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:8e6});
 const metadata=JSON.parse(cargo('metadata','--locked','--no-deps','--format-version','1'));
@@ -28,7 +29,7 @@ for(const [name,script] of Object.entries(workspaceTools.scripts)){
 }
 if(process.argv.includes('--rune')){
   const rune=JSON.parse(cargo('+1.99.1','metadata','--locked','--no-deps','--format-version','1',
-    '--manifest-path','apps/lumen-rune/Cargo.toml'));
+    '--manifest-path',manifest));
   assert.equal(rune.packages.length,1);
   const [app]=rune.packages;
   assert.equal(app.default_run,'lumen-rune');

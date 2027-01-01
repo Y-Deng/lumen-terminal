@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -36,6 +37,16 @@ def _csv(rows) -> str:
 
 
 class _Display:
+    def gui(self, document: dict) -> None:
+        """Open a GUI v1 panel in this pane and wait for the close action."""
+        _session("display")
+        program = Path(os.environ["LUMEN_HOME"], "bin",
+                       "lumen-plugin.exe" if os.name == "nt" else "lumen-plugin")
+        payload = json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if len(payload) > 1024 * 1024:
+            raise ValueError("View exceeds 1 MiB")
+        subprocess.run([str(program), "view"], input=payload, check=True)
+
     def math(self, tex: str) -> None:
         _call("math", text=tex)
 

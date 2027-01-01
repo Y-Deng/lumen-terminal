@@ -1,6 +1,7 @@
 //! Local plugin runtime. Trust anchors and shell aliases are supplied by the
 //! distributor. An empty policy supports user-installed packages only.
 pub mod activation;
+pub mod gui;
 pub mod plugins;
 #[cfg(windows)]
 mod watch;

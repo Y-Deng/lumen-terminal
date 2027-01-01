@@ -144,7 +144,11 @@ pub(super) fn handle(s: &mut State, event: &Ime, tx: &mut Tx) -> bool {
     if let Some(bytes) = s.ime.event(target, event)
         && let Some(t) = s.active()
     {
-        t.send(bytes);
+        if let Some(g) = &mut t.guest {
+            g.append(&String::from_utf8_lossy(&bytes));
+        } else {
+            t.send(bytes);
+        }
         s.cancel_prefix();
     }
     if matches!(event, Ime::Select(_)) {

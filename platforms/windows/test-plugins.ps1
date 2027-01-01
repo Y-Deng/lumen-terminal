@@ -53,6 +53,11 @@ function Write-LumenSample([string]$Version,[int]$Api=1) {
 import json, os, sys, time
 from pathlib import Path
 data = Path(os.environ["LUMEN_PLUGIN_DATA"])
+if "revoked" in sys.argv:
+    assert not os.environ.get("LUMEN_PLUGIN_SESSION") and not os.environ.get("LUMEN_PLUGIN_PERMISSIONS")
+    assert not list(Path(os.environ["LUMEN_MEDIA_DIR"]).glob("plugin-*.json"))
+    print("grant absent")
+    sys.exit(0)
 token = os.environ["LUMEN_PLUGIN_SESSION"]
 grant = Path(os.environ["LUMEN_MEDIA_DIR"], "plugin-" + token + ".json")
 assert json.loads(grant.read_text())["permissions"] == ["display"]
@@ -92,6 +97,17 @@ Test-LumenPlugin @('inspect',$source) 0 'counter'
 Test-LumenPlugin @('install',$source)
 Test-LumenPlugin @('run','measure') 0 '1.0.0 m'
 Assert-LumenUnchanged 'installed'
+Test-LumenPlugin @('revoke','counter','display')
+Test-LumenPlugin @('run','measure','revoked') 0 'grant absent'
+Test-LumenPlugin @('grant','counter','editor.write') 1
+Test-LumenPlugin @('grant','counter','display')
+Test-LumenPlugin @('run','measure') 0 '1.0.0 m'
+$oldMode=$env:LUMEN_GUI_ONLY
+try {
+    $env:LUMEN_GUI_ONLY='1'
+    Test-LumenPlugin @('run','measure') 1 'LUMEN_GUI_ONLY'
+} finally { $env:LUMEN_GUI_ONLY=$oldMode }
+Assert-LumenUnchanged 'permissions'
 Test-LumenPlugin @('disable','counter')
 Test-LumenPlugin @('run','measure') 1
 Test-LumenPlugin @('enable','counter')

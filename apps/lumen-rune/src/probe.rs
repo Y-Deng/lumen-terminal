@@ -179,6 +179,10 @@ impl Probe {
             return false;
         }
         #[cfg(windows)]
+        if std::env::var_os("LUMEN_RUNE_GUI_PROBE").is_some() {
+            return self.gui_probe(s, tx, age.as_millis());
+        }
+        #[cfg(windows)]
         if std::env::var_os("LUMEN_RUNE_PLUGIN_PROBE").is_some() {
             return self.plugin(s, tx, age.as_millis());
         }
@@ -970,4 +974,102 @@ impl Probe {
         tx.wake_after(Duration::from_millis(10));
         true
     }
+}
+
+#[cfg(windows)]
+impl Probe {
+    fn gui_probe(&mut self, s: &mut State, tx: &mut Tx, ms: u128) -> bool {
+        let d = s.conf.cwd.clone();
+        tx.wake_after(Duration::from_millis(40));
+        // Force actual frame damage for retained rendering, and retry if a
+        // resize dropped the pending capture before the next presentation.
+        let pending = match self.stage {
+            3 => Some("panel.png"),
+            5 => Some("filter.png"),
+            7 => Some("page.png"),
+            _ => None,
+        };
+        if let Some(name) = pending
+            && !d.join(name).exists()
+            && ms >= 500
+            && ms / 1500 >= self.frame as u128
+        {
+            let _ = fs::write(
+                d.join("frame.txt"),
+                format!(
+                    "stage={} size={:?} draws={} frame={}",
+                    self.stage,
+                    self.size.get(),
+                    s.draws.get(),
+                    self.frame
+                ),
+            );
+            self.frame = (ms / 1500) as u64 + 1;
+            tx.instant();
+            capture_gui(tx, name);
+            return true;
+        }
+        let t = s.active().unwrap();
+        match self.stage {
+            0 if ms > 700 && t.core.plain_text().contains("PS ") => {
+                self.scroll = json!({"pane":t.id});
+                t.send(b"lumen plugin run labboard\r".to_vec());
+            }
+            1 if t.guest.as_ref().is_some_and(|g| g.doc.is_some()) => {
+                let g = t.guest.as_ref().unwrap();
+                self.scroll["title"] = json!(g.doc.as_ref().unwrap().title);
+                self.scroll["images"] = json!(g.images.len());
+                self.scroll["all"] = json!(g.count());
+            }
+            2 if ms >= 1400 => {
+                capture_gui(tx, "panel.png");
+            }
+            3 if d.join("panel.png").is_file() => {
+                hotkey(s, tx, Key::Text("Muon".into()), false, false, false);
+            }
+            4 if ms >= 300 => {
+                let g = t.guest.as_ref().unwrap();
+                self.scroll["query"] = json!(g.query);
+                self.scroll["matched"] = json!(g.count());
+                capture_gui(tx, "filter.png");
+            }
+            5 if d.join("filter.png").is_file() => hotkey(s, tx, Key::Tab, false, false, false),
+            6 if ms >= 600 => {
+                let g = t.guest.as_ref().unwrap();
+                self.scroll["page"] = json!(g.page);
+                self.scroll["reset"] = json!(g.query.is_empty());
+                capture_gui(tx, "page.png");
+            }
+            7 if d.join("page.png").is_file() => hotkey(s, tx, Key::Escape, false, false, false),
+            8 if t.guest.is_none() && !t.alt_screen() && t.core.plain_text().contains("PS ") => {
+                self.scroll["shell"] = json!(t.id);
+                fs::write(d.join("gui.json"), self.scroll.to_string()).unwrap();
+                t.send(b"exit\r".to_vec());
+            }
+            _ => return false,
+        }
+        self.frame = 0;
+        self.next();
+        true
+    }
+}
+
+#[cfg(windows)]
+fn capture_gui(tx: &mut Tx, name: &'static str) {
+    tx.capture_frame(move |s: &mut State, result, _| match result {
+        Ok(pixels) if pixels.width > 0 && pixels.height > 0 => {
+            if let Some(data) = pixels.to_png()
+                && let Ok(mut output) = fs::File::create_new(s.conf.cwd.join(name))
+            {
+                use std::io::Write;
+                output.write_all(&data).unwrap();
+            }
+        }
+        other => {
+            let _ = fs::write(
+                s.conf.cwd.join("capture-gui-error.txt"),
+                format!("{:?}", other.err()),
+            );
+        }
+    });
 }

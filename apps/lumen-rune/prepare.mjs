@@ -9,16 +9,16 @@ const root = resolve(import.meta.dirname, '../..');
 const cache = join(root, 'runtime');
 const local = join(cache, 'lumen-rune-src-' + rev.slice(0, 7));
 const checkout = process.env.LUMEN_RUNE_CHECKOUT ? resolve(process.env.LUMEN_RUNE_CHECKOUT) : local;
-const input = local + '-input';
+import {input,writeManifest} from './manifest.mjs';
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'core.longpaths=true',
   '-c', 'core.autocrlf=false', ...args], {cwd, encoding: 'utf8'}).trim();
 const patches = ['win32-wheel.patch', 'win32-ime.patch'].map(p => join(import.meta.dirname, p));
 const ime = join(import.meta.dirname, 'src/win32_ime.rs');
 const win = 'crates/rune-window/src/win32';
-const prefix = dir => '--directory=' + relative(root, dir).split(sep).join('/');
+const prefix = dir => '--directory=' + relative(resolve(dir,'../..'), dir).split(sep).join('/');
 function check(dir) {
-  git(root, 'apply', prefix(dir), '--reverse', '--check', '--unidiff-zero', ...patches);
-  assert.equal(git(root, 'hash-object', '--', join(dir, win, 'pointer.rs')),
+  git(resolve(dir,'../..'), 'apply', prefix(dir), '--reverse', '--check', '--unidiff-zero', ...patches);
+  assert.equal(git(resolve(dir,'../..'), 'hash-object', '--', join(dir, win, 'pointer.rs')),
     '8b99560ac4783ce9d81909b6cb0fa4b903fcdf98', 'Unexpected Rune wheel source');
   assert.ok(readFileSync(ime).equals(readFileSync(join(dir, win, 'lumen_ime.rs'))),
     'Unexpected Rune IME source');
@@ -38,6 +38,7 @@ assert.ok(existsSync(join(checkout, '.git')), 'Missing Rune Git checkout');
 assert.equal(git(checkout, 'rev-parse', 'HEAD'), rev);
 assert.equal(git(checkout, 'status', '--porcelain'), '', 'Expected clean Rune checkout');
 if (!existsSync(input)) {
+  if(process.env.LUMEN_RUNE_SHARED_INPUT)throw Error('Shared input must already exist');
   const temp = mkdtempSync(join(cache, 'rune-input-'));
   git(checkout, 'checkout-index', '--all', '--prefix=' + temp.split(sep).join('/') + '/');
   git(root, 'apply', prefix(temp), '--unidiff-zero', '--whitespace=error', ...patches);
@@ -47,4 +48,5 @@ if (!existsSync(input)) {
 } else {
   check(input);
 }
+writeManifest();
 console.log('Rune ' + rev + ' with Lumen wheel and IME patches ready');

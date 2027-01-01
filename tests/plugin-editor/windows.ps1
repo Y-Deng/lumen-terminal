@@ -24,43 +24,8 @@ local report = {
 }
 vim.fn.writefile({vim.json.encode(report)}, "editor-result.json")
 '@ | Set-Content -LiteralPath "$d/check.lua" -Encoding utf8NoBOM
-if (!('LumenPluginTestKey' -as [type])) {
-    Add-Type @'
-using System.Runtime.InteropServices;
-public static class LumenPluginTestKey {
-    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
-}
-'@
-}
-function Invoke-LumenTestProgram([string]$Program, [string[]]$Options, [string]$Name) {
-    $start=[Diagnostics.ProcessStartInfo]::new($Program)
-    $start.UseShellExecute=$false
-    $start.WorkingDirectory=$d
-    $start.RedirectStandardError=$true
-    $start.RedirectStandardOutput=$true
-    $start.Environment['LUMEN_PLUGIN_STATE']="$d\plugin-state"
-    $start.Environment['LUMEN_PYTHON']=$Python
-    $start.Environment['LUMEN_RUNE_PLUGIN_PROBE']='1'
-    $start.Environment['TEMP']="$d\temp"
-    $start.Environment['TMP']="$d\temp"
-    foreach ($arg in $Options) {$start.ArgumentList.Add($arg)}
-    $p=[Diagnostics.Process]::Start($start)
-    try {
-        $stderr=$p.StandardError.ReadToEndAsync()
-        $stdout=$p.StandardOutput.ReadToEndAsync()
-        $clock=[Diagnostics.Stopwatch]::StartNew()
-        while (!$p.WaitForExit(60)) {
-            if ([LumenPluginTestKey]::GetAsyncKeyState(27) -lt 0) {throw 'Escape pressed'}
-            if ($clock.Elapsed.TotalSeconds -gt 90) {throw "Timeout in $Name"}
-        }
-        $stderr.Result|Set-Content -LiteralPath "$d/$Name-stderr.txt"
-        $stdout.Result|Set-Content -LiteralPath "$d/$Name-stdout.txt"
-        if ($p.ExitCode -ne 0) {throw "Failure in $Name, exit $($p.ExitCode)"}
-    } finally {
-        if (!$p.HasExited) {$p.Kill($true);[void]$p.WaitForExit(5000)}
-        $p.Dispose()
-    }
-}
+$probeName='LUMEN_RUNE_PLUGIN_PROBE'
+. "$PSScriptRoot/isolated.ps1"
 Invoke-LumenTestProgram $cli @('plugin','install',$source) 'install'
 Invoke-LumenTestProgram $exe @('--cwd',$d,'--test-session','--probe') 'gui'
 if (Test-Path -LiteralPath "$d/failure.txt") {throw "Probe failed, see $d/failure.txt"}

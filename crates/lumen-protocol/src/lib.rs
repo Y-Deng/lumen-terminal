@@ -149,3 +149,36 @@ pub enum PreviewOwner {
     Editor,
     Plugin,
 }
+
+/// GUI descriptors never select files or commands. A session ID is the
+/// complete variable part of the name under the terminal's private root.
+pub fn view_session(bytes: &[u8], token: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct Open {
+        control: String,
+        nav_token: String,
+        session: String,
+    }
+    if token.is_empty() || bytes.len() > 256 || !bytes.windows(8).any(|w| w == b"gui-view") {
+        return None;
+    }
+    let m: Open = serde_json::from_slice(bytes).ok()?;
+    (m.control == "gui-view"
+        && m.nav_token == token
+        && m.session.len() == 32
+        && m.session.bytes().all(|b| b.is_ascii_hexdigit()))
+    .then_some(m.session)
+}
+#[test]
+fn reject_foreign_view_or_file_path() {
+    let msg =
+        br#"{"control":"gui-view","navToken":"a","session":"00112233445566778899aabbccddeeff"}"#;
+    assert!(view_session(msg, "a").is_some());
+    assert!(view_session(msg, "b").is_none());
+    assert!(view_session(
+        br#"{"control":"gui-view","navToken":"a","session":"../file"}"#,
+        "a"
+    )
+    .is_none());
+}

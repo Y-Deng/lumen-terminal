@@ -220,7 +220,8 @@ impl State {
         self.probe.is_some()
             && (std::env::var_os("LUMEN_RUNE_TYPESET_PROBE").is_some()
                 || std::env::var_os("LUMEN_RUNE_GUARDS").is_some()
-                || std::env::var_os("LUMEN_RUNE_PLUGIN_PROBE").is_some())
+                || std::env::var_os("LUMEN_RUNE_PLUGIN_PROBE").is_some()
+                || std::env::var_os("LUMEN_RUNE_GUI_PROBE").is_some())
     }
 
     fn new() -> Self {
@@ -510,7 +511,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
                             && t.ws.floats.iter().any(|f| f.id == id)))
             });
         let dirty = p.poll(tx, budget);
-        changed |= visible && dirty && !s.reading;
+        changed |= visible && (dirty || (math && p.guest.is_some())) && !s.reading;
         if !p.alive() {
             exited.push(id);
         } else if let Some(event) = p.core.take_editor_navigation() {
@@ -698,6 +699,11 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if let Some(p) = s.active() {
+        if let Some(g) = &mut p.guest {
+            g.key(e);
+            tx.instant();
+            return true;
+        }
         let handled = p.key(e);
         // Normal typing changes the display when the PTY echoes, not when we
         // enqueue the byte. Do not rebuild a pre-echo copy of the same view.

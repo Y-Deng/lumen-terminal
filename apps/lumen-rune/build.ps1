@@ -6,7 +6,8 @@ $options=@()
 if ($Offline) { $options+='--offline' }
 node "$PSScriptRoot/prepare.mjs" @options
 if ($LASTEXITCODE) { throw 'Rune dependency preparation failed' }
-$flags=@('--release','--locked','--manifest-path',"$PSScriptRoot/Cargo.toml")
+$manifest = if ($env:LUMEN_RUNE_SHARED_INPUT) { "$repo/runtime/rune-build/Cargo.toml" } else { "$PSScriptRoot/Cargo.toml" }
+$flags=@('--release','--locked','--manifest-path',$manifest)
 if ($Offline) { $flags+='--offline' }
 foreach ($step in 'test','build') {
     cargo "+$Toolchain" $step @flags

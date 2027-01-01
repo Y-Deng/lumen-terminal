@@ -200,6 +200,15 @@ pub fn run(
     }
     let data = plugins::subdir("data", Some(&id))?;
     let result = (|| {
+        if p.is_gui() {
+            if !args.is_empty() {
+                return Err("GUI 插件不接受命令行参数".into());
+            }
+            return crate::gui::present(&crate::gui::load(&p.entry)?);
+        }
+        if env::var_os("LUMEN_GUI_ONLY").is_some_and(|v| v == "1") {
+            return Err("当前 Lumen 仅允许受限 GUI 插件（LUMEN_GUI_ONLY=1）".into());
+        }
         let mut cmd = child(root, &p, args, &data)?;
         let _grant = authorize(&mut cmd, &p, &nonce()?)?;
         owned(&mut cmd)
@@ -208,6 +217,9 @@ pub fn run(
     result
 }
 pub fn dispatch(policy: Policy, root: &Path, args: &[OsString]) -> Result<i32> {
+    if args.len() == 1 && args[0] == "view" {
+        return crate::gui::from_stdin();
+    }
     if args.first().is_some_and(|a| a == "run") {
         let name = args
             .get(1)
@@ -216,7 +228,7 @@ pub fn dispatch(policy: Policy, root: &Path, args: &[OsString]) -> Result<i32> {
         return run(policy, root, name, None, &args[2..]);
     }
     if args.is_empty() || args[0] == "help" || args[0] == "--help" {
-        println!("lumen plugin list | doctor | inspect DIR | install DIR | update DIR\nlumen plugin enable | disable | rollback | remove ID\nlumen plugin config ID [KEY VALUE]\nlumen plugin run COMMAND [ARGS...]\n仅安装可信本地插件。进程与当前用户具有相同的系统权限。");
+        println!("lumen plugin list | doctor | inspect DIR | install DIR | update DIR\nlumen plugin enable | disable | rollback | remove ID\nlumen plugin grant|revoke ID CAPABILITY\nlumen plugin config ID [KEY VALUE]\nlumen plugin run COMMAND [ARGS...]\nGUI 插件只解释界面数据。进程插件具有当前用户的系统权限，仅安装可信代码。");
         return Ok(0);
     }
     let args = args

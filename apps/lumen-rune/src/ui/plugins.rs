@@ -90,7 +90,7 @@ pub(super) fn content(s: &State) -> El {
                 .child(button("刷新").on_press(|s: &mut State| s.plugin_manage(vec![], false))),
         )
         .child(label(
-            "先复制插件目录路径。仅安装可信插件，它们以你的用户权限运行。",
+            "复制目录路径后安装。GUI 仅解释数据，进程插件拥有当前用户权限。",
             MUTED,
             12.,
         ));
@@ -147,10 +147,12 @@ pub(super) fn content(s: &State) -> El {
             .child(label(
                 format!(
                     "{}   ·   {}   ·   {}",
-                    if p.bundled {
+                    if p.is_gui() {
+                        "受限 GUI"
+                    } else if p.bundled {
                         "官方组件"
                     } else {
-                        "本地插件"
+                        "本地进程"
                     },
                     p.command,
                     p.keybinding.as_deref().unwrap_or("无快捷键")
@@ -177,6 +179,32 @@ pub(super) fn content(s: &State) -> El {
                 ),
                 MUTED,
             )
+        }
+        if !p.is_gui() {
+            for cap in p
+                .permissions
+                .iter()
+                .filter(|v| lumen_plugin_host::plugins::brokered(v))
+            {
+                let revoked = p.revoked.contains(cap);
+                let (op, title) = if revoked {
+                    ("grant", "恢复")
+                } else {
+                    ("revoke", "撤销")
+                };
+                let id = p.id.clone();
+                let key = cap.clone();
+                card = card.child(control(
+                    &format!(
+                        "{}  ·  {}",
+                        permission(cap),
+                        if revoked { "已撤销" } else { "可用" }
+                    ),
+                    button(title).on_press(move |s: &mut State| {
+                        s.plugin_manage(vec![op.into(), id.clone(), key.clone()], true)
+                    }),
+                ));
+            }
         }
         let deps = p
             .dependencies

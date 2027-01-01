@@ -1,6 +1,6 @@
 const DEMO:&[u8]=br#"{"id":"demo","command":"demo","name":"Demo","version":"1.0.0","api":1,"entry":"bin/tool.py","resources":["test"]}"#;
 const POLICY: Policy = Policy {
-    host_version: "0.1.0-alpha.19",
+    host_version: "0.1.0-alpha.20",
     bundled: &[(
         "demo",
         "fb34682ea112723933f7e4ea1f44517a84c88cf317a211fdc426482bceaf3cd9",
@@ -623,4 +623,87 @@ fn aliases_cannot_be_taken_over_by_another_package() {
         assert!(store.run(&["install", &path]).is_err());
     }
     assert!(store.snapshot().is_empty());
+}
+
+#[test]
+fn gui_never_runs_a_process_or_expands_authority() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = fixture(&tmp);
+    let dir = tmp.path().join("sample");
+    let mut m = json!({"id":"dashboard","command":"board","name":"Board","entry":"page.gui.json","version":"1.0.0","api":1,"permissions":["display"]});
+    let path = package(&dir, &m);
+    let write = |body: Value| {
+        fs::write(
+            dir.join("page.gui.json"),
+            json!({"v":1,"title":"测量","pages":[{"name":"数据","body":body}]}).to_string(),
+        )
+        .unwrap()
+    };
+    for invalid in [
+        json!([{"type":"button","label":"go","action":"process"}]),
+        json!([{"type":"text","value":"ok","onClick":"shell"}]),
+        json!([{"type":"table","columns":["a"],"rows":[["b","c"]]}]),
+        json!([{"type":"image","png":"file:///etc/test"}]),
+        json!([{"type":"input","placeholder":"1"},{"type":"input","placeholder":"2"}]),
+    ] {
+        write(invalid);
+        assert!(s.run(&["install", &path]).is_err());
+    }
+    write(json!([{"type":"text","value":"安全"}]));
+    for forbidden in [
+        "process",
+        "network",
+        "editor.open",
+        "workspace.read",
+        "events",
+    ] {
+        m["permissions"] = json!(["display", forbidden]);
+        package(&dir, &m);
+        assert!(s.run(&["install", &path]).is_err());
+    }
+    m["permissions"] = json!(["display"]);
+    package(&dir, &m);
+    s.run(&["install", &path]).unwrap();
+    m["version"] = json!("2.0.0");
+    m["entry"] = json!("bin/tool.py");
+    package(&dir, &m);
+    assert!(s.run(&["update", &path]).is_err());
+    let (p, _l) = s.resolve_leased("board").unwrap();
+    assert!(p.is_gui());
+    assert_eq!(p.version, "1.0.0");
+}
+
+#[test]
+fn user_can_narrow_but_never_expand_a_process_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = fixture(&tmp);
+    let dir = tmp.path().join("sample");
+    let mut m = manifest("sample", "1.0.0");
+    m["permissions"] = json!(["editor.selection", "events", "workspace.read", "display"]);
+    let path = package(&dir, &m);
+    s.run(&["install", &path]).unwrap();
+    assert!(s.run(&["grant", "sample", "editor.write"]).is_err());
+    assert!(s.run(&["revoke", "sample"]).is_err());
+    assert!(s.run(&["revoke", "sample", "network"]).is_err());
+    s.run(&["revoke", "sample", "workspace.read"]).unwrap();
+    s.run(&["revoke", "sample", "editor.selection"]).unwrap();
+    let (p, lease) = s.resolve_leased("sample").unwrap();
+    assert_eq!(p.permissions, ["display"]);
+    assert!(s.run(&["grant", "sample", "editor.selection"]).is_err());
+    drop(lease);
+    m["version"] = json!("2.0.0");
+    package(&dir, &m);
+    s.run(&["update", &path]).unwrap();
+    assert_eq!(
+        s.resolve_leased("sample").unwrap().0.permissions,
+        ["display"]
+    );
+    s.run(&["rollback", "sample"]).unwrap();
+    s.run(&["grant", "sample", "workspace.read"]).unwrap();
+    assert_eq!(
+        s.resolve_leased("sample").unwrap().0.permissions,
+        ["events", "workspace.read", "display"]
+    );
+    fs::write(s.home.join("blocked.json"), "invalid").unwrap();
+    assert!(s.resolve_leased("sample").is_err());
 }

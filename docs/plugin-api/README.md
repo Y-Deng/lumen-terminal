@@ -7,10 +7,13 @@
 - [可直接安装的选区统计](../../examples/plugins/science/)
 - [共享 SDK](../../integrations/sdk/)
 
+- [声明式 GUI 协议与独立 SDK](../../integrations/sdk/README.md)
+
 ## 能力范围
 
 | 成熟度 | 使用范围 |
 | --- | --- |
+| GUI v1 | 仅解释界面数据，支持分页、输入筛选、文本、公式、内嵌图片、列表、表格和按钮。进程插件也可通过 display.gui() 提交同样的界面。 |
 | v1 主接口 | 可信目录安装、显式更新回退、依赖约束、进程执行、声明命令与键位、设置、独立数据目录。声明 current、float、right、down 选择承载方式。 |
 | v1 编辑与显示 | 按实例获取选区、打开工程内文件、写入指定寄存器或临时缓冲区、工程信息。Python 调用 math、markdown、table、image、pdf、plot，复用 Lumen 的进程和显示票据。 |
 | 实验 | 有时限的 editor.saved 订阅、AI 草稿收件箱、通用返回票据及旧版兼容回执。上游回复的矢量适配由应用提供。 |
