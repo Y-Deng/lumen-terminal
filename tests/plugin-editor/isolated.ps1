@@ -30,7 +30,7 @@ function Invoke-LumenTestProgram([string]$Program, [string[]]$Options, [string]$
         $clock=[Diagnostics.Stopwatch]::StartNew()
         $next=2600
         while (!$p.WaitForExit(60)) {
-            if($Name -eq 'gui' -and $probeName -eq 'LUMEN_RUNE_GUI_PROBE' -and $clock.ElapsedMilliseconds -ge $next){
+            if($Name -eq 'gui' -and $clock.ElapsedMilliseconds -ge $next){
                 $p.Refresh()
                 $hw=$p.MainWindowHandle
                 [uint32]$owner=0
