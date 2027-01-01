@@ -133,3 +133,19 @@ impl EditorNavigation {
         Some(packet.event)
     }
 }
+
+/// Current identity and editor endpoint names. Old wire spellings are
+/// accepted only by the compatibility decoder.
+pub const TERMINAL_NAME: &str = "Lumen";
+pub const EDITOR_DESCRIPTOR: &str = "editor.json";
+pub const DRAFT_DESCRIPTOR: &str = "draft.json";
+pub const RETURN_RECEIPT: &str = "return.json";
+pub mod compat;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewOwner {
+    #[serde(alias = "nvim")]
+    Editor,
+    Plugin,
+}

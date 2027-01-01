@@ -1,12 +1,10 @@
 //! OS boundary. No dependency on the terminal model, media cache, or GUI.
-pub mod activation;
 pub mod fonts;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 pub mod paths;
-pub mod plugins;
 #[cfg(any(target_os = "linux", test))]
 mod poppler;
 pub mod session;
@@ -22,8 +20,6 @@ pub use linux::{process_running, render_pdf, DEFAULT_SHELL, MONOSPACE_FONT, POSI
 pub use macos::{process_running, render_pdf, DEFAULT_SHELL, MONOSPACE_FONT, POSIX_SHELL};
 #[cfg(unix)]
 pub use unix::limits::memory_limit;
-#[cfg(windows)]
-pub use windows::plugin_watch::watch_registry;
 #[cfg(windows)]
 pub use windows::process_job::ProcessJob;
 #[cfg(windows)]
@@ -57,4 +53,11 @@ pub fn output_dimensions() -> Option<(u16, u16)> {
         (libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) == 0)
             .then_some((size.ws_col, size.ws_row))
     }
+}
+
+/// Shared 128-bit nonce for pane and invocation lifetimes.
+pub fn nonce() -> Result<String, String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
 }

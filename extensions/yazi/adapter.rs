@@ -102,7 +102,14 @@ fn run() -> Result<i32, String> {
         .parent()
         .and_then(Path::parent)
         .ok_or("Launcher must be in package/bin")?;
-    let state = match std::env::var_os("LUMEN_YAZI_STATE") {
+    let state = match std::env::var_os("LUMEN_TEST_STATE")
+        .map(|p| {
+            std::path::PathBuf::from(p)
+                .join("yazi-state")
+                .into_os_string()
+        })
+        .or_else(|| std::env::var_os("LUMEN_YAZI_STATE"))
+    {
         Some(p) => p.into(),
         None => lumen_platform::paths::state_home()?.join("yazi"),
     };

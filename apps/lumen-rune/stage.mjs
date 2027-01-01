@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { inputsFingerprint } from '../../tools/opencode/inputs.mjs';
 
 const app = dirname(fileURLToPath(import.meta.url));
-const rune = resolve(app, '../../runtime/lumen-rune-src-521264d');
+const localRune = resolve(app, '../../runtime/lumen-rune-src-521264d');
+const rune = process.env.LUMEN_RUNE_CHECKOUT ? resolve(process.env.LUMEN_RUNE_CHECKOUT) : localRune;
 const sha = data => createHash('sha256').update(data).digest('hex');
 import {root,sourceRevision} from '../../tools/integrity.mjs';
 import {catalog,aliases} from '../../platforms/windows/components.mjs';
@@ -23,7 +24,7 @@ const actual=execFileSync('pwsh.exe',['-NoProfile','-Command',readVersion],
   {env:{...process.env,LUMEN_APP_BINARY:exe},windowsHide:true,encoding:'utf8'}).trim();
 assert.equal(actual,version,'Rebuild the native binaries before packaging');
 const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, encoding:'utf8', windowsHide:true, maxBuffer:32*1024*1024});
-const win=join(rune+'-input','crates/rune-window/src/win32');
+const win=join(localRune+'-input','crates/rune-window/src/win32');
 const pointer=join(win,'pointer.rs');
 const imeBlobs={
   'ime/mod.rs':'d3abc2aea4014440bcbeee79fe379a12201c3237',
@@ -86,7 +87,7 @@ for(const [rel,hash] of Object.entries(dev.files)){
   await stage(/^(yazi|integrations\/yazi)\//.test(file)?'extensions/yazi/'+file:file,await readFile(join(runtime,rel)),hash);
 }
 await record('third-party/windows-runtime.json',dev);
-const sources=run('git',['ls-files','-z','--','integrations/nvim','integrations/yazi','integrations/shell/yazi.ps1','integrations/sdk','integrations/display-metrics.json','examples'],root);
+const sources=run('git',['ls-files','-z','--','integrations/nvim','integrations/yazi','integrations/shell','integrations/sdk','integrations/display-metrics.json','examples'],root);
 for(const rel of sources.split('\0').filter(Boolean)){
   const file=rel.startsWith('integrations/yazi/')?'extensions/yazi/'+rel:rel.replace(/^integrations\/sdk\//,'sdk/');
   await stage(file,await readFile(join(root,rel)));

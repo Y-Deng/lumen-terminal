@@ -9,6 +9,7 @@ mod package;
 #[cfg(test)]
 mod tests;
 
+use crate::Policy;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -74,7 +75,7 @@ struct Registry {
 pub fn state_dir() -> Result<PathBuf, String> {
     let dir = match std::env::var_os("LUMEN_PLUGIN_STATE").filter(|v| !v.is_empty()) {
         Some(value) => PathBuf::from(value),
-        None => crate::paths::state_home()?.join("plugins-v1"),
+        None => lumen_platform::paths::state_home()?.join("plugins-v1"),
     };
     if !dir.is_absolute()
         || dir
@@ -100,6 +101,7 @@ pub(crate) fn subdir(area: &str, id: Option<&str>) -> Result<PathBuf, String> {
 }
 
 struct Store<'a> {
+    policy: Policy,
     root: &'a Path,
     home: PathBuf,
 }
@@ -158,16 +160,18 @@ pub fn lease(id: &str) -> Result<Lease, String> {
 
 /// Resolve and lease from one consistent snapshot. Keep the file open until
 /// the plugin exits. Independent launches can read the same snapshot in parallel.
-pub fn resolve_leased(root: &Path, name: &str) -> Result<(Plugin, Lease), String> {
+pub fn resolve_leased(policy: Policy, root: &Path, name: &str) -> Result<(Plugin, Lease), String> {
     Store {
+        policy,
         root,
         home: state_dir()?,
     }
     .resolve_leased(name)
 }
 
-pub fn list(root: &Path) -> Result<Vec<Plugin>, String> {
+pub fn list(policy: Policy, root: &Path) -> Result<Vec<Plugin>, String> {
     let store = Store {
+        policy,
         root,
         home: state_dir()?,
     };
@@ -176,16 +180,18 @@ pub fn list(root: &Path) -> Result<Vec<Plugin>, String> {
 
 /// Installer payloads that were removed for this profile. Keep them out of
 /// list() so a launcher never resolves a tombstoned command.
-pub fn restorable(root: &Path) -> Result<Vec<Plugin>, String> {
+pub fn restorable(policy: Policy, root: &Path) -> Result<Vec<Plugin>, String> {
     Store {
+        policy,
         root,
         home: state_dir()?,
     }
     .restorable()
 }
 
-pub fn manage(root: &Path, args: &[String]) -> Result<String, String> {
+pub fn manage(policy: Policy, root: &Path, args: &[String]) -> Result<String, String> {
     Store {
+        policy,
         root,
         home: state_dir()?,
     }
@@ -207,7 +213,7 @@ fn summary(p: &Plugin) -> String {
 /// Pin both the displayed descriptor and the entire directory while waiting
 /// for confirmation. Pass the resulting arguments unchanged to manage().
 /// Like other management operations this must run off the GUI thread.
-pub fn prepare_install(args: &mut Vec<String>) -> Result<String, String> {
+pub fn prepare_install(policy: Policy, args: &mut Vec<String>) -> Result<String, String> {
     let [op, path] = args.as_slice() else {
         return Err("需要安装或更新操作和本地插件目录".into());
     };
@@ -215,7 +221,7 @@ pub fn prepare_install(args: &mut Vec<String>) -> Result<String, String> {
     if !matches!(op.as_str(), "install" | "update") || !dir.is_absolute() {
         return Err("请指定本地插件目录的绝对路径".into());
     }
-    let (p, manifest) = manifest::load(dir, false)?;
+    let (p, manifest) = manifest::load(policy, dir, false)?;
     let files = package::digest(dir)?;
     args.push(format!("{manifest}:{files}"));
     Ok(summary(&p))
@@ -346,7 +352,7 @@ impl Store<'_> {
         let extensions = self.root.join("extensions");
         if package::exists(&extensions)? {
             package::directory(&extensions)?;
-            for &(id, _) in manifest::BUNDLED {
+            for &(id, _) in self.policy.bundled {
                 let dir = extensions.join(id);
                 if package::directory(&dir).is_ok() && package::exists(&dir.join("plugin.json"))? {
                     ids.insert(id.to_owned());
@@ -372,7 +378,8 @@ impl Store<'_> {
                 let p = if let Some(p) = staged.filter(|p| p.id == id) {
                     p.clone()
                 } else {
-                    let (p, hash) = manifest::load(&self.revision_dir(&id, revision)?, bundled)?;
+                    let (p, hash) =
+                        manifest::load(self.policy, &self.revision_dir(&id, revision)?, bundled)?;
                     if matches!(revision,Revision::Local{manifest,..} if hash!=*manifest) {
                         return Err("授权时的清单已改变，请检查本地包".into());
                     }
@@ -460,15 +467,15 @@ impl Store<'_> {
             }
         };
         if op == "inspect" {
-            let (p, _) = manifest::load(Path::new(arg), false)?;
+            let (p, _) = manifest::load(self.policy, Path::new(arg), false)?;
             return Ok(summary(&p));
         }
         let source = Path::new(arg);
         // A bare ID always means the installer catalog. A working directory
-        // named "yazi" must not change the meaning of "install yazi".
+        // with a matching name must not shadow an installer ID.
         let local = op == "update" || (op == "install" && !manifest::id_ok(arg));
         let (id, approval) = if local {
-            let (p, hash) = manifest::load(source, false)?;
+            let (p, hash) = manifest::load(self.policy, source, false)?;
             (p.id, Some(hash))
         } else {
             (arg.clone(), None)
@@ -554,7 +561,7 @@ impl Store<'_> {
             _ => return Err("未知的插件管理命令".into()),
         }
         let builtin = self.root.join("extensions").join(&id);
-        let has_builtin = manifest::BUNDLED.iter().any(|(name, _)| *name == id)
+        let has_builtin = self.policy.bundled.iter().any(|(name, _)| *name == id)
             && package::directory(&builtin).is_ok()
             && builtin.join("plugin.json").is_file();
         if next.removed && !has_builtin && next.settings.is_empty() {
@@ -627,7 +634,7 @@ impl Store<'_> {
             .tempdir_in(&bucket)
             .map_err(|e| e.to_string())?;
         let digest = package::copy(source, temp.path())?;
-        let (plugin, hash) = manifest::load(temp.path(), false)?;
+        let (plugin, hash) = manifest::load(self.policy, temp.path(), false)?;
         if plugin.id != id || hash != approval {
             return Err("安装来源已改变".into());
         }

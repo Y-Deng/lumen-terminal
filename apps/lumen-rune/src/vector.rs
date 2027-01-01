@@ -1,5 +1,5 @@
 //! Typst's page is converted in the child. Only bounded path commands and
-//! coordinates, plus inert copy text for Lcode. No fonts or executable markup.
+//! coordinates, plus inert copy text for applications. No fonts or executable markup.
 use bincode::Options;
 use lumen_media::{math, media, rich};
 use serde::{Deserialize, Serialize};
@@ -137,7 +137,7 @@ impl Page {
     }
 }
 
-// Lcode keeps its selectable native fallback when composition fails. Never
+// The client keeps its selectable native fallback when composition fails. Never
 // replace it with a vector that cannot carry the complete source.
 fn reply_data(page: &[u8], source: &str) -> Result<Vec<u8>, String> {
     if source.is_empty()
@@ -487,7 +487,7 @@ pub fn reply(root: &Path, line: &[u8]) -> Result<Value, String> {
     response(&page, write)
 }
 
-fn nvim_item(r: &Value) -> Result<std::rc::Rc<Encoded>, String> {
+fn editor_item(r: &Value) -> Result<std::rc::Rc<Encoded>, String> {
     let source = r["source"].as_str().ok_or("Missing source")?;
     let fg = r["foreground"].as_str().ok_or("Missing color")?;
     let font = r["font"].as_str();
@@ -509,7 +509,7 @@ fn nvim_item(r: &Value) -> Result<std::rc::Rc<Encoded>, String> {
     };
     prepare(doc, font, format == "math", false)
 }
-pub fn nvim(root: &Path, line: &[u8]) -> Result<Value, String> {
+pub fn editor(root: &Path, line: &[u8]) -> Result<Value, String> {
     let owner = std::env::var("LUMEN_MATH_OWNER").unwrap_or_default();
     if owner.is_empty() || std::env::var_os("LUMEN_RASTER_ONLY").is_some() {
         return lumen_media::preview::render_math(root, line);
@@ -522,7 +522,7 @@ pub fn nvim(root: &Path, line: &[u8]) -> Result<Value, String> {
     let mut pending = vec![];
     let mut bytes = 0;
     for (index, r) in requests.into_iter().enumerate() {
-        match nvim_item(&r) {
+        match editor_item(&r) {
             Ok(page) => {
                 bytes += page.data.len();
                 pending.push((index, page));

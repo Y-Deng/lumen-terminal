@@ -56,7 +56,7 @@ function M.capture(mode, first, last)
 end
 local function live_receiver(root,value)
   if not value or value.v~=1 or type(value.id)~="string" or #value.id~=32
-    or not value.id:match("^[a-f0-9]+$") or value.inbox~="lcode-editor-"..value.id
+    or not value.id:match("^[a-f0-9]+$") or (value.inbox~="draft-"..value.id and value.inbox~="lcode-editor-"..value.id)
     or type(value.pid)~="number" or value.pid<=0 or value.pid%1~=0
     or type(value.updatedAt)~="number" or math.abs(os.time()*1000-value.updatedAt)>=10000 then return end
   local ok,alive,err=pcall(uv.kill,value.pid,0)
@@ -82,7 +82,7 @@ function M.targets(cwd, media)
       -- Bound candidate inspection, not entries before the first Lumen directory.
       count = count + 1
       local root = vim.fs.joinpath(parent, name)
-      local value = read_json(vim.fs.joinpath(root, "lcode-editor.json"))
+      local value = read_json(vim.fs.joinpath(root, "draft.json")) or read_json(vim.fs.joinpath(root, "lcode-editor.json"))
       if value and type(value.title) == "string"
         and (not scope or scope == value.scope)
         and (not value.editor or value.editor == owner)
@@ -143,7 +143,7 @@ function M.send(mode, first, last)
   local ok, context = pcall(M.capture, mode, first, last)
   if not ok then vim.notify(tostring(context), vim.log.levels.WARN); return end
   local targets = M.targets(context.cwd)
-  if #targets == 0 then vim.notify("当前工程没有可用的接收端。请在同一工程打开 Lcode 或支持选区的插件。", vim.log.levels.WARN); return end
+  if #targets == 0 then vim.notify("当前工程没有可用的接收端。请在同一工程打开支持选区的工具。", vim.log.levels.WARN); return end
   if #targets == 1 then M.deliver(context, targets[1]); return end
   vim.ui.select(targets, { prompt = "将选区发送到哪个工具？", format_item = function(t)
     return string.format("%s  [PID %d]%s", t.title, t.pid, t.ready and "" or "（输入暂不可用）")
@@ -237,14 +237,18 @@ local function receive_jumps()
   local inbox_name='nvim-editor-'..owner
   local inbox=vim.fs.joinpath(media,inbox_name)
   if not uv.fs_mkdir(inbox,448) then return end
-  local descriptor=vim.fs.joinpath(media,'nvim-editor.json')
+  -- Keep a single inbox and watcher. Legacy clients still discover it under the v1 descriptor.
+  local descriptor=vim.fs.joinpath(media,'editor.json')
+  local previous=vim.fs.joinpath(media,'nvim-editor.json')
   local function announce()
     local cwd=canonical(vim.fn.getcwd())
     if not cwd then return end
     local root=project.root(cwd)
     local file=vim.bo.buftype=="" and canonical(vim.api.nvim_buf_get_name(0))
-    publish(descriptor,{v=1,scope=scope,pid=vim.fn.getpid(),id=owner,inbox=inbox_name,
-      cwd=cwd,project=root,file=root and file and project.contains(root,file) and file or ""})
+    local endpoint={v=1,scope=scope,pid=vim.fn.getpid(),id=owner,inbox=inbox_name,
+      cwd=cwd,project=root,file=root and file and project.contains(root,file) and file or ""}
+    publish(descriptor,endpoint)
+    publish(previous,endpoint)
   end
   local api=dofile(vim.fs.joinpath(here,'plugin_api.lua'))(M,project,read_json,publish,media,inbox,scope)
   local closed=false
@@ -348,8 +352,10 @@ local function receive_jumps()
   vim.api.nvim_create_autocmd({'DirChanged','BufEnter','WinEnter'},{callback=announce})
   vim.api.nvim_create_autocmd('VimLeavePre',{once=true,callback=function()
     closed=true;watcher:stop();watcher:close();api.close()
-    local active=read_json(descriptor)
-    if active and active.id==owner then uv.fs_unlink(descriptor) end
+    for _,path in ipairs({descriptor,previous}) do
+      local active=read_json(path)
+      if active and active.id==owner then uv.fs_unlink(path) end
+    end
     vim.fn.delete(inbox,'rf')
   end})
 end

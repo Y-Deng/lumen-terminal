@@ -13,6 +13,7 @@ struct Catalog {
 #[derive(Deserialize)]
 struct Part {
     label: String,
+    required: bool,
     files: BTreeMap<String, u64>,
 }
 
@@ -56,7 +57,7 @@ pub fn handle(exe: &Path) -> Result<bool, String> {
     let mut problems = 0;
     for (name, part) in catalog.components {
         let selected = name == "core"
-            || name == "nvim"
+            || part.required
             || root.join(format!("components/{name}.installed")).is_file()
             || root
                 .join(format!("extensions/{name}/plugin.json"))

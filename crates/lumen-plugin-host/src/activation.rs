@@ -16,11 +16,8 @@ fn describe(err: std::io::Error) -> String {
     err.to_string()
 }
 
-pub(crate) fn nonce() -> Result<String> {
-    let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-    Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
-}
+use crate::Policy;
+use lumen_platform::nonce;
 
 // One grant per foreground invocation, scoped to an existing pane and an
 // unguessable session. This is a local protocol boundary, NOT an OS sandbox.
@@ -52,14 +49,13 @@ fn authorize(cmd: &mut Command, plugin: &Plugin, session: &str) -> Result<Option
     let origin = env::var_os("LUMEN_PLUGIN_REQUEST_ORIGIN").map(PathBuf::from);
     if origin
         .as_ref()
-        .is_some_and(|p| p.parent() != media.parent() || !p.join("nvim-editor.json").is_file())
+        .is_some_and(|p| p.parent() != media.parent() || !crate::navigation::is_editor(p))
         && plugin.permissions.iter().any(|p| p.starts_with("editor."))
         && plugin.pane != "current"
     {
         return Err("来源窗格没有活动的编辑器".into());
     }
-    let origin =
-        origin.filter(|p| p.parent() == media.parent() && p.join("nvim-editor.json").is_file());
+    let origin = origin.filter(|p| p.parent() == media.parent() && crate::navigation::is_editor(p));
     let path = media.join(format!("plugin-{session}.json"));
     let grant = serde_json::json!({"v":1,"id":plugin.id,"scope":scope,"permissions":plugin.permissions,
         "origin":origin.as_ref().and_then(|p|p.file_name()?.to_str()),
@@ -83,7 +79,8 @@ fn interpreter() -> Result<PathBuf> {
             env::split_paths(&path)
                 .filter(|p| p.is_absolute())
                 .flat_map(|p| {
-                    ["python3", "python"].map(move |name| p.join(crate::paths::executable(name)))
+                    ["python3", "python"]
+                        .map(move |name| p.join(lumen_platform::paths::executable(name)))
                 }),
         );
     // uv installs versioned interpreters without necessarily adding them to
@@ -152,7 +149,7 @@ fn child(root: &Path, p: &Plugin, args: &[OsString], data: &Path) -> Result<Comm
 fn owned(cmd: &mut Command) -> Result<i32> {
     let mut child = cmd.spawn().map_err(describe)?;
     #[cfg(windows)]
-    let _job = crate::ProcessJob::attach_child(&child).map_err(|e| {
+    let _job = lumen_platform::ProcessJob::attach_child(&child).map_err(|e| {
         let _ = child.kill();
         let _ = child.wait();
         format!("Plugin job: {e}")
@@ -189,8 +186,14 @@ pub fn last_exit(id: &str) -> Option<i32> {
         .parse()
         .ok()
 }
-pub fn run(root: &Path, command: &str, expected: Option<&str>, args: &[OsString]) -> Result<i32> {
-    let (p, _lease) = plugins::resolve_leased(root, command)?;
+pub fn run(
+    policy: Policy,
+    root: &Path,
+    command: &str,
+    expected: Option<&str>,
+    args: &[OsString],
+) -> Result<i32> {
+    let (p, _lease) = plugins::resolve_leased(policy, root, command)?;
     let id = p.id.clone();
     if expected.is_some_and(|wanted| wanted != id) {
         return Err("插件注册已变更，请重新加载".into());
@@ -204,13 +207,13 @@ pub fn run(root: &Path, command: &str, expected: Option<&str>, args: &[OsString]
     let _ = record(&id, result.as_ref().copied().unwrap_or(-1));
     result
 }
-pub fn dispatch(root: &Path, args: &[OsString]) -> Result<i32> {
+pub fn dispatch(policy: Policy, root: &Path, args: &[OsString]) -> Result<i32> {
     if args.first().is_some_and(|a| a == "run") {
         let name = args
             .get(1)
             .and_then(|v| v.to_str())
             .ok_or("lumen plugin run COMMAND [ARGS...]")?;
-        return run(root, name, None, &args[2..]);
+        return run(policy, root, name, None, &args[2..]);
     }
     if args.is_empty() || args[0] == "help" || args[0] == "--help" {
         println!("lumen plugin list | doctor | inspect DIR | install DIR | update DIR\nlumen plugin enable | disable | rollback | remove ID\nlumen plugin config ID [KEY VALUE]\nlumen plugin run COMMAND [ARGS...]\n仅安装可信本地插件。进程与当前用户具有相同的系统权限。");
@@ -220,9 +223,9 @@ pub fn dispatch(root: &Path, args: &[OsString]) -> Result<i32> {
         .iter()
         .map(|s| s.to_str().map(str::to_owned).ok_or("Invalid Unicode"))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    println!("{}", plugins::manage(root, &args)?);
+    println!("{}", plugins::manage(policy, root, &args)?);
     if args[0] == "doctor" {
-        for p in plugins::list(root)? {
+        for p in plugins::list(policy, root)? {
             if let Some(code) = last_exit(&p.id) {
                 println!("{} last exit {code}", p.id)
             }
@@ -230,7 +233,7 @@ pub fn dispatch(root: &Path, args: &[OsString]) -> Result<i32> {
     }
     Ok(0)
 }
-pub fn cli_if_requested() {
+pub fn cli_if_requested(policy: Policy) {
     if env::args_os().nth(1).is_none_or(|arg| arg != "plugin") {
         return;
     }
@@ -239,7 +242,7 @@ pub fn cli_if_requested() {
             .parent()
             .and_then(Path::parent)
             .ok_or("Expected a bin directory")?;
-        dispatch(root, &env::args_os().skip(2).collect::<Vec<_>>())
+        dispatch(policy, root, &env::args_os().skip(2).collect::<Vec<_>>())
     });
     finish(result)
 }
@@ -253,6 +256,23 @@ pub fn finish(result: Result<i32>) -> ! {
     }
 }
 
+/// Prepare the same checked launcher as the CLI; ID is checked again at
+/// activation time in case the shortcut's registry snapshot was stale.
+pub fn pane(
+    root: &Path,
+    id: &str,
+    command: &str,
+    origin: Option<&Path>,
+) -> lumen_platform::session::Program<'static> {
+    lumen_platform::session::Program::Child {
+        executable: lumen_platform::paths::tool(root, "lumen-plugin"),
+        args: vec!["--pane".into(), id.into(), command.into()],
+        environment: origin
+            .into_iter()
+            .map(|dir| ("LUMEN_PLUGIN_REQUEST_ORIGIN".into(), dir.into()))
+            .collect(),
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

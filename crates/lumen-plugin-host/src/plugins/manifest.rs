@@ -3,32 +3,12 @@
 use super::{package, Config, Plugin};
 use semver::{Version, VersionReq};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    sync::OnceLock,
 };
 
-// Only the manifests shipped with this build can register automatically.
-// A local update has a separate approval and digest in the user registry.
-pub(super) const BUNDLED: &[(&str, &[u8])] = &[
-    #[cfg(windows)]
-    (
-        "yazi",
-        include_bytes!("../../../../extensions/yazi/plugin.json"),
-    ),
-    #[cfg(windows)]
-    (
-        "lcode",
-        include_bytes!("../../../../extensions/lcode/plugin.json"),
-    ),
-    #[cfg(unix)]
-    (
-        "yazi",
-        include_bytes!("../../../../extensions/yazi/plugin.unix.json"),
-    ),
-];
+use crate::Policy;
 
 const CAPABILITIES: &[&str] = &[
     "editor.selection",
@@ -93,22 +73,14 @@ pub(super) fn check_setting(key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn host() -> &'static Version {
-    static HOST: OnceLock<Version> = OnceLock::new();
-    HOST.get_or_init(|| {
-        let meta: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../package.json")).unwrap();
-        Version::parse(meta["version"].as_str().unwrap()).expect("Lumen version")
-    })
-}
-
-pub(super) fn load(dir: &Path, bundled: bool) -> Result<(Plugin, String), String> {
+pub(super) fn load(policy: Policy, dir: &Path, bundled: bool) -> Result<(Plugin, String), String> {
     package::directory(dir)?;
     let (m, digest): (Manifest, _) = package::json(&dir.join("plugin.json"), 65536)?;
     if bundled
-        && !BUNDLED
+        && !policy
+            .bundled
             .iter()
-            .any(|(id, bytes)| *id == m.id && digest == format!("{:x}", Sha256::digest(bytes)))
+            .any(|(id, trusted)| *id == m.id && digest == *trusted)
     {
         return Err("插件清单与此版本的官方清单不匹配，请使用安装程序修复".into());
     }
@@ -123,21 +95,10 @@ pub(super) fn load(dir: &Path, bundled: bool) -> Result<(Plugin, String), String
     }
     if !id_ok(command)
         || command.contains('.')
-        || matches!(
-            command.as_str(),
-            "lumen"
-                | "lumen-media"
-                | "lumen-preview"
-                | "lumen-rich"
-                | "nvim"
-                | "opencode"
-                | "powershell"
-                | "pwsh"
-                | "cmd"
-        )
+        || policy.reserved.contains(&command.as_str())
         || (command != &m.id
-            && (matches!(command.as_str(), "yazi" | "lcode")
-                || matches!(m.id.as_str(), "yazi" | "lcode")))
+            && (policy.aliases.contains(&command.as_str())
+                || policy.aliases.contains(&m.id.as_str())))
     {
         return Err("插件命令无效或已保留".into());
     }
@@ -149,7 +110,8 @@ pub(super) fn load(dir: &Path, bundled: bool) -> Result<(Plugin, String), String
     }
     if let Some(version) = &m.min_host {
         let min = Version::parse(version).map_err(|e| e.to_string())?;
-        if min.cmp_precedence(host()).is_gt() {
+        let host = Version::parse(policy.host_version).map_err(|e| e.to_string())?;
+        if min.cmp_precedence(&host).is_gt() {
             return Err(format!("需要 Lumen {min} 或以上版本"));
         }
     }

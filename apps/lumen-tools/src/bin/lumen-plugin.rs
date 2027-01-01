@@ -1,5 +1,6 @@
 //! One executable for the PTY host and optional platform command aliases.
-use lumen_platform::activation;
+use lumen_plugin_host::activation;
+use lumen_tools::POLICY;
 use std::{env, path::Path};
 
 fn main() {
@@ -18,15 +19,16 @@ fn start() -> Result<i32, String> {
         .to_ascii_lowercase();
     let args = env::args_os().skip(1).collect::<Vec<_>>();
     if name != "lumen-plugin" {
-        return activation::run(root, &name, None, &args);
+        return activation::run(POLICY, root, &name, None, &args);
     }
     if args.len() == 3 && args[0] == "--pane" {
         return activation::run(
+            POLICY,
             root,
             args[2].to_str().ok_or("Missing command")?,
             Some(args[1].to_str().ok_or("Missing ID")?),
             &[],
         );
     }
-    activation::dispatch(root, &args)
+    activation::dispatch(POLICY, root, &args)
 }

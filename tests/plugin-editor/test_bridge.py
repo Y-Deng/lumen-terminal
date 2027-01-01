@@ -94,7 +94,7 @@ class TestPlugin(unittest.TestCase):
             src.mkdir(parents=True)
             for mode in ("legacy", "broken", "current"):
                 with self.subTest(mode=mode), editor(root, mode, "test", mode) as home:
-                    d = bridge._read(home / "nvim-editor.json")
+                    d = bridge._read(home / "editor.json")
                     inbox = home / d["inbox"]
                     for extra in ({}, {"plugin": None}, {"method": None}, {"session": ""}):
                         ticket = secrets.token_hex(16)
@@ -291,7 +291,7 @@ class TestPlugin(unittest.TestCase):
                     received = receiver.receive(3)
                     self.assertEqual(received.text, selection.text)
                     self.assertEqual(received.target, target.id)
-                self.assertFalse((media / "lcode-editor.json").exists())
+                self.assertFalse((media / "draft.json").exists())
                 with editor(root, "second", scope):
                     with self.assertRaises(LookupError):
                         lumen.editor.jump("src/other.tex")
@@ -300,7 +300,7 @@ class TestPlugin(unittest.TestCase):
                     self.assertEqual((notice["origin"], notice["cursor"], notice["ticket"]),
                                      (media.name, [2, 3], ticket))
                     self.assertFalse(lumen.editor.returned(ticket))
-                    bridge._write(media / "lcode-return.json", dict(ticket=ticket))
+                    bridge._write(media / "return.json", dict(ticket=ticket))
                     self.assertFalse(lumen.editor.returned("b" * 32))
                     self.assertTrue(lumen.editor.returned(ticket))
                     self.assertFalse(lumen.editor.returned(ticket))

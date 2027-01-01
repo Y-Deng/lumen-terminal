@@ -1,5 +1,5 @@
 # Only Lumen panes override the command; ordinary PowerShell is unchanged.
-if ($env:TERM_PROGRAM -eq 'LumenIced' -and $env:LUMEN_HOME) {
+if ($env:TERM_PROGRAM -in @('Lumen','LumenIced') -and $env:LUMEN_HOME) {
     function global:yazi {
         $launcher = Join-Path $env:LUMEN_HOME 'bin/yazi.exe'
         if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {

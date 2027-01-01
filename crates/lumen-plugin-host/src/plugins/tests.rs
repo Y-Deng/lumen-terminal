@@ -1,8 +1,20 @@
+const DEMO:&[u8]=br#"{"id":"demo","command":"demo","name":"Demo","version":"1.0.0","api":1,"entry":"bin/tool.py","resources":["test"]}"#;
+const POLICY: Policy = Policy {
+    host_version: "0.1.0-alpha.19",
+    bundled: &[(
+        "demo",
+        "fb34682ea112723933f7e4ea1f44517a84c88cf317a211fdc426482bceaf3cd9",
+    )],
+    reserved: &["reserved"],
+    aliases: &["demo"],
+};
+
 use super::*;
 use serde_json::{json, Value};
 
 fn fixture(scratch: &TempDir) -> Store<'_> {
     Store {
+        policy: POLICY,
         root: scratch.path(),
         home: scratch.path().join("user"),
     }
@@ -23,10 +35,8 @@ fn package(path: &Path, manifest: &Value) -> String {
 }
 
 fn official(store: &Store<'_>, id: &str) -> PathBuf {
-    let (_, bytes) = manifest::BUNDLED
-        .iter()
-        .find(|(key, _)| *key == id)
-        .unwrap();
+    assert_eq!(id, "demo");
+    let bytes = DEMO;
     let descriptor: Value = serde_json::from_slice(bytes).unwrap();
     let dir = store.root.join("extensions").join(id);
     for file in
@@ -114,24 +124,24 @@ fn standalone_package_upgrades_rollback_and_uninstall_preserve_source_and_data()
 fn bundled_overlay_and_reinstall_leave_installer_tree_unchanged() {
     let scratch = tempfile::tempdir().unwrap();
     let store = fixture(&scratch);
-    official(&store, "yazi");
-    let initial = store.snapshot()["yazi"].clone();
+    official(&store, "demo");
+    let initial = store.snapshot()["demo"].clone();
     assert!(initial.bundled && initial.error.is_none());
-    let patch = package(&scratch.path().join("local"), &manifest("yazi", "999.0.0"));
+    let patch = package(&scratch.path().join("local"), &manifest("demo", "999.0.0"));
     store.run(&["update", &patch]).unwrap();
-    assert!(!store.snapshot()["yazi"].bundled);
-    store.run(&["rollback", "yazi"]).unwrap();
-    assert!(store.snapshot()["yazi"].bundled);
-    store.run(&["remove", "yazi"]).unwrap();
+    assert!(!store.snapshot()["demo"].bundled);
+    store.run(&["rollback", "demo"]).unwrap();
+    assert!(store.snapshot()["demo"].bundled);
+    store.run(&["remove", "demo"]).unwrap();
     assert!(store.snapshot().is_empty() && initial.entry.exists());
     let restored = store.restorable().unwrap();
     assert_eq!(restored.len(), 1);
-    assert_eq!(restored[0].id, "yazi");
+    assert_eq!(restored[0].id, "demo");
     assert!(!restored[0].enabled && restored[0].bundled && restored[0].error.is_none());
-    store.run(&["install", "yazi"]).unwrap();
-    assert!(store.snapshot()["yazi"].bundled);
+    store.run(&["install", "demo"]).unwrap();
+    assert!(store.snapshot()["demo"].bundled);
     assert!(store.restorable().unwrap().is_empty());
-    assert!(store.run(&["install", "lcode"]).is_err());
+    assert!(store.run(&["install", "absent"]).is_err());
 }
 
 #[test]
@@ -142,7 +152,9 @@ fn gui_confirmation_binds_permissions_entry_and_undeclared_files() {
     let original = manifest("calc", "1.0.0");
     let path = package(&source, &original);
     let mut request = vec!["install".to_owned(), path.clone()];
-    assert!(prepare_install(&mut request).unwrap().contains("calc"));
+    assert!(prepare_install(POLICY, &mut request)
+        .unwrap()
+        .contains("calc"));
     let mut altered = original.clone();
     altered["permissions"] = json!(["editor.write"]);
     package(&source, &altered);
@@ -155,12 +167,12 @@ fn gui_confirmation_binds_permissions_entry_and_undeclared_files() {
     store.manage(&request).unwrap();
     package(&source, &manifest("calc", "1.2.0"));
     let mut request = vec!["update".to_owned(), path];
-    prepare_install(&mut request).unwrap();
+    prepare_install(POLICY, &mut request).unwrap();
     fs::write(source.join("other.txt"), "new").unwrap();
     assert!(store.manage(&request).is_err());
     assert_eq!(store.snapshot()["calc"].version, "1.0.0");
     request.truncate(2);
-    prepare_install(&mut request).unwrap();
+    prepare_install(POLICY, &mut request).unwrap();
     store.manage(&request).unwrap();
     assert_eq!(store.snapshot()["calc"].version, "1.2.0");
 }
@@ -193,7 +205,7 @@ fn only_pinned_official_descriptors_auto_register() {
     store.run(&["remove", "foreign"]).unwrap();
     assert!(store.restorable().unwrap().is_empty());
     assert!(store.snapshot().is_empty());
-    for &(id, _) in manifest::BUNDLED {
+    for &(id, _) in POLICY.bundled {
         let dir = official(&store, id);
         let trusted = store.resolve_leased(id).unwrap().0;
         assert!(trusted.bundled);
@@ -223,7 +235,7 @@ fn command_and_shortcut_conflicts_fail_without_disabling_existing_owner() {
     store.run(&["install", &path]).unwrap();
     for (key, value) in [
         ("command", "one"),
-        ("command", "nvim"),
+        ("command", "reserved"),
         ("keybinding", "alt+shift+m"),
         ("keybinding", "alt+shift+n"),
     ] {
@@ -274,7 +286,7 @@ fn cyclic_dependencies_and_bad_manifest_do_not_poison_independent_commands() {
         let mut m = manifest(name, "1.0.0");
         m["dependencies"] = json!({dep:"^1"});
         package(&source, &m);
-        let (_, manifest) = manifest::load(&source, false).unwrap();
+        let (_, manifest) = manifest::load(POLICY, &source, false).unwrap();
         let staged = store.stage(&source, name, &manifest).unwrap();
         let revision = Revision::Local {
             files: staged.digest.clone(),
@@ -297,13 +309,13 @@ fn cyclic_dependencies_and_bad_manifest_do_not_poison_independent_commands() {
     let path = package(&source, &manifest("standalone", "1.0.0"));
     store.run(&["install", &path]).unwrap();
     package(
-        &store.root.join("extensions/yazi"),
-        &manifest("yazi", "1.0.0"),
+        &store.root.join("extensions/demo"),
+        &manifest("demo", "1.0.0"),
     );
     let list = store.snapshot();
     assert_eq!(list.len(), 6);
     assert!(list["standalone"].error.is_none());
-    assert!(list["yazi"].error.is_some());
+    assert!(list["demo"].error.is_some());
     assert!(list["a"].error.as_ref().unwrap().contains("循环"));
     assert!(list["consumer"].error.is_some());
     assert!(store.run(&["doctor"]).is_err());
@@ -578,4 +590,37 @@ fn unix_native_entry_requires_and_preserves_execute_permission() {
         .mode();
     assert_eq!(mode & 0o777, 0o700);
     store.run(&["doctor"]).unwrap();
+}
+
+#[test]
+fn empty_distribution_has_no_ambient_trust_and_accepts_explicit_local_packages() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = fixture(&scratch);
+    let dir = official(&store, "demo");
+    store.policy = Policy::empty(POLICY.host_version);
+    assert!(store.snapshot().is_empty());
+    assert!(store.resolve_leased("demo").is_err());
+    assert!(store.run(&["install", "demo"]).is_err());
+    store.run(&["install", dir.to_str().unwrap()]).unwrap();
+    assert!(!store.resolve_leased("demo").unwrap().0.bundled);
+    store.run(&["remove", "demo"]).unwrap();
+    assert!(store.snapshot().is_empty());
+    assert!(store.restorable().unwrap().is_empty());
+}
+
+#[test]
+fn aliases_cannot_be_taken_over_by_another_package() {
+    let scratch = tempfile::tempdir().unwrap();
+    let store = fixture(&scratch);
+    for (id, cmd) in [
+        ("foreign", "demo"),
+        ("demo", "foreign"),
+        ("foreign", "reserved"),
+    ] {
+        let mut m = manifest(id, "1.0.0");
+        m["command"] = json!(cmd);
+        let path = package(&store.root.join("local"), &m);
+        assert!(store.run(&["install", &path]).is_err());
+    }
+    assert!(store.snapshot().is_empty());
 }

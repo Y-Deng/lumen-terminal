@@ -36,7 +36,7 @@ function build(toolchain, path, targets) {
     {cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024}));
 }
 execFileSync(process.execPath, [join(root, "apps/lumen-rune/prepare.mjs"), "--offline"], {stdio: "inherit"});
-const shared = build("+1.91.1", join(root, "Cargo.toml"), ["-p", "lumen-media", "-p", "lumen-platform"]);
+const shared = build("+1.91.1", join(root, "Cargo.toml"), ["-p", "lumen-media", "-p", "lumen-tools", "-p", "lumen-launchers"]);
 const app = build("+1.99.1", manifest, ["--bins"]);
 const programs = [
   [app, "lumen-rune", "lumen-rune"], [app, "lumen-preview", "bin/lumen-preview"],

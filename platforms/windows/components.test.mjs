@@ -13,7 +13,7 @@ test('each optional command owns its integration and runtime',()=>{
     nvim:['bin/nvim.exe','nvim/bin/nvim.exe','plugins/a/lua/b.lua','integrations/nvim/bootstrap.lua','nvim-sources.pack'],
     lcode:['extensions/lcode/bin/adapter.exe','extensions/lcode/opencode/opencode.exe','extensions/lcode/third-party/opencode/build.json'],
     yazi:['extensions/yazi/bin/adapter.exe','extensions/yazi/yazi/ya.exe','extensions/yazi/integrations/yazi/plugins/mime-ext.yazi/main.lua'],
-    core:['bin/lumen-plugin.exe','bin/yazi.exe','bin/lcode.exe','integrations/shell/yazi.ps1','Lumen-Rune.exe','conpty/conpty.dll','bin/lumen-preview.exe',...aliases],
+    core:['bin/lumen-plugin.exe','bin/yazi.exe','bin/lcode.exe','integrations/shell/init.ps1','integrations/shell/yazi.ps1','Lumen-Rune.exe','conpty/conpty.dll','bin/lumen-preview.exe',...aliases],
   };
   const sizes={};
   for(const [group,paths] of Object.entries(groups)){
@@ -21,7 +21,10 @@ test('each optional command owns its integration and runtime',()=>{
     for(const path of paths){assert.equal(owner(path),group);sizes[path]=10;}
   }
   const {components}=catalog('test',sizes);
-  for(const [key,part] of Object.entries(components))assert.deepEqual(Object.keys(part.files),groups[key]);
+  for(const [key,part] of Object.entries(components)){
+    assert.deepEqual(Object.keys(part.files),groups[key]);
+    assert.equal(part.required,['core','nvim'].includes(key));
+  }
   for(const path of ['.env','plugins/../a','bin\\yazi.exe','plugins/{app}/bad','plugins/a:ads','bin/other.exe'])
     assert.throws(()=>owner(path));
 });

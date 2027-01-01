@@ -1,10 +1,11 @@
 //! Settings and activation never put a registry call on the input/render path.
 //! One bounded request per window; no polling timer or persistent plugin daemon.
 use super::{Axis, MAX_PANES, Mode, Panel, State, terminal::PluginLaunch};
-use lumen_platform::{
+use lumen_plugin_host::{
     activation,
     plugins::{self, Plugin},
 };
+use lumen_tools::POLICY;
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -50,7 +51,7 @@ fn catalog(root: &Path, mut args: Vec<String>, preview: bool) -> Answer {
         let check = if matches!(args[0].as_str(), "install" | "update")
             && Path::new(&args[1]).is_absolute()
         {
-            plugins::prepare_install(&mut args)
+            plugins::prepare_install(POLICY, &mut args)
         } else {
             Ok(match args[0].as_str() {
                 "config" => format!("更改 {} 的 {} 设置？", args[1], args[2]),
@@ -71,11 +72,11 @@ fn catalog(root: &Path, mut args: Vec<String>, preview: bool) -> Answer {
     } else if args.is_empty() {
         String::new()
     } else {
-        plugins::manage(root, &args).unwrap_or_else(|e| e)
+        plugins::manage(POLICY, root, &args).unwrap_or_else(|e| e)
     };
-    match plugins::list(root) {
+    match plugins::list(POLICY, root) {
         Ok(entries) => Answer::Catalog {
-            available: plugins::restorable(root).unwrap_or_default(),
+            available: plugins::restorable(POLICY, root).unwrap_or_default(),
             rows: entries
                 .into_iter()
                 .map(|p| {
@@ -158,7 +159,7 @@ impl State {
                 let Some(index) = weak.upgrade() else {
                     return false;
                 };
-                let rows = plugins::list(&root).unwrap_or_default();
+                let rows = plugins::list(POLICY, &root).unwrap_or_default();
                 let next = bindings(rows.iter());
                 if let Ok(mut guard) = index.lock() {
                     *guard = next;
@@ -166,7 +167,7 @@ impl State {
                 true
             };
             #[cfg(windows)]
-            lumen_platform::watch_registry(refresh, || weak.strong_count() > 0);
+            lumen_plugin_host::watch_registry(refresh, || weak.strong_count() > 0);
             #[cfg(not(windows))]
             refresh();
         });

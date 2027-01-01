@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/lumen-core", "crates/lumen-media", "crates/lumen-platform", "crates/lumen-protocol"]
+members = ["apps/lumen-tools", "integrations/launchers", "crates/lumen-plugin-host", "crates/lumen-core", "crates/lumen-media", "crates/lumen-platform", "crates/lumen-protocol"]
 # Rune has a separately pinned toolchain. Archived UIs never enter shared builds.
 exclude = ["apps/lumen-rune", "apps/lumen-desktop", "runtime", "legacy/tauri/src-tauri"]
 
@@ -11,6 +11,7 @@ rust-version = "1.91"
 publish = false
 
 [workspace.dependencies]
+lumen-plugin-host = { path = "crates/lumen-plugin-host" }
 lumen-protocol = { path = "crates/lumen-protocol" }
 lumen-core = { path = "crates/lumen-core" }
 lumen-media = { path = "crates/lumen-media" }

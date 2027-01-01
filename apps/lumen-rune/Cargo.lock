@@ -1485,13 +1485,24 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "portable-pty",
+ "serde_json",
+ "tempfile",
+ "ttf-parser",
+ "windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "lumen-plugin-host"
+version = "0.9.0-dev.22"
+dependencies = [
+ "lumen-platform",
+ "lumen-protocol",
  "semver",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
- "ttf-parser",
- "windows",
  "windows-sys 0.61.2",
 ]
 
@@ -1505,7 +1516,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-rune"
-version = "0.1.0-alpha.18"
+version = "0.1.0-alpha.19"
 dependencies = [
  "alacritty_terminal",
  "bincode",
@@ -1514,6 +1525,8 @@ dependencies = [
  "lumen-core",
  "lumen-media",
  "lumen-platform",
+ "lumen-plugin-host",
+ "lumen-tools",
  "resvg",
  "rune",
  "rune-kit",
@@ -1523,6 +1536,15 @@ dependencies = [
  "typst",
  "unicode-width",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "lumen-tools"
+version = "0.1.0-alpha.19"
+dependencies = [
+ "lumen-plugin-host",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -3,12 +3,14 @@ resolver = "3"
 
 [package]
 name = "lumen-rune"
-version = "0.1.0-alpha.18"
+version = "0.1.0-alpha.19"
 edition = "2024"
 publish = false
 default-run = "lumen-rune"
 
 [dependencies]
+lumen-tools = { path = "../lumen-tools", default-features = false }
+lumen-plugin-host = { path = "../../crates/lumen-plugin-host" }
 rune = { path = "../../runtime/lumen-rune-src-521264d-input/crates/rune", default-features = false, features = ["desktop-shell", "text-full", "text-selection", "tt-hinting", "autohint", "embedded-fonts", "partial-damage", "retained-paint", "headless", "png", "cpu-boot", "text-edit", "metal-backend"] }
 rune-kit = { path = "../../runtime/lumen-rune-src-521264d-input/crates/rune-kit", default-features = false, features = ["markdown", "math"] }
 lumen-media = { path = "../../crates/lumen-media" }

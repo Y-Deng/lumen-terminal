@@ -125,7 +125,7 @@ local function emit(items, force)
     else accepted[#accepted + 1] = item end
   end
   local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
-  local frame = { v = 3, owner = "nvim", cols = vim.o.columns, rows = vim.o.lines,
+  local frame = { v = 3, owner = "editor", cols = vim.o.columns, rows = vim.o.lines,
     background = normal.bg and string.format("#%06x", normal.bg) or "#14181b",
     foreground = normal.fg and string.format("#%06x", normal.fg) or "#d6dedc", items = accepted, images = images }
   local encoded = vim.base64.encode(vim.json.encode(frame))

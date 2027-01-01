@@ -49,7 +49,7 @@ def build(triple):
             ["cargo", *cargo, "metadata", "--format-version", "1", "--locked",
              "--filter-platform", triple], cwd=ROOT))
 
-    run("cargo", "build", "--release", "--locked", "-p", "lumen-media", "-p", "lumen-platform")
+    run("cargo", "build", "--release", "--locked", "-p", "lumen-media", "-p", "lumen-tools", "-p", "lumen-launchers")
     shared = metadata()
     tools = Path(shared["target_directory"]) / "release"
     run("node", "apps/lumen-rune/prepare.mjs")

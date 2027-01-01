@@ -71,11 +71,12 @@ impl Terminal {
             let result = Session::spawn_mapped(
                 &root,
                 match launch.as_ref() {
-                    Some(p) => lumen_platform::session::Program::Plugin {
-                        id: &p.id,
-                        command: &p.command,
-                        origin: p.origin.as_deref(),
-                    },
+                    Some(p) => lumen_plugin_host::activation::pane(
+                        &root,
+                        &p.id,
+                        &p.command,
+                        p.origin.as_deref(),
+                    ),
                     None => lumen_platform::session::Program::Shell(lumen_platform::DEFAULT_SHELL),
                 },
                 &cwd,

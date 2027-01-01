@@ -62,7 +62,7 @@ impl Probe {
                 && s.active()
                     .unwrap()
                     .media_dir()
-                    .is_some_and(|m| m.join("nvim-editor.json").is_file())
+                    .is_some_and(|m| m.join("editor.json").is_file())
                 && s.active().unwrap().core.plain_text().contains("2, 4, 6, 8") =>
             {
                 s.active().unwrap().send(b"ggv9l".to_vec());

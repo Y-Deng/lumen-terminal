@@ -360,7 +360,8 @@ impl Probe {
             22 if ms > 800
                 && t.id == 4
                 && t.core.plain_text().contains("KEEP_DRAFT")
-                && !t.media_dir().unwrap().join("lcode-return.json").exists() =>
+                && !t.media_dir().unwrap().join("lcode-return.json").exists()
+                && !t.media_dir().unwrap().join("return.json").exists() =>
             {
                 self.scroll["after"] = anchors(t);
                 assert_eq!(self.scroll["after"], self.scroll["before"]);
@@ -415,6 +416,7 @@ impl Probe {
                         || (!t.alt_screen()
                             && !t.core.presentation.capture_keys
                             && !t.media_dir().unwrap().join("lcode-editor.json").exists()
+                            && !t.media_dir().unwrap().join("draft.json").exists()
                             && t.core.formulas.overlays.is_empty()
                             && t.vector_counts().1 == 0
                             && !fs::read_dir(t.media_dir().unwrap()).unwrap().flatten().any(

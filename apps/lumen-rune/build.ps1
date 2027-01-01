@@ -14,7 +14,7 @@ foreach ($step in 'test','build') {
 }
 # The Rune worker now also serves the three media command names.
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PSScriptRoot 'target' }
-$media = @('--release','--locked','--manifest-path',"$repo/Cargo.toml",'-p','lumen-platform','--bins','--target-dir',$target)
+$media = @('--release','--locked','--manifest-path',"$repo/Cargo.toml",'-p','lumen-tools','-p','lumen-launchers','--no-default-features','--bins','--target-dir',$target)
 if ($Offline) { $media+='--offline' }
 cargo "+$Toolchain" build @media
 if ($LASTEXITCODE) { throw 'Platform launcher build failed' }

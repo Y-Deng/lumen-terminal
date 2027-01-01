@@ -1,6 +1,8 @@
 //! Normalize application adapters at the stream boundary. Neither key capture
 //! nor image sampling density implies the other.
-use lumen_protocol::{PresentationControl, CELL_H, CELL_W, RICH_PIXEL_RATIO};
+#[cfg(test)]
+use lumen_protocol::PresentationControl;
+use lumen_protocol::{CELL_H, CELL_W};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Presentation {
@@ -20,21 +22,11 @@ impl Presentation {
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
             return false;
         };
-        // Compatibility with existing pinned launchers. New launchers send the
-        // application-neutral control below; no product names reach the VT core.
-        let control = if value["app"] == "opencode" {
-            match value["event"].as_str() {
-                Some("start") => PresentationControl::start(true, RICH_PIXEL_RATIO),
-                Some("stop") => PresentationControl::stop(),
-                _ => return true,
-            }
-        } else if value["control"] == "presentation" {
-            let Ok(control) = serde_json::from_value::<PresentationControl>(value) else {
-                return true;
-            };
-            control
-        } else {
-            return false;
+        use lumen_protocol::compat::{presentation, Control};
+        let control = match presentation(value) {
+            Control::Other => return false,
+            Control::Invalid => return true,
+            Control::Valid(control) => control,
         };
         match control.event.as_str() {
             "stop" => *self = Self::default(),

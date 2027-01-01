@@ -95,7 +95,7 @@ fn valid_anchor(a: u32) -> bool {
 #[derive(Deserialize)]
 struct Frame {
     v: u8,
-    owner: String,
+    owner: lumen_protocol::PreviewOwner,
     cols: u16,
     rows: u16,
     foreground: String,
@@ -380,8 +380,8 @@ impl Formulas {
             let data = STANDARD.decode(bytes).ok()?;
             let f: Frame = serde_json::from_slice(&data).ok()?;
             if !matches!(f.v, 1..=3)
-                || (f.owner != "nvim"
-                    && !(f.owner == "plugin"
+                || (f.owner != lumen_protocol::PreviewOwner::Editor
+                    && !(f.owner == lumen_protocol::PreviewOwner::Plugin
                         && f.v == 3
                         && f.items.iter().all(|i| {
                             i.kind == "image"

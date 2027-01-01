@@ -46,10 +46,11 @@ impl PendingSize {
 /// The launch target comes from the desktop, never from parsed terminal output.
 pub enum Program<'a> {
     Shell(&'a str),
-    Plugin {
-        id: &'a str,
-        command: &'a str,
-        origin: Option<&'a Path>,
+    /// A caller-supplied executable and argv. Never interpreted by a shell.
+    Child {
+        executable: std::path::PathBuf,
+        args: Vec<std::ffi::OsString>,
+        environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     },
 }
 impl<'a> From<&'a str> for Program<'a> {
@@ -122,18 +123,20 @@ impl<T: Send + 'static> Session<T> {
         crate::windows::conpty_runtime::pin(root).map_err(|e| e.to_string())?;
         let mut cmd = match program.into() {
             Program::Shell(shell) => crate::shell::shell_command(shell, testing)?,
-            Program::Plugin {
-                id,
-                command,
-                origin,
+            Program::Child {
+                executable,
+                args,
+                environment,
             } => {
-                let mut c =
-                    portable_pty::CommandBuilder::new(crate::paths::tool(root, "lumen-plugin"));
-                c.args(["--pane", id, command]);
-                if let Some(origin) = origin {
-                    c.env("LUMEN_PLUGIN_REQUEST_ORIGIN", origin);
+                if !executable.is_absolute() {
+                    return Err("PTY executable must be absolute".into());
                 }
-                c
+                let mut cmd = portable_pty::CommandBuilder::new(executable);
+                cmd.args(args);
+                for (key, value) in environment {
+                    cmd.env(key, value);
+                }
+                cmd
             }
         };
         let media_dir = Arc::new(
@@ -142,7 +145,7 @@ impl<T: Send + 'static> Session<T> {
                 .tempdir()
                 .map_err(|e| e.to_string())?,
         );
-        let navigation_token = crate::activation::nonce()?;
+        let navigation_token = crate::nonce()?;
         std::fs::write(media_dir.path().join(".navigation"), &navigation_token)
             .map_err(|e| e.to_string())?;
         cmd.env("LUMEN_MEDIA_DIR", media_dir.path());
@@ -158,7 +161,7 @@ impl<T: Send + 'static> Session<T> {
             if std::env::var_os("LUMEN_PLUGIN_STATE").is_none() {
                 cmd.env("LUMEN_PLUGIN_STATE", cwd.join("plugin-state"));
             }
-            cmd.env("LUMEN_YAZI_STATE", cwd.join("yazi-state"));
+            cmd.env("LUMEN_TEST_STATE", cwd);
         }
         #[cfg(target_os = "macos")]
         crate::macos::configure_zsh(&mut cmd, root);
@@ -172,8 +175,7 @@ impl<T: Send + 'static> Session<T> {
         );
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        // Distinct identity activates only our bundled native Neovim integration.
-        cmd.env("TERM_PROGRAM", "LumenIced");
+        cmd.env("TERM_PROGRAM", lumen_protocol::TERMINAL_NAME);
         cmd.env("LUMEN_HOME", root);
         let pair = native_pty_system()
             .openpty(size(cols, rows))

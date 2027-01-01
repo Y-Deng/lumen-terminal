@@ -7,8 +7,9 @@ import assert from 'node:assert/strict';
 const rev = '521264d37095fc50112d955e08dfcfebd3f56433';
 const root = resolve(import.meta.dirname, '../..');
 const cache = join(root, 'runtime');
-const checkout = join(cache, 'lumen-rune-src-' + rev.slice(0, 7));
-const input = checkout + '-input';
+const local = join(cache, 'lumen-rune-src-' + rev.slice(0, 7));
+const checkout = process.env.LUMEN_RUNE_CHECKOUT ? resolve(process.env.LUMEN_RUNE_CHECKOUT) : local;
+const input = local + '-input';
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'core.longpaths=true',
   '-c', 'core.autocrlf=false', ...args], {cwd, encoding: 'utf8'}).trim();
 const patches = ['win32-wheel.patch', 'win32-ime.patch'].map(p => join(import.meta.dirname, p));
@@ -24,7 +25,7 @@ function check(dir) {
 }
 mkdirSync(cache, {recursive: true});
 if (!existsSync(checkout)) {
-  if (process.argv.includes('--offline') || process.env.CARGO_NET_OFFLINE === 'true')
+  if (process.env.LUMEN_RUNE_CHECKOUT || process.argv.includes('--offline') || process.env.CARGO_NET_OFFLINE === 'true')
     throw Error('Missing offline Rune checkout: ' + checkout);
   const temp = mkdtempSync(join(cache, 'rune-git-'));
   git(temp, 'init', '-q');

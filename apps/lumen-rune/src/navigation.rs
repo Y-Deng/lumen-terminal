@@ -1,5 +1,5 @@
 //! Focus follows a successful editor acknowledgement, never a path printed
-//! by the shell. The editor and Lcode own file resolution and scroll anchors.
+//! by the shell. The editor and originating client own file resolution and scroll anchors.
 use super::{Id, Panel, State, Terminal};
 use lumen_core::core::EditorNavigation;
 
@@ -88,8 +88,7 @@ impl State {
                 else {
                     return;
                 };
-                // Existing clients use this protocol-v1 filename regardless of their implementation.
-                let notice = dir.join("lcode-return.json");
+                let dir = dir.to_owned();
                 if let Some((prev, zoom)) = jump.destination {
                     let tab = &mut self.tabs[dest];
                     tab.focus(prev);
@@ -99,12 +98,7 @@ impl State {
                 let tab = &mut self.tabs[index];
                 tab.focus(jump.origin);
                 tab.zoom = jump.origin_zoom;
-                if std::fs::write(
-                    notice,
-                    serde_json::json!({"ticket":jump.ticket}).to_string(),
-                )
-                .is_err()
-                {
+                if lumen_plugin_host::navigation::notify_return(&dir, &jump.ticket).is_err() {
                     self.note = Some("已返回来源窗格，无法通知它恢复滚动位置".into());
                 }
             }

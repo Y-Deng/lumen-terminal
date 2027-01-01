@@ -43,6 +43,11 @@ export async function sourceFingerprint({runeOnly=false}={}){
   for(const file of sourceFiles){
     hash.update(file+'\0');hash.update(await readFile(join(root,file)));hash.update('\0');
   }
-  for(const dir of sourceDirectories)await walk(join(root,runeOnly && dir==='apps'?'apps/lumen-rune':dir));
+  for(const dir of sourceDirectories){
+    if (runeOnly && dir==='apps') {
+      await walk(join(root,'apps/lumen-rune'));
+      await walk(join(root,'apps/lumen-tools'));
+    } else await walk(join(root,dir));
+  }
   return hash.digest('hex');
 }

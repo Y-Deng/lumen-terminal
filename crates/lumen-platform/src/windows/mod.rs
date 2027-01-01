@@ -2,7 +2,6 @@ pub(crate) mod conpty_runtime;
 pub(crate) mod handshake;
 mod limits;
 mod pdf;
-pub(crate) mod plugin_watch;
 pub(crate) mod process_job;
 pub(crate) mod shell;
 pub use limits::memory_limit;

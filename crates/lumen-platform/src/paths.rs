@@ -42,13 +42,6 @@ fn unix_state_home(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Result<PathBu
         .ok_or("HOME/XDG_STATE_HOME unavailable; cannot create isolated state".into())
 }
 
-pub fn editor_state() -> Result<PathBuf, String> {
-    if let Some(p) = std::env::var_os("LUMEN_NVIM_STATE").filter(|p| !p.is_empty()) {
-        return Ok(PathBuf::from(p));
-    }
-    Ok(state_home()?.join("nvim-0.6"))
-}
-
 pub fn tool(root: &Path, name: &str) -> PathBuf {
     root.join("bin").join(executable(name))
 }

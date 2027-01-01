@@ -15,7 +15,7 @@ pub fn command(shell: &str, testing: bool) -> Result<CommandBuilder, String> {
             } else {
                 ""
             };
-            c.arg(format!("{prelude}if ($env:LUMEN_HOME) {{ $lumenHook = Join-Path $env:LUMEN_HOME 'integrations/shell/yazi.ps1'; if (Test-Path -LiteralPath $lumenHook -PathType Leaf) {{ . ([ScriptBlock]::Create([IO.File]::ReadAllText($lumenHook))) }}; Remove-Variable lumenHook }}"));
+            c.arg(format!("{prelude}if ($env:LUMEN_HOME) {{ $lumenHook = Join-Path $env:LUMEN_HOME 'integrations/shell/init.ps1'; if (Test-Path -LiteralPath $lumenHook -PathType Leaf) {{ . ([ScriptBlock]::Create([IO.File]::ReadAllText($lumenHook))) }}; Remove-Variable lumenHook }}"));
             c
         }
         "cmd" => CommandBuilder::new("cmd.exe"),

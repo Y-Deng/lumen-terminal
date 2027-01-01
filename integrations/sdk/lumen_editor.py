@@ -131,11 +131,11 @@ def _targets(media: Path, grant: dict) -> list[Target]:
             raise RuntimeError("Too many candidate panes. Launch from Neovim")
         if not _PANE.fullmatch(folder.name) or not _plain(folder, stat.S_ISDIR):
             continue
-        d = _read(folder / "nvim-editor.json")
+        d = _read(folder / "editor.json") or _read(folder / "nvim-editor.json")
         if not d or d.get("v") != 1 or d.get("scope") != grant["scope"]:
             continue
         key = d.get("id")
-        if not (isinstance(key, str) and _NONCE.fullmatch(key) and d.get("inbox") == "nvim-editor-" + key
+        if not (isinstance(key, str) and _NONCE.fullmatch(key) and d.get("inbox") in ("editor-" + key, "nvim-editor-" + key)
                 and isinstance(d.get("project"), str) and (project is None or d["project"] == project)):
             continue
         inbox = folder / d["inbox"]
@@ -245,7 +245,7 @@ class _Editor:
         if not _NONCE.fullmatch(ticket):
             raise ValueError("Invalid editor return ticket")
         media, _ = _session("editor.open")
-        notice = media / "lcode-return.json"  # protocol v1, shared with the original client
+        notice = media / "return.json"
         if (_read(notice) or {}).get("ticket") != ticket:
             return False
         notice.unlink(missing_ok=True)
@@ -290,8 +290,8 @@ class _Draft:
                 raise LookupError("Origin editor closed")
             self.project = origin[0].root
             self.origin = origin[0].id
-        self.inbox = self.media / f"lcode-editor-{self.id}"
-        self.descriptor = self.media / "lcode-editor.json"
+        self.inbox = self.media / f"draft-{self.id}"
+        self.descriptor = self.media / "draft.json"
         self.next_update = 0.0
 
     def _announce(self):

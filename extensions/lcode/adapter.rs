@@ -75,8 +75,10 @@ fn run_owned(cmd: &mut Command) -> Result<i32, String> {
     }
 }
 fn run() -> Result<i32, String> {
-    if std::env::var("TERM_PROGRAM").as_deref() != Ok("LumenIced")
-        || std::env::var_os("LUMEN_MEDIA_DIR").is_none()
+    if !matches!(
+        std::env::var("TERM_PROGRAM").as_deref(),
+        Ok(lumen_protocol::TERMINAL_NAME | lumen_protocol::compat::LEGACY_TERMINAL)
+    ) || std::env::var_os("LUMEN_MEDIA_DIR").is_none()
     {
         return Err("Run lcode inside a Lumen terminal pane".into());
     }
@@ -90,6 +92,8 @@ fn run() -> Result<i32, String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     // The presentation fork discovers the normal OpenCode service and shares
     // its data. Only an explicit --standalone requests a separate backend.
+    // The pinned upstream adapter still negotiates the previous terminal identity.
+    cmd.env("TERM_PROGRAM", lumen_protocol::compat::LEGACY_TERMINAL);
     cmd.args(args);
     marker(true);
     #[cfg(windows)]

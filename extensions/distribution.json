@@ -1,0 +1,6 @@
+{
+  "reserved": ["lumen", "lumen-plugin", "lumen-media", "lumen-preview", "lumen-rich", "nvim", "opencode", "powershell", "pwsh", "cmd"],
+  "aliases": ["yazi", "lcode"],
+  "windows": ["yazi/plugin.json", "lcode/plugin.json"],
+  "unix": ["yazi/plugin.unix.json"]
+}
