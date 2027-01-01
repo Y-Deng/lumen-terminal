@@ -1,3 +1,20 @@
+# Rune alpha.20 · 交接
+
+长期工作区为 outputs/lumen-terminal，交付分支为 feature/rune-alpha20，基线为 c4752fc。主工作区仍在 feature/pi-client。原有 README.md、apps/lumen-rune/build.ps1、package.json、platforms/windows/package.mjs 的修改与未跟踪 tools/cache.mjs、tools/cache.test.mjs 均独立保留。不要把这些文件暂存到本分支。历史记录中提到的未推送状态仅适用当时。
+
+1. 先核对 git status -sb、git worktree list 和 git log -3 feature/rune-alpha20 --oneline。主工作区有改动时从该分支新建临时工作树。Windows 从工作树根目录通过本地 Lumen-Build.ps1 运行构建命令，顺序使用共享缓存。
+2. 共享代码用 Rust 1.91.1，Rune 用 1.99.1。默认走 apps/lumen-rune/prepare.mjs。隔离工作树可以同时设置 LUMEN_RUNE_CHECKOUT 指向固定提交、LUMEN_RUNE_SHARED_INPUT 指向主工作区 runtime 下匹配的补丁源码，构建入口会生成工作树自己的清单。不得编辑生成的框架目录。其余命令见 [验收记录](EVIDENCE.md#e20-1)。
+3. 在独立安装和独立 LUMEN_PLUGIN_STATE 下按 [SDK 指南](integrations/sdk/README.md) 运行 labboard。GUI 是有限的数据协议，只有可信进程能执行 Python。切勿把已有进程插件当成不可信代码的隔离环境。
+4. 后续优先给 Windows CI 增加 SDK 负面回归和图形桌面测试，补齐窗口缩放、中文输入和大表格性能数据，再评估 Windows 受限进程和跨平台权限实现。默认拒绝未定义动作。保持旧式客户端接口直到有独立迁移验收。
+
+## 可直接使用的启动提示词
+
+> 从 Y-Deng/lumen-terminal 的 feature/rune-alpha20 开始，先核对仓库、工作树、远端 PR 与 EVIDENCE.md 中最新验收。保护未提交修改、个人配置和所有旧版。阅读 crates/lumen-plugin-host/src/gui.rs、apps/lumen-rune/src/ui/guest.rs 与 integrations/sdk/README.md。在独立状态下重跑 tests/plugin-editor 的 Windows 验收，比较核心与完整安装的 SHA-256。先补权限及开发者工作流的回归覆盖，再提出系统进程隔离的方案。不得将进程权限过滤表述为系统沙箱。Pi、Lcode 保持兼容，未经授权不合并、不发布。
+
+---
+
+以下为历史记录。
+
 # Rune alpha.19 · 交接
 
 - 工作区 `outputs/lumen-terminal` 的原分支为 `feature/pi-client`。本次从 `de56cf6` 创建 `refactor/plugin-host-alpha19`，程序提交 `e3bee06`。原分支开始时存在与构建缓存有关的 4 个已跟踪改动和 2 个未跟踪文件（README.md、apps/lumen-rune/build.ps1、package.json、platforms/windows/package.mjs、tools/cache.mjs、tools/cache.test.mjs）。这些改动没有纳入本轮提交。切勿覆盖、自动暂存或清理。

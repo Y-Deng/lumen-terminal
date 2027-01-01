@@ -1,3 +1,58 @@
+# Rune alpha.20 · Windows x64 · 2027-01-01
+
+本轮证据目录 W 相对长期工作区是 `../../work/gui20`，只保存在本机。命令摘要略去本地的 Lumen-Build.ps1 启动器，所有安装、插件状态、测试与卸载均指向专用目录。以下通过的命令退出码为 0，负向用例单独标注。
+
+## E20-1
+
+基于 c4752fc，在 feature/rune-alpha20 构建程序提交 `ef7b55d83c84ca88f093e3c7e0745b8e9b91f24a`，树 `071f24dbec736998f4a97989a4987b4f82e428ca`。Windows 10.0.26300，PowerShell 7.7.0，Python 3.12.13，Rune 521264d，使用已校验的 LUMEN_RUNE_CHECKOUT、LUMEN_RUNE_SHARED_INPUT 与共享 target。测试和开发配置关闭调试信息，CARGO_NET_OFFLINE=true。
+
+| 范围 | 命令 | 本地证据 |
+|---|---|---|
+| 工作区 | `cargo +1.91.1 test --offline --locked --workspace` | shared-final.log，148 通过，4 忽略，含两个计时基准、Poppler 夹具和下文单跑的真实 Yazi |
+| 代码质量 | `cargo +1.91.1 clippy --workspace --all-targets --locked --offline -- -D warnings`、`cargo +1.91.1 fmt --all --check`、`cargo +1.99.1 fmt --manifest-path runtime/rune-build/Cargo.toml --check` | lint4.log、fmt4.log、fmtrune.log |
+| 依赖和组件 | `node tools/check-architecture.mjs --rune`、`node --test tools/opencode/patches.test.mjs platforms/windows/components.test.mjs` | arch.log、node.log，架构检查及 5 项 Node 测试通过 |
+| Rune 发布构建 | `pwsh -NoProfile -File apps/lumen-rune/build.ps1 -Offline` | release.log，Rust 1.99.1，49 通过、1 忽略。上游存在弃用及未使用导入警告 |
+| 安装器 | `npm run setup:windows -- --offline --cache ABSOLUTE_CACHE --output OUT` | setup.log，重复执行的发布测试不叠加计数 |
+
+初期 GUI 探针超时或卡在静态帧（firstgui.log、gui3/failure.txt、gui4/frame.txt）。改为让探针只在自身可见的测试窗口上触发尺寸变化，等待有效截图。gui5 的状态断言通过，但人工检查发现图像没有显示，改成直接绘制解码像素并复查 gui6 和最终安装版。lint3.log 的 Clippy 检查曾因测试模块后出现新函数返回 101，调整顺序后重跑通过。
+
+## E20-2
+
+Inno Setup 6.4.3 两次使用 `/ISOLATED=1 /NOICONS /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 和单独的 /DIR，分别指定 core 和 core,nvim,yazi,lcode。固定组件含 Neovim。两次安装返回 0，见 core-install.log、full-install.log。清单 sourceDirty=false，程序和 SDK 归属 E20-1 的源码提交。之后 5e97fd2 追加验收脚本，不改动安装内容。
+
+- `python platforms/windows/plugin-sdk.py FULL OUT` 打包，sdk-archive.log。解压后 621 项，含 sdk.json，本机检查器、SDK、文档和依赖许可文件按索引核对。Windows x64 下用 Python 隔离模式执行 SDK，测试工程在源码树和安装目录之外。插件源码目录中额外放入 unused.py，输出只有 plugin.json 和 view.gui.json。
+- `pwsh -NoProfile -File tests/plugin-editor/gui.ps1 -Runtime FULL -Python PYTHON -Sdk SDK -Results NEW_DIR`，第二次加 `-ProcessView`。纯 GUI 运行时启用 LUMEN_GUI_ONLY=1，另一组为可信 Python 插件调用 display.gui。分别从真实 PowerShell 运行 `lumen plugin run labboard`，控件通过应用内键盘探针测试。两组 gui.json 内容相同，主图、公式和表格可见，Muon 将 4 条记录筛到 1 条，Tab 切到第 2 页并清空筛选，Esc 返回同一个窗格 1。插件退出码 0，移除成功。记录在 gui-standalone、gui-process，各自包含 panel.png、filter.png、page.png。两张 filter.png 的 SHA-256 同为 `dd49d3b90dde802c51cd11c3cd0ca2b56887112edea6b9beddb8a11946669d97`，没有断言不同窗口尺寸的截图全部相同。
+- `python tests/plugin-editor/sdk_lifecycle.py CORE SDK NEW_DIR`，gui-lifecycle.log、gui-lifecycle/checks.json。20 项通过，7 项预期返回 1。SDK 与安装版分别拒绝 editor.write 越权和 execute 动作。拒绝 GUI 更新为 Python，旧版仍可回退。禁用、卸载后均不能启动。
+- 两次执行 `pwsh -NoProfile -File platforms/windows/test-plugins.ps1 -Runtime RUNTIME -Results NEW_DIR -Python PYTHON`，核心安装加 `-CoreOnly`。撤销 display 后进程不再获得该授权，拒绝未声明的 editor.write，恢复 display 生效。GUI-only 拒绝进程插件。并发运行保护、退出码 23、授权清理、数据保留、升级、失败升级、回滚和卸载如预期。见 lifecycle-core.log、lifecycle-full.log。两个 freeze 目录共 14 份快照，每份含 15 个宿主文件。所有快照 SHA-256 同为 `ec804b8427fe0d7c5f65507385534ca5b78f29675be74a12994493e9b252babd`。
+
+## E20-3
+
+本机真实 Rune 通过 RTX 5060 Ti / DX12 运行。使用专门的临时测试环境与回环服务，不使用个人模型账户。
+
+- `python tests/plugin-editor/test_bridge.py`，LUMEN_TEST_NVIM 指向核心安装。editor.log 中 8 项通过，100 次选区请求 P50/P95/P99 为 29.91/53.19/68.12 ms，仅为本机本次样本。
+- `pwsh -NoProfile -File tests/plugin-editor/windows.ps1 -Runtime FULL -Python PYTHON -Results NEW_DIR`。首次在 VISUAL 状态等待 GPU 截图超时，见 science/failure.txt、science.log，退出 1。调整测试脚本使两类探针都能触发自身窗口重绘，未修改已装程序。复测 science2.log、science2/verified.json 通过。选中 2, 4, 6, 8，统计浮窗返回均值 5，寄存器写回，文件未改，回到原窗格，媒体与 Shell 已释放。
+- `node apps/lumen-rune/typeset-smoke.mjs CORE NEW_DIR --editor-only`，preview.log。Markdown 5，TeX 8，编辑公式时 7，离开恢复 8，分屏及换行均为 16。
+- `node apps/lumen-rune/typeset-smoke.mjs FULL NEW_DIR --interactions-tabs`，lcode.log 与 lcode/interactions.json。Lcode 跳至 report.md 第 3 行第 5 列，保留未保存缓冲区，返回前后回复定位一致，追加选区和路径测试通过。
+- LUMEN_TEST_RUNTIME 指向完整安装，`cargo +1.91.1 test --offline --locked -p lumen-launchers --test yazi_shell -- --ignored --nocapture`，yazi.log。ConPTY 下实际执行 Yazi，q 和 Q 在含中文的路径中均符合预期。
+- 从完整安装目录注册示例 Pi，第一次 `lumen plugin run pi --setup` 因默认离线 npm 缓存缺 yaml 包失败（setup-pi.log，退出 1）。使用已有 Pi 项目依赖缓存后成功（setup-pi2.log，1.12.0）。停止测试状态下的 Lcode 后用 `node apps/lumen-rune/typeset-smoke.mjs FULL NEW_DIR --pi` 验证，pi.log 与 pi/interactions.json 记录跳转至同一位置、保留未保存内容和回复位置。设置 LUMEN_PLUGIN_DATA 后 `python tests/pi/test_pi.py` 7 项通过，含本地 RPC。随后恢复该状态下的 Lcode 并移除 Pi，见 unregister-pi.log。
+
+## E20-4
+
+本机长期工作区的上一级 outputs 中保留以下交付物。二进制仅在本地，两个包都有同名 .sha256 文件。再次核对原有 alpha.16 至 alpha.19 安装器与各自校验文件，四份都一致，见 W/original-installer.sha256。
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| Lumen-Setup-0.1.0-alpha.20-windows-x64.exe | 183100415 | `4fb0c7c4af5c9eb2cb152b9f9859124433ef81ab9912250d43c3d842114bd06e` |
+| Lumen-Plugin-SDK-0.1.0-alpha.20-windows-x64.zip | 1723442 | `6d55018e400fab52269fabb11f5e916ef0f3e1028ceb28a40467c2798a35bb1e` |
+
+独立测试生成的两文件示例目录移至 outputs/Lumen-Labboard-alpha.20。在 Lumen 中通过 `lumen plugin install ABSOLUTE_PATH` 安装，通过 `lumen plugin run labboard` 打开。测试没有向个人安装注册插件。
+
+所有 GUI 回归之后逐个重算安装文件 SHA-256。核心安装 7913 个文件一致，缺少的 716 项恰为 components.json 中未选择的 Yazi、Lcode 项。完整安装 8629 项全部一致，见 core-verified.json、full-verified.json。仅针对这两次隔离安装调用卸载器，均返回 0，安装路径已消失，见 full-remove.log、core-remove.log。独立 SDK 解压副本按 ZIP 逐项核对后回收，保留 sdk-verified.json。未动个人安装和旧包。
+
+---
+
+以下为历史记录。
+
 # Rune alpha.19 · Windows x64 验证记录 · 2027-01-01
 
 本轮本地证据目录记作 `W`，相对长期工作区为 `../../work/host19`。安装程序在 `../Lumen-Setup-0.1.0-alpha.19-windows-x64.exe`，另有同名 `.exe.sha256`。日志、发行资产和临时路径不进入 Git。命令从本分支仓库根执行，RUNTIME、PYTHON、OUT 分别代指隔离安装根、Python 解释器和不存在的结果目录。复测请使用新的输出路径及独立 LUMEN_PLUGIN_STATE。
