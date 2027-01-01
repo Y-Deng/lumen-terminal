@@ -1,0 +1,74 @@
+{
+  "version": "0.1.0-alpha.16",
+  "sha256": "EBD7929EE170DC6CAB4841C462002213DF44A6BDAF6F0DE05677C0F4ACA1F608",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "visibleInput": {
+    "n": 122,
+    "p50us": 32188,
+    "p95us": 36512,
+    "p99us": 40239,
+    "maxUs": 40712
+  },
+  "visibleScroll": {
+    "n": 122,
+    "p50us": 32520,
+    "p95us": 36697,
+    "p99us": 81734,
+    "maxUs": 129779
+  },
+  "burst": {
+    "count": 96,
+    "reports": 96,
+    "rows": 288
+  },
+  "rich": {
+    "firstMixedFromCommandUs": 664731,
+    "farJumpToMixedUs": 97703,
+    "down": 204,
+    "up": 168,
+    "visibleChanges": 150,
+    "visibleGaps": {
+      "n": 151,
+      "p50us": 16872,
+      "p95us": 33065,
+      "p99us": 49375,
+      "maxUs": 108782
+    },
+    "gapsOver25ms": 17,
+    "reversalGaps": {
+      "n": 11,
+      "p50us": 17187,
+      "p95us": 32720,
+      "p99us": 32720,
+      "maxUs": 32720
+    },
+    "vectors": 9,
+    "pictures": 2,
+    "farLine": 1803,
+    "farVectors": 10,
+    "farPictures": 2,
+    "liveWorkers": 0,
+    "sendingLag": {
+      "n": 288,
+      "p50us": 5725,
+      "p95us": 12537,
+      "p99us": 13380,
+      "maxUs": 13630
+    }
+  },
+  "floatShow": {
+    "n": 18,
+    "p50us": 25707,
+    "p95us": 40742,
+    "p99us": 40742,
+    "maxUs": 40742
+  },
+  "floatHide": {
+    "n": 18,
+    "p50us": 24964,
+    "p95us": 40189,
+    "p99us": 40189,
+    "maxUs": 40189
+  },
+  "sampling": "PrintWindow client readback including capture overhead"
+}

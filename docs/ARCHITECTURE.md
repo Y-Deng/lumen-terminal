@@ -1,5 +1,9 @@
 # Lumen Rune and the shared terminal
 
+See [the alpha.17 architecture and audit](../ARCHITECTURE.md) for the plugin host,
+current packaging boundaries and migration from alpha.16. This page describes
+the underlying workspaces and historical porting checks.
+
 Rune is the only maintained frontend. Root npm scripts prepare the pinned Rune
 source and use the independent Rust 1.99.1 workspace in `apps/lumen-rune`.
 The root Rust 1.91.1 workspace contains only shared crates. `npm run check` verifies

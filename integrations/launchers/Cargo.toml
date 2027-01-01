@@ -1,0 +1,26 @@
+[package]
+name = "lumen-launchers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Standalone adapters built separately from the host"
+
+[dependencies]
+lumen-platform.workspace = true
+lumen-protocol.workspace = true
+image.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[[bin]]
+name = "lumen-nvim"
+path = "nvim.rs"
+
+[[bin]]
+name = "lumen-yazi"
+path = "../../extensions/yazi/adapter.rs"
+
+[[bin]]
+name = "lumen-opencode"
+path = "../../extensions/lcode/adapter.rs"

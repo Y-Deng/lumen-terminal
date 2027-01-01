@@ -49,7 +49,7 @@ def build(triple):
             ["cargo", *cargo, "metadata", "--format-version", "1", "--locked",
              "--filter-platform", triple], cwd=ROOT))
 
-    run("cargo", "build", "--release", "--locked", "-p", "lumen-media", "-p", "lumen-platform")
+    run("cargo", "build", "--release", "--locked", "-p", "lumen-media", "-p", "lumen-tools", "-p", "lumen-launchers")
     shared = metadata()
     tools = Path(shared["target_directory"]) / "release"
     run("node", "apps/lumen-rune/prepare.mjs")
@@ -101,8 +101,17 @@ def main():
         (runtime / "bin").mkdir()
         programs = [(gui / binary, contents / "MacOS" / binary)]
         for name, alias in [("lumen-media", "lumen-media"), ("lumen", "lumen"),
-                            ("lumen-rich", "lumen-rich"), ("lumen-nvim", "nvim"), ("lumen-yazi", "yazi")]:
+                            ("lumen-rich", "lumen-rich"), ("lumen-nvim", "nvim"), ("lumen-plugin", "yazi"),
+                            ("lumen-plugin", "lumen-plugin")]:
             programs.append((tools / name, runtime / "bin" / alias))
+        yazi = runtime / "extensions/yazi"
+        (yazi / "bin").mkdir(parents=True)
+        (yazi / "integrations").mkdir()
+        (runtime / "yazi").rename(yazi / "yazi")
+        (runtime / "integrations/yazi").rename(yazi / "integrations/yazi")
+        shutil.copy2(ROOT / "extensions/yazi/plugin.unix.json", yazi / "plugin.json")
+        shutil.copytree(ROOT / "integrations/sdk", runtime / "sdk", ignore=shutil.ignore_patterns("__pycache__"))
+        programs.append((tools / "lumen-yazi", yazi / "bin/adapter"))
         programs.append((gui / "lumen-preview", runtime / "bin/lumen-preview"))
         for source, target in programs:
             shutil.copy2(source, target)
@@ -111,7 +120,7 @@ def main():
             run("codesign", "--force", "--sign", "-", target)
         run("lipo", "-verify_arch", arch, runtime / "nvim/bin/nvim")
         for name in ["yazi", "ya"]:
-            run("lipo", "-verify_arch", arch, runtime / "yazi" / name)
+            run("lipo", "-verify_arch", arch, yazi / "yazi" / name)
         cargo_notices(runtime, shared)
         rune_notices(runtime, app_meta)
         run("sips", "-s", "format", "icns", ROOT / "assets/icons/lumen.png", "--out", resources / "Lumen.icns")

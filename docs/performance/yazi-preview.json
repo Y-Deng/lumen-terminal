@@ -1,0 +1,58 @@
+{
+  "sha256": "EAA67A998E62A0A75BA3B8F28249B80D5BC27848CF2578A69A45C38471878F0D",
+  "directory": true,
+  "systemOnly": true,
+  "privatePdf": true,
+  "events": [
+    {
+      "marker": "png",
+      "magenta": 35,
+      "green": 0
+    },
+    {
+      "marker": "clear",
+      "magenta": 0,
+      "green": 0
+    },
+    {
+      "marker": "pdf",
+      "magenta": 0,
+      "green": 49
+    },
+    {
+      "marker": "clear",
+      "magenta": 0,
+      "green": 0
+    },
+    {
+      "marker": "pdf",
+      "magenta": 0,
+      "green": 49
+    },
+    {
+      "marker": "clear",
+      "magenta": 0,
+      "green": 0
+    },
+    {
+      "marker": "png",
+      "magenta": 35,
+      "green": 0
+    },
+    {
+      "marker": "clear",
+      "magenta": 0,
+      "green": 0
+    },
+    {
+      "marker": "png",
+      "magenta": 35,
+      "green": 0
+    },
+    {
+      "marker": "clear",
+      "magenta": 0,
+      "green": 0
+    }
+  ]
+}

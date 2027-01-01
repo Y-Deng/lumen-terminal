@@ -1,0 +1,22 @@
+{
+  "id": "lcode",
+  "name": "Lcode",
+  "version": "2.4.3",
+  "api": 1,
+  "min_host": "0.1.0-alpha.17",
+  "platforms": [
+    "windows"
+  ],
+  "command": "lcode",
+  "entry": "bin/adapter.exe",
+  "resources": ["opencode/opencode.exe"],
+  "permissions": [
+    "process",
+    "display",
+    "workspace.read",
+    "editor.open",
+    "editor.selection",
+    "network"
+  ],
+  "pane": "current"
+}

@@ -15,8 +15,10 @@ pub struct Display {
 impl Display {
     pub fn current() -> Result<Self, String> {
         use std::io::IsTerminal;
-        if std::env::var("TERM_PROGRAM").as_deref() != Ok("LumenIced")
-            || !std::io::stdout().is_terminal()
+        if !matches!(
+            std::env::var("TERM_PROGRAM").as_deref(),
+            Ok(lumen_protocol::TERMINAL_NAME | lumen_protocol::compat::LEGACY_TERMINAL)
+        ) || !std::io::stdout().is_terminal()
         {
             return Err("Open a Lumen pane and write directly to its terminal".into());
         }

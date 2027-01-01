@@ -1,6 +1,10 @@
 -- LumenIced isolated LazyVim entry, before the supplied init.lua.
 assert(vim.env.TERM_PROGRAM == "LumenIced", "Use the bundled Lumen launcher")
 assert(vim.env.LUMEN_NVIM_PROFILE and vim.env.LUMEN_NVIM_PLUGINS, "Missing isolated runtime")
+-- Consume this pane's navigation capability before the user profile launches
+-- language servers, build tools or other children.
+local navigation = vim.env.LUMEN_NAV_TOKEN
+vim.env.LUMEN_NAV_TOKEN = nil
 vim.opt.runtimepath = { vim.env.LUMEN_NVIM_PROFILE, vim.env.VIMRUNTIME }
 vim.opt.packpath = { vim.env.VIMRUNTIME }
 vim.o.exrc = false
@@ -59,5 +63,6 @@ lumen.configure_syntax()
 lumen.install_image_reader()
 vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = function()
   lumen.setup()
-  dofile(vim.fs.joinpath(vim.fs.dirname(vim.env.LUMEN_NVIM_PLUGIN), "lcode.lua")).setup()
+  dofile(vim.fs.joinpath(vim.fs.dirname(vim.env.LUMEN_NVIM_PLUGIN), "editor.lua")).setup(navigation)
+  navigation = nil
 end })

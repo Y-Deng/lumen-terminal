@@ -1,0 +1,24 @@
+[package]
+name = "lumen-tools"
+version = "0.1.0-alpha.20"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Release policy and command line entry points"
+
+[dependencies]
+lumen-plugin-host.workspace = true
+lumen-media = { workspace = true, optional = true }
+
+[features]
+default = ["media-cli"]
+media-cli = ["dep:lumen-media"]
+
+[[bin]]
+name = "lumen"
+path = "src/bin/lumen.rs"
+required-features = ["media-cli"]
+
+[build-dependencies]
+serde_json.workspace = true
+sha2 = "0.10"

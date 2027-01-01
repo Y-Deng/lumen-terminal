@@ -35,7 +35,6 @@ fn wait_output(session: &Session, needle: &str) {
 fn q_changes_parent_shell_directory_and_uppercase_q_keeps_it() {
     let runtime =
         std::path::PathBuf::from(std::env::var_os("LUMEN_TEST_RUNTIME").expect("runtime"));
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integrations/shell/yazi.ps1");
     for key in [b'q', b'Q'] {
         let temp = tempfile::tempdir().unwrap();
         let base = temp.path();
@@ -51,11 +50,10 @@ fn q_changes_parent_shell_directory_and_uppercase_q_keeps_it() {
         let result = base.join("result.json");
         let session = Session::spawn(&runtime, "powershell", base, 140, 36, true).unwrap();
         wait_output(&session, "PS ");
-        // Inject only our owned function text: the restricted test account cannot
-        // read execution-policy registry keys. Never load the user's profile.
+        // Exercise only the installed shell hook. No profile or test injection.
         session.write(format!(
-            "$ErrorActionPreference='Stop'; . ([ScriptBlock]::Create([IO.File]::ReadAllText({}))); yazi {}; [IO.File]::WriteAllText({}, (@{{cwd=(Get-Location).Path;code=$LASTEXITCODE;kind=(Get-Command yazi).CommandType.ToString()}} | ConvertTo-Json))\r",
-            quote(&script), quote(&browse), quote(&result)
+            "$ErrorActionPreference='Stop'; yazi {}; [IO.File]::WriteAllText({}, (@{{cwd=(Get-Location).Path;code=$LASTEXITCODE;kind=(Get-Command yazi).CommandType.ToString()}} | ConvertTo-Json))\r",
+            quote(&browse), quote(&result)
         ).into_bytes()).unwrap();
         wait_output(&session, "READY_INSIDE.txt");
         session.write(b"l".to_vec()).unwrap();

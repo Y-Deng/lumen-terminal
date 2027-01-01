@@ -12,6 +12,7 @@ const HELP: &str = r#"Lumen · 窗格内预览
   lumen table [FILE]               CSV 或 TSV
   lumen plot [FILE]                单列 y 或两列 x,y，支持表头
   lumen diff [FILE]                彩色统一差异
+  lumen plugin help                  插件管理与启动
   lumen demo                       查看示例
 
 省略文件名或传入 - 可读取 UTF-8 管道文本。Ctrl+Shift+O 选择、放大、复制或导出。"#;

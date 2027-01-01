@@ -1,5 +1,7 @@
 //! Compact native shell. UI elements have stable keys so a tab exit cannot
 //! retarget an outstanding press to the next shell.
+pub(crate) mod guest;
+mod plugins;
 use super::*;
 use crate::{preferences::COLORS, surface::BG};
 use lumen_core::layout::Rect;
@@ -165,7 +167,11 @@ fn header(s: &State, w: f32) -> El {
             .items_center()
             .fill(c(if selected { 0x242d36 } else { BASE }))
             .child(glyph(&TERM, ink))
-            .child(label(SHELL_LABEL, if selected { TXT } else { MID }, 12.5))
+            .child(label(
+                s.tabs[i].ws.name.chars().take(10).collect::<String>(),
+                if selected { TXT } else { MID },
+                12.5,
+            ))
             .child(spacer())
             .child(label(format!("{:02}", i + 1), ink, 11.));
         bar = bar.child(interactive(tab).on_press(move |s: &mut State| {
@@ -212,6 +218,9 @@ fn header(s: &State, w: f32) -> El {
 }
 fn pane(s: &State, p: &mut Terminal, r: Rect, focus: bool, border: bool) -> El {
     let id = p.id;
+    if let Some(g) = &p.guest {
+        return guest::pane(s, id, g, r, focus);
+    }
     let mut shell = el()
         .key(format!("term-{id}"))
         .transition(rune::Transition::none())
@@ -317,7 +326,7 @@ fn status(s: &State, t: &Tab, p: &Terminal, w: f32) -> El {
     } else if s.editor_returns.contains_key(&p.id) {
         f = f
             .child(divider())
-            .child(label("Space c o r  返回 Lcode", MID, 11.));
+            .child(label("Space c o r  返回来源", MID, 11.));
     } else if p.core.presentation.capture_keys && w > 650. {
         f = f
             .child(divider())
@@ -928,7 +937,13 @@ fn display(s: &State) -> El {
 fn settings(s: &State, w: f32, h: f32) -> El {
     let a = accent(s);
     let width = (w - 32.).min(548.);
-    let height = (h - 32.).min(if s.panel.modal() { 198. } else { 544. });
+    let height = (h - 32.).min(if s.panel.modal() {
+        198.
+    } else if s.panel == Panel::Plugins {
+        792.
+    } else {
+        544.
+    });
     let mut card = col()
         .key("panel")
         .absolute(((w - width) * 0.5).floor(), ((h - height) * 0.45).floor())
@@ -1063,6 +1078,7 @@ fn settings(s: &State, w: f32, h: f32) -> El {
     for (name, mode) in [
         ("外观与交互", Panel::Display),
         ("窗口与布局", Panel::Layout),
+        ("插件", Panel::Plugins),
     ] {
         let active = s.panel == mode;
         nav = nav.child(
@@ -1078,7 +1094,9 @@ fn settings(s: &State, w: f32, h: f32) -> El {
             .on_press(move |s: &mut State| s.open(mode)),
         );
     }
-    let content = if s.panel == Panel::Display {
+    let content = if s.panel == Panel::Plugins {
+        plugins::content(s)
+    } else if s.panel == Panel::Display {
         display(s)
     } else {
         col()
@@ -1139,13 +1157,18 @@ fn settings(s: &State, w: f32, h: f32) -> El {
                 }
             }))
     };
-    let note = s.prefs.error.as_deref().or(s.note.as_deref()).unwrap_or(
-        if s.prefs.initial_latency != s.prefs.display.low_latency {
-            "重启后应用显示模式"
-        } else {
-            "自动保存   ·   Esc 返回"
-        },
-    );
+    let note =
+        s.prefs
+            .error
+            .as_deref()
+            .or(s.note.as_deref())
+            .unwrap_or(if s.panel == Panel::Plugins {
+                "插件管理   ·   Esc 返回"
+            } else if s.prefs.initial_latency != s.prefs.display.low_latency {
+                "重启后应用显示模式"
+            } else {
+                "自动保存   ·   Esc 返回"
+            });
     let mut bottom = row()
         .h(60.)
         .w_full()
@@ -1175,7 +1198,9 @@ fn settings(s: &State, w: f32, h: f32) -> El {
         .child(line())
         .child(
             col()
-                .key(if s.panel == Panel::Layout {
+                .key(if s.panel == Panel::Plugins {
+                    "plugins"
+                } else if s.panel == Panel::Layout {
                     "layout"
                 } else {
                     "display"

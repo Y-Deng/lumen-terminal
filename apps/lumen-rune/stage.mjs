@@ -6,8 +6,10 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { inputsFingerprint } from '../../tools/opencode/inputs.mjs';
 
+import {input,manifest} from './manifest.mjs';
 const app = dirname(fileURLToPath(import.meta.url));
-const rune = resolve(app, '../../runtime/lumen-rune-src-521264d');
+const localRune = resolve(app, '../../runtime/lumen-rune-src-521264d');
+const rune = process.env.LUMEN_RUNE_CHECKOUT ? resolve(process.env.LUMEN_RUNE_CHECKOUT) : localRune;
 const sha = data => createHash('sha256').update(data).digest('hex');
 import {root,sourceRevision} from '../../tools/integrity.mjs';
 import {catalog,aliases} from '../../platforms/windows/components.mjs';
@@ -23,7 +25,7 @@ const actual=execFileSync('pwsh.exe',['-NoProfile','-Command',readVersion],
   {env:{...process.env,LUMEN_APP_BINARY:exe},windowsHide:true,encoding:'utf8'}).trim();
 assert.equal(actual,version,'Rebuild the native binaries before packaging');
 const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, encoding:'utf8', windowsHide:true, maxBuffer:32*1024*1024});
-const win=join(rune+'-input','crates/rune-window/src/win32');
+const win=join(input,'crates/rune-window/src/win32');
 const pointer=join(win,'pointer.rs');
 const imeBlobs={
   'ime/mod.rs':'d3abc2aea4014440bcbeee79fe379a12201c3237',
@@ -32,10 +34,10 @@ const imeBlobs={
   'lumen_ime.rs':run('git',['hash-object','--',join(app,'src/win32_ime.rs')],app).trim(),
 };
 for(const [file,id] of Object.entries(imeBlobs)){
-  if(run('git',['hash-object','--',join(win,file)],app).trim()!==id)
+  if(run('git',['hash-object','--',join(win,file)],input).trim()!==id)
     throw Error('Unexpected input source '+file);
 }
-const wheelBlob=run('git',['hash-object','--',pointer],app).trim();
+const wheelBlob=run('git',['hash-object','--',pointer],input).trim();
 if(wheelBlob!=='8b99560ac4783ce9d81909b6cb0fa4b903fcdf98') throw Error('Missing or unexpected patched Rune source');
 const revision = run('git', ['rev-parse','HEAD'], rune).trim();
 if (revision !== '521264d37095fc50112d955e08dfcfebd3f56433') throw Error('Unexpected Rune revision');
@@ -52,7 +54,7 @@ const overlay=await json(join(parts,'overlay.json'));
 assert.equal(overlay.overlay,sha(await readFile(join(app,'lcode-vector.ts'))));
 assert.equal(overlay.builder,sha(await readFile(join(app,'build-lcode.mjs'))));
 const meta = JSON.parse(run('cargo',['+1.99.1','metadata','--locked','--offline','--format-version','1',
-  '--filter-platform','x86_64-pc-windows-msvc','--manifest-path',join(app,'Cargo.toml')], app));
+  '--filter-platform','x86_64-pc-windows-msvc','--manifest-path',manifest], app));
 const hashes={},sizes={};
 await mkdir(out);
 async function stage(rel,data,expected) {
@@ -82,22 +84,33 @@ async function tree(folder,prefix) {
   }
 }
 for(const [rel,hash] of Object.entries(dev.files)){
-  await stage(rel.replace(/^mime-ext\.yazi\//,'integrations/yazi/plugins/mime-ext.yazi/'),await readFile(join(runtime,rel)),hash);
+  const file=rel.replace(/^mime-ext\.yazi\//,'integrations/yazi/plugins/mime-ext.yazi/');
+  await stage(/^(yazi|integrations\/yazi)\//.test(file)?'extensions/yazi/'+file:file,await readFile(join(runtime,rel)),hash);
 }
 await record('third-party/windows-runtime.json',dev);
-const sources=run('git',['ls-files','-z','--','integrations/nvim','integrations/yazi','integrations/sdk','integrations/display-metrics.json','examples'],root);
+const sources=run('git',['ls-files','-z','--','integrations/nvim','integrations/yazi','integrations/shell','integrations/sdk','integrations/display-metrics.json','examples'],root);
 for(const rel of sources.split('\0').filter(Boolean)){
-  await stage(rel.replace(/^integrations\/sdk\//,'sdk/'),await readFile(join(root,rel)));
+  const file=rel.startsWith('integrations/yazi/')?'extensions/yazi/'+rel:rel.replace(/^integrations\/sdk\//,'sdk/');
+  await stage(file,await readFile(join(root,rel)));
 }
 await tree(join(parts,'editor/plugins'),'plugins');
 await record('third-party/lazyvim-plugins.json',plugins);
 await stage('nvim-sources.pack',Buffer.concat([Buffer.from(JSON.stringify(offsets)+'\n'),...modules]));
-await stage('opencode/opencode.exe',await readFile(cli),base.executableSha256);
-await tree(join(parts,'notices'),'third-party/opencode');
-await record('third-party/rune-lcode.json',{...base,...overlay});
-await stage('third-party/OpenCode-Lumen.md',await readFile(join(root,'integrations/opencode/NOTICE.md')));
+await stage('extensions/lcode/opencode/opencode.exe',await readFile(cli),base.executableSha256);
+await tree(join(parts,'notices'),'extensions/lcode/third-party/opencode');
+await record('extensions/lcode/third-party/rune-lcode.json',{...base,...overlay});
+await stage('extensions/lcode/third-party/OpenCode-Lumen.md',await readFile(join(root,'integrations/opencode/NOTICE.md')));
 await stage('Lumen-Rune.exe',await readFile(exe));
-for(const [name,binary] of Object.entries({nvim:'lumen-nvim',yazi:'lumen-yazi',lcode:'lumen-opencode','lumen-preview':'lumen-preview'})){
+// Shell aliases are small generic dispatchers. Native adapters and their
+// resources remain self-contained inside replaceable, signed-off packages.
+for(const [id,binary] of Object.entries({yazi:'lumen-yazi',lcode:'lumen-opencode'})){
+  const prefix='extensions/'+id+'/';
+  await stage(prefix+'plugin.json',await readFile(join(root,prefix,'plugin.json')));
+  const adapter=await readFile(join(dirname(exe),binary+'.exe'));
+  await stage(prefix+'bin/adapter.exe',adapter);
+  if(id==='yazi')await stage(prefix+'bin/pdftoppm.exe',adapter);
+}
+for(const [name,binary] of Object.entries({nvim:'lumen-nvim',yazi:'lumen-plugin',lcode:'lumen-plugin','lumen-plugin':'lumen-plugin','lumen-preview':'lumen-preview'})){
   await stage('bin/'+name+'.exe',await readFile(join(dirname(exe),binary+'.exe')));
 }
 const worker='bin/lumen-preview.exe';

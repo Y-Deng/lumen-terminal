@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
+import {manifest} from '../apps/lumen-rune/manifest.mjs';
 import {root} from './integrity.mjs';
 const cargo=(...args)=>execFileSync('cargo',args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:8e6});
 const metadata=JSON.parse(cargo('metadata','--locked','--no-deps','--format-version','1'));
 const allowed={
   'lumen-protocol':[], 'lumen-platform':['lumen-protocol'], 'lumen-media':['lumen-platform','lumen-protocol'],
   'lumen-core':['lumen-media','lumen-protocol'],
+  'lumen-plugin-host':['lumen-platform','lumen-protocol'],
+  'lumen-launchers':['lumen-platform','lumen-protocol'],
+  'lumen-tools':['lumen-plugin-host','lumen-media'],
 };
 assert.equal(metadata.workspace_members.length,Object.keys(allowed).length);
 assert.deepEqual(metadata.packages.filter(p=>metadata.workspace_default_members.includes(p.id))
@@ -25,13 +29,14 @@ for(const [name,script] of Object.entries(workspaceTools.scripts)){
 }
 if(process.argv.includes('--rune')){
   const rune=JSON.parse(cargo('+1.99.1','metadata','--locked','--no-deps','--format-version','1',
-    '--manifest-path','apps/lumen-rune/Cargo.toml'));
+    '--manifest-path',manifest));
   assert.equal(rune.packages.length,1);
   const [app]=rune.packages;
   assert.equal(app.default_run,'lumen-rune');
+  assert.equal(metadata.packages.find(p=>p.name==='lumen-tools').version,workspaceTools.version,'Distribution version drift');
   assert.equal(app.version,workspaceTools.version,'Rune and workspace build identifiers disagree');
   assert.deepEqual(app.dependencies.filter(d=>d.path).map(d=>d.name).sort(),
-    ['lumen-core','lumen-media','lumen-platform','rune','rune-kit']);
+    ['lumen-core','lumen-media','lumen-platform','lumen-plugin-host','lumen-tools','rune','rune-kit']);
   for(const dep of app.dependencies.filter(d=>d.name.startsWith('lumen-'))){
     assert.equal(join(dep.path,'Cargo.toml'),metadata.packages.find(p=>p.name===dep.name).manifest_path);
   }
@@ -59,4 +64,20 @@ async function check(dir){
   }
 }
 await check(join(root,'apps/lumen-rune'));await check(join(root,'crates'));
-console.log('PASS: four shared crates, Rune-only development, GUI-independent core and no archived frontend imports');
+// Look at production code in every module, not just the core facade.
+// Compatibility spellings live in the wire decoder; probes contain fixtures.
+for(const [base,dirs] of [['crates',['lumen-plugin-host','lumen-core','lumen-platform','lumen-media']],['apps',['lumen-rune','lumen-tools']]]){
+  for(const dir of dirs){
+    const path=join(root,base,dir,'src');
+    for(const file of await readdir(path,{recursive:true})){
+      const rel=file.replaceAll('\\','/');
+      if(!rel.endsWith('.rs')||/^(?:probe\/|probe\.rs|macos_probe\.rs|plugins\/tests\.rs)/.test(rel))continue;
+      const src=(await readFile(join(path,file),'utf8')).replace(/^\s*\/\/.*$/gm,'').split(/#\[cfg\(test\)\]\s*mod /)[0];
+      assert.doesNotMatch(src, /"(?:[^"\n]*[\\/])?(?:lcode|yazi|opencode|pi|nvim)(?:[.\/"-])|include_bytes!\(.*extensions\//i, 'Concrete application dependency in '+dir+'/'+file);
+    }
+  }
+}
+const hostTree=cargo('tree','--locked','-p','lumen-plugin-host','-e','normal','--prefix','none');
+assert.doesNotMatch(hostTree,/^(lumen-(?:core|media|launchers|tools)|rune|wgpu|typst) v/m,'Plugin host acquired a UI, renderer or release dependency');
+assert.doesNotMatch(tree,/^lumen-(plugin-host|launchers|tools) v/m,'VT core acquired a plugin dependency');
+console.log('PASS: isolated plugin host, platform, launchers and release policy; GUI-independent core');

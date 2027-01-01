@@ -43,6 +43,12 @@ fn command(root: &Path, state: &Path) -> Result<Command, String> {
         "plugins/mime-ext.yazi/local.lua",
     ] {
         let dest = config.join(name);
+        // Most launches already have a complete private configuration. Skip
+        // the read/write/rename cycle (and its Windows file scans) entirely.
+        // A concurrent first launch is still protected by persist_noclobber.
+        if dest.is_file() {
+            continue;
+        }
         let bytes = if name == "yazi.toml" {
             template
                 .replace(
@@ -88,11 +94,22 @@ fn command(root: &Path, state: &Path) -> Result<Command, String> {
 
 fn run() -> Result<i32, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    if exe.file_name().is_some_and(|name| name == "pdftoppm.exe") {
+        return pdf::run();
+    }
     let root = exe
         .parent()
         .and_then(Path::parent)
         .ok_or("Launcher must be in package/bin")?;
-    let state = match std::env::var_os("LUMEN_YAZI_STATE") {
+    let state = match std::env::var_os("LUMEN_TEST_STATE")
+        .map(|p| {
+            std::path::PathBuf::from(p)
+                .join("yazi-state")
+                .into_os_string()
+        })
+        .or_else(|| std::env::var_os("LUMEN_YAZI_STATE"))
+    {
         Some(p) => p.into(),
         None => lumen_platform::paths::state_home()?.join("yazi"),
     };
@@ -114,6 +131,115 @@ fn main() -> ExitCode {
             eprintln!("Lumen Yazi: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+// Yazi 26.9's built-in PDF previewer launches pdftoppm for one page.
+// Only the plugin-local bin directory fronts PATH. Reuse the bounded WinRT
+// decoder in this disposable process instead of installing system Poppler.
+#[cfg(windows)]
+mod pdf {
+    use std::{
+        ffi::OsString,
+        io::{Read, Write},
+        path::Path,
+    };
+
+    fn page(args: &[OsString]) -> Result<(u32, u8), String> {
+        if args.len() != 10
+            || args[0] != "-f"
+            || args[2] != "-l"
+            || args[1] != args[3]
+            || args[4] != "-singlefile"
+            || args[5] != "-jpeg"
+            || args[6] != "-jpegopt"
+        {
+            return Err("Unsupported Yazi PDF invocation".into());
+        }
+        let page = args[1]
+            .to_str()
+            .and_then(|p| p.parse::<u32>().ok())
+            .filter(|n| *n > 0)
+            .ok_or("Invalid page")?;
+        let quality = args[7]
+            .to_str()
+            .and_then(|s| s.strip_prefix("quality="))
+            .and_then(|p| p.parse::<u8>().ok())
+            .filter(|n| (1..=100).contains(n))
+            .ok_or("Invalid JPEG quality")?;
+        Ok((page, quality))
+    }
+
+    fn render(args: &[OsString]) -> Result<(), String> {
+        let (page, quality) = page(args)?;
+        let cache = std::env::var_os("YAZI_CACHE_HOME").ok_or("Missing Yazi preview cache")?;
+        let source = Path::new(&args[8]);
+        let prefix = Path::new(&args[9]);
+        if !source.is_absolute()
+            || source.to_string_lossy().starts_with(r"\\")
+            || !prefix.is_absolute()
+            || prefix.parent() != Some(Path::new(&cache))
+            || !prefix
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| {
+                    !s.is_empty()
+                        && s.len() <= 128
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                })
+        {
+            return Err("Invalid Yazi PDF path".into());
+        }
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(source).map_err(|e| e.to_string())?;
+        if !file.metadata().is_ok_and(|m| m.is_file()) {
+            return Err("Not a local file".into());
+        }
+        const MAX: u64 = 64 * 1024 * 1024;
+        file.take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > MAX as usize || !bytes.starts_with(b"%PDF-") {
+            return Err("Invalid PDF or larger than 64 MiB".into());
+        }
+        let image = image::DynamicImage::ImageRgba8(lumen_platform::render_pdf(&bytes, page)?.rgba)
+            .into_rgb8();
+        let mut temp = tempfile::NamedTempFile::new_in(cache).map_err(|e| e.to_string())?;
+        {
+            let mut out = std::io::BufWriter::new(&mut temp);
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+                .encode_image(&image)
+                .map_err(|e| e.to_string())?;
+            out.flush().map_err(|e| e.to_string())?;
+        }
+        temp.into_temp_path()
+            .persist_noclobber(prefix.with_extension("jpg"))
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    pub fn run() -> Result<i32, String> {
+        let _limit = lumen_platform::memory_limit()?;
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            std::process::exit(124);
+        });
+        render(&std::env::args_os().skip(1).collect::<Vec<_>>())?;
+        Ok(0)
+    }
+    #[test]
+    fn only_one_well_formed_page_at_a_time() {
+        let mut args = "-f 3 -l 3 -singlefile -jpeg -jpegopt quality=85 page.pdf output"
+            .split(' ')
+            .map(OsString::from)
+            .collect::<Vec<_>>();
+        assert_eq!(page(&args), Ok((3, 85)));
+        for (i, bad) in [(1, "2"), (3, "0"), (5, "-png"), (7, "quality=500")] {
+            let old = std::mem::replace(&mut args[i], bad.into());
+            assert!(page(&args).is_err());
+            args[i] = old;
+        }
+        assert!(page(&args[..7]).is_err());
     }
 }
 
@@ -158,8 +284,11 @@ mod tests {
             .join("config/plugins/mime-ext.yazi/local.lua")
             .is_file());
         std::fs::write(&config, "user edits").unwrap();
+        let restored = state.join("config/init.lua");
+        std::fs::remove_file(&restored).unwrap();
         command(&root, &state).unwrap();
         assert_eq!(std::fs::read_to_string(config).unwrap(), "user edits");
+        assert_eq!(std::fs::read_to_string(restored).unwrap(), "fixture");
         std::fs::remove_file(source.join("plugins/mime-ext.yazi/main.lua")).unwrap();
         let fresh = temp.path().join("must-not-create");
         assert!(command(&root, &fresh).is_err());

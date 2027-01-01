@@ -1,4 +1,4 @@
-//! Private, sequential Neovim preview worker. Read one bounded JSON line per
+//! Private, sequential editor preview worker. Read one bounded JSON line per
 //! request. Dropping the parent's pipe ends the process. No network listener.
 use lumen_media::preview::render_file;
 use lumen_rune::vector;
@@ -30,6 +30,7 @@ fn main() -> Result<(), String> {
                 return Ok(());
             }
             "lumen" => {
+                lumen_plugin_host::activation::cli_if_requested(lumen_tools::POLICY);
                 if components::handle(&path)? {
                     return Ok(());
                 }
@@ -85,7 +86,7 @@ fn worker() -> Result<(), String> {
         let result = if mode == 2 {
             vector::reply(&root, &line)
         } else if mode == 1 {
-            vector::nvim(&root, &line)
+            vector::editor(&root, &line)
         } else {
             serde_json::from_slice::<(PathBuf, u32)>(&line)
                 .map_err(|e| e.to_string())

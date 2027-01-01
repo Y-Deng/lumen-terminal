@@ -91,9 +91,21 @@ pub enum EditorNavigation {
 
 impl EditorNavigation {
     pub fn parse(bytes: &[u8]) -> Option<Self> {
+        Self::decode(bytes, None)
+    }
+    /// Parsing a well-formed event never grants authority to switch panes.
+    pub fn authorized(bytes: &[u8], expected: &str) -> Option<Self> {
+        if expected.is_empty() {
+            return None;
+        }
+        Self::decode(bytes, Some(expected))
+    }
+    fn decode(bytes: &[u8], expected: Option<&str>) -> Option<Self> {
         #[derive(Deserialize)]
         struct Packet {
             control: String,
+            #[serde(rename = "navToken")]
+            token: Option<String>,
             #[serde(flatten)]
             event: EditorNavigation,
         }
@@ -101,7 +113,9 @@ impl EditorNavigation {
             return None;
         }
         let packet: Packet = serde_json::from_slice(bytes).ok()?;
-        if packet.control != "editor-navigation" {
+        if packet.control != "editor-navigation"
+            || expected.is_some_and(|s| packet.token.as_deref() != Some(s))
+        {
             return None;
         }
         if let Self::Jumped { origin, ticket } = &packet.event {
@@ -118,4 +132,53 @@ impl EditorNavigation {
         }
         Some(packet.event)
     }
+}
+
+/// Current identity and editor endpoint names. Old wire spellings are
+/// accepted only by the compatibility decoder.
+pub const TERMINAL_NAME: &str = "Lumen";
+pub const EDITOR_DESCRIPTOR: &str = "editor.json";
+pub const DRAFT_DESCRIPTOR: &str = "draft.json";
+pub const RETURN_RECEIPT: &str = "return.json";
+pub mod compat;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewOwner {
+    #[serde(alias = "nvim")]
+    Editor,
+    Plugin,
+}
+
+/// GUI descriptors never select files or commands. A session ID is the
+/// complete variable part of the name under the terminal's private root.
+pub fn view_session(bytes: &[u8], token: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct Open {
+        control: String,
+        nav_token: String,
+        session: String,
+    }
+    if token.is_empty() || bytes.len() > 256 || !bytes.windows(8).any(|w| w == b"gui-view") {
+        return None;
+    }
+    let m: Open = serde_json::from_slice(bytes).ok()?;
+    (m.control == "gui-view"
+        && m.nav_token == token
+        && m.session.len() == 32
+        && m.session.bytes().all(|b| b.is_ascii_hexdigit()))
+    .then_some(m.session)
+}
+#[test]
+fn reject_foreign_view_or_file_path() {
+    let msg =
+        br#"{"control":"gui-view","navToken":"a","session":"00112233445566778899aabbccddeeff"}"#;
+    assert!(view_session(msg, "a").is_some());
+    assert!(view_session(msg, "b").is_none());
+    assert!(view_session(
+        br#"{"control":"gui-view","navToken":"a","session":"../file"}"#,
+        "a"
+    )
+    .is_none());
 }

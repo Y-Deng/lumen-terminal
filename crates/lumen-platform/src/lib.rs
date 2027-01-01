@@ -54,3 +54,10 @@ pub fn output_dimensions() -> Option<(u16, u16)> {
             .then_some((size.ws_col, size.ws_row))
     }
 }
+
+/// Shared 128-bit nonce for pane and invocation lifetimes.
+pub fn nonce() -> Result<String, String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
+}

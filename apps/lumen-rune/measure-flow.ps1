@@ -5,7 +5,8 @@ param([Parameter(Mandatory)][string]$Exe,[Parameter(Mandatory)][string]$Results,
       [ValidateSet(1,3)][int]$NvimLines=3,[switch]$Burst,
       [ValidateRange(1,31)][int]$Passes=1,[switch]$LegacyTripleWheel,[switch]$UnderPointer,
       [switch]$Cross,[switch]$Rich,[switch]$Floating,[switch]$MixedDpi,
-      [ValidateRange(3000,20000)][int]$RichIntervalUs=10000,[switch]$Forward)
+      [ValidateRange(3000,20000)][int]$RichIntervalUs=10000,[switch]$Forward,
+      [switch]$WindowCapture)
 $ErrorActionPreference='Stop'
 if ($Count%2 -or !($Passes%2) -or ($Burst -and $Passes -ne 1)){
     throw 'Use an even Count, odd Passes, and just one pass for Burst'
@@ -54,8 +55,52 @@ end})
 '@|Set-Content -Encoding utf8NoBOM "$d/fixture.lua"
 if ($MixedDpi){$Cross=$true}
 if ($Floating){$Rich=$true}
+if ($WindowCapture -and ($UnderPointer -or $Cross)){throw 'Monitor tests require screen sampling'}
+# Both probes compile independently. Share one sampling implementation.
+# PrintWindow timings include client readback, never compare to screen timings.
+$pixelProbe=@'
+    public static bool Capture;
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h,ref Point p);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out ClientRect r);
+    [StructLayout(LayoutKind.Sequential)] struct ClientRect { public int left,top,right,bottom; }
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc,int w,int h);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    sealed class Pixels:IDisposable {
+        readonly IntPtr h,screen,buffer,image,old;
+        public Pixels(IntPtr h){
+            this.h=h;
+            screen=GetDC(IntPtr.Zero);
+            if(!Capture)return;
+            try{
+                if(!GetClientRect(h,out ClientRect r))throw new Exception("No client area");
+                buffer=CreateCompatibleDC(screen);
+                image=CreateCompatibleBitmap(screen,r.right,r.bottom);
+                old=SelectObject(buffer,image);
+                if(old==IntPtr.Zero)throw new Exception("No capture buffer");
+            }catch{Dispose();throw;}
+        }
+        public uint Read(Point p){
+            if(!Capture)return GetPixel(screen,p.x,p.y);
+            if(!ScreenToClient(h,ref p)||!PrintWindow(h,buffer,3u))throw new Exception("Window capture failed");
+            var color=GetPixel(buffer,p.x,p.y);
+            if(color==0xffffffff)throw new Exception("No captured pixel");
+            return color;
+        }
+        public void Dispose(){
+            if(old!=IntPtr.Zero)SelectObject(buffer,old);
+            if(image!=IntPtr.Zero)DeleteObject(image);
+            if(buffer!=IntPtr.Zero)DeleteDC(buffer);
+            ReleaseDC(IntPtr.Zero,screen);
+        }
+    }
+'@
 if ($Cross -or $Rich) {
     . "$PSScriptRoot/workload.ps1"
+    [RuneScroll]::Capture=$WindowCapture.IsPresent
     if($Rich){New-ScrollFixture $d}
 }
 if(!('LumenFlow' -as [type])){
@@ -67,6 +112,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 public static class LumenFlow {
+$pixelProbe
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code,uint map);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
@@ -134,7 +180,7 @@ public static class LumenFlow {
         for(int i=0;i<n;i++){
             Guard(h,pid);
             CheckPointer(h);
-            if(WindowFromPoint(pos)!=h)throw new Exception("Probe covered");
+            if(!Capture && WindowFromPoint(pos)!=h)throw new Exception("Probe covered");
             if(!PostMessage(h,0x200,IntPtr.Zero,client+1)||!PostMessage(h,0x200,IntPtr.Zero,client)||
                !PostMessage(h,0x20a,(IntPtr)(-120<<16),(IntPtr)((pos.y<<16)|(pos.x&65535))))
                 throw new Exception("Wheel failed");
@@ -147,11 +193,10 @@ public static class LumenFlow {
         double scale=GetDpiForWindow(h)/96.0;
         var p=new Point{x=(int)(19*scale),y=(int)(55*scale)};
         var move=(IntPtr)(((p.y+50)<<16)|(p.x+100));
-        if(!ClientToScreen(h,ref p) || WindowFromPoint(p)!=h)throw new Exception("Probe needs a visible window");
-        IntPtr dc=GetDC(IntPtr.Zero);
+        if(!ClientToScreen(h,ref p) || (!Capture && WindowFromPoint(p)!=h))throw new Exception("Probe needs a visible window");
         var times=new List<long>();
-        try{
-            uint color=GetPixel(dc,p.x,p.y);
+        using(var pixels=new Pixels(h)){
+            uint color=pixels.Read(p);
             if((color&255)<180 || (color&65280)>15000)
                 throw new Exception("Missing starting marker "+color.ToString("X"));
             // Reverse after each pass to stay in the same viewport and
@@ -159,7 +204,7 @@ public static class LumenFlow {
             for(int i=0;i<count*passes;i++){
                 bool reverse=(i/count)%2!=0;
                 Guard(h,pid);
-                if(WindowFromPoint(p)!=h)throw new Exception("Probe covered");
+                if(!Capture && WindowFromPoint(p)!=h)throw new Exception("Probe covered");
                 long start=Stopwatch.GetTimestamp();
                 if(wheel){
                     CheckPointer(h);
@@ -169,7 +214,7 @@ public static class LumenFlow {
                     if(!PostMessage(h,0x20a,(IntPtr)((reverse?120:-120)<<16),(IntPtr)(((p.y+50)<<16)|((p.x+100)&65535))))throw new Exception("Wheel failed");
                 }else Key(h,pid,reverse?8u:88u);
                 for(;;){
-                    color=GetPixel(dc,p.x,p.y);
+                    color=pixels.Read(p);
                     long us=(Stopwatch.GetTimestamp()-start)*1000000/Stopwatch.Frequency;
                     if(us>1000000)throw new Exception("Stalled at "+i+" wheel="+wheel+" color="+color.ToString("X"));
                     int r=(int)color&255,g=(int)(color>>8)&255;
@@ -178,11 +223,13 @@ public static class LumenFlow {
                 while((Stopwatch.GetTimestamp()-start)*1000<24*Stopwatch.Frequency) Thread.Sleep(1);
             }
             return times.ToArray();
-        }finally{ReleaseDC(IntPtr.Zero,dc);}
+        }
     }
 }
 "@
 }
+[LumenFlow]::Capture=$WindowCapture.IsPresent
+if($WindowCapture){'PrintWindow client readback, not physical screen latency'|Set-Content "$d/capture.txt"}
 function Measure-FlowTimes([long[]]$Samples){
     $s=@($Samples|Select-Object -Skip 4|Sort-Object)
     @{samplesUs=$Samples;medianUs=$s[[int][math]::Floor($s.Count*0.5)];p95Us=$s[[int][math]::Floor($s.Count*0.95)];maxUs=$s[-1];over25ms=@($s|Where-Object {$_ -gt 25000}).Count}

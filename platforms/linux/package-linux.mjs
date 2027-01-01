@@ -36,23 +36,30 @@ function build(toolchain, path, targets) {
     {cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024}));
 }
 execFileSync(process.execPath, [join(root, "apps/lumen-rune/prepare.mjs"), "--offline"], {stdio: "inherit"});
-const shared = build("+1.91.1", join(root, "Cargo.toml"), ["-p", "lumen-media", "-p", "lumen-platform"]);
+const shared = build("+1.91.1", join(root, "Cargo.toml"), ["-p", "lumen-media", "-p", "lumen-tools", "-p", "lumen-launchers"]);
 const app = build("+1.99.1", manifest, ["--bins"]);
 const programs = [
   [app, "lumen-rune", "lumen-rune"], [app, "lumen-preview", "bin/lumen-preview"],
   [shared, "lumen-nvim", "bin/nvim"], [shared, "lumen", "bin/lumen"],
-  [shared, "lumen-yazi", "bin/yazi"], [shared, "lumen-media", "bin/lumen-media"],
+  [shared, "lumen-plugin", "bin/lumen-plugin"], [shared, "lumen-plugin", "bin/yazi"],
+  [shared, "lumen-yazi", "extensions/yazi/bin/adapter"], [shared, "lumen-media", "bin/lumen-media"],
   [shared, "lumen-rich", "bin/lumen-rich"],
 ].map(([meta, name, target]) => [join(meta.target_directory, "release", name), target]);
 for (const [file] of programs) await stat(file);
 
 await mkdir(destination);
-for (const folder of ["nvim", "yazi", "plugins", "fonts", "third-party"])
+const yazi = join(destination, "extensions/yazi");
+await mkdir(join(yazi, "bin"), {recursive:true});
+await cp(join(root, "extensions/yazi/plugin.unix.json"), join(yazi, "plugin.json"));
+await cp(join(runtime, "yazi"), join(yazi, "yazi"), {recursive:true});
+await cp(join(root, "integrations/yazi"), join(yazi, "integrations/yazi"), {recursive:true});
+for (const folder of ["nvim", "plugins", "fonts", "third-party"])
   await cp(join(runtime, folder), join(destination, folder), { recursive: true });
-await cp(join(root, "integrations"), join(destination, "integrations"), { recursive: true });
+await cp(join(root, "integrations"), join(destination, "integrations"),
+  { recursive: true, filter: source => !["yazi", "sdk"].some(name=>source===join(root,"integrations",name)) });
 await cp(join(root, "assets/tex-colors.json"), join(destination, "integrations/nvim/tex-colors.json"));
 await cp(join(root, "apps/lumen-rune/sample.md"), join(destination, "sample.md"));
-await cp(join(runtime, "integrations/yazi/plugins"), join(destination, "integrations/yazi/plugins"), { recursive: true });
+await cp(join(runtime, "integrations/yazi/plugins"), join(yazi, "integrations/yazi/plugins"), { recursive: true });
 await cp(join(root, "examples"), join(destination, "examples"), { recursive: true });
 await cp(join(root, "platforms/linux/README.md"), join(destination, "README.md"));
 await cp(join(root, "platforms/linux/runtime.lock.json"), join(destination, "runtime-lock.json"));

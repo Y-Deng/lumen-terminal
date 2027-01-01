@@ -1,4 +1,4 @@
-// Offline Windows smoke test. Only the original TUI talks to a loopback fixture.
+// Offline Windows smoke test. Use actual TUI clients and a loopback fixture.
 import {spawn} from 'node:child_process';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
@@ -6,10 +6,11 @@ import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 const focus=process.argv.includes('--focus');
 const tabs=process.argv.includes('--interactions-tabs');
-const interactions=tabs || process.argv.includes('--interactions');
+const pi=process.argv.includes('--pi');
+const interactions=pi || tabs || process.argv.includes('--interactions');
 const pdf=process.argv.includes('--pdf');
 const editorOnly=pdf || focus || process.argv.includes('--editor-only');
-const [runtime,evidence,host]=process.argv.slice(2).filter(p=>!['--editor-only','--focus','--pdf','--interactions','--interactions-tabs'].includes(p)).map(p=>resolve(p));
+const [runtime,evidence,host]=process.argv.slice(2).filter(p=>!['--editor-only','--focus','--pdf','--interactions','--interactions-tabs','--pi'].includes(p)).map(p=>resolve(p));
 if(!evidence)throw Error('Pass runtime directory, new results directory and optional test host');
 const exe=join(host??runtime,"Lumen-Rune.exe");
 await mkdir(evidence);
@@ -107,6 +108,10 @@ if(interactions){
   await writeFile(join(evidence,'.lumen-root'),'');
   await writeFile(join(evidence,'edit/report.md'),source);
   const lines=Array.from({length:30},(_,i)=>'LUMEN_NAV_'+String(i).padStart(2,'0'));
+  if(pi){
+    await writeFile(join(evidence,'figure.png'),await readFile(new URL('../../assets/icons/lumen.png',import.meta.url)));
+    lines.splice(13,0,'![Lumen](figure.png)');
+  }
   lines.push('中文分式 $\\frac{a}{b}$ 保留在行内。','| Label | Value |\n| --- | --- |\n| LUMEN_ROW | 3.14159 |');
   await writeFile(reply,lines.join('\n\n')+'\n\nLUMEN_NAV_TARGET `edit/report.md:3:5`\n\nLUMEN_NAV_END\n');
 }
@@ -120,10 +125,17 @@ try {
       provider.stdout.on('data',chunk=>{const match=chunk.toString().match(/ready (\d+)/);if(match){clearTimeout(timer);resolve(Number(match[1]))}});
     });
     await writeFile(join(service,'config/opencode/opencode.json'),JSON.stringify({model:'lumen-fixture/fixture',update:'disable',share:'disabled',snapshots:false,lsp:false,formatter:false,providers:{'lumen-fixture':{name:'Local fixture',env:['LUMEN_FIXTURE_KEY'],package:'@opencode/ai/providers/openai-compatible',settings:{baseURL:`http://127.0.0.1:${port}/v1`,encoding:'none'},models:{fixture:{name:'Fixture',limit:{context:32000,output:4000}}}}}},null,2));
+    if(pi) {
+      await writeFile(join(service,'models.json'), JSON.stringify({providers:{'lumen-fixture':{
+        baseUrl:'http://127.0.0.1:'+port+'/v1',api:'openai-completions',apiKey:'local-fixture-only',
+        models:[{id:'fixture',name:'Fixture',contextWindow:32000,maxTokens:4000}]}}}));
+    }
     // Put the fixture credential only in service.env to exercise saved environment inheritance.
     await writeFile(join(service,'config/opencode/service.json'),JSON.stringify({env:{LUMEN_FIXTURE_KEY:'local-fixture-only'}}));
   }
   const env={...process.env,LUMEN_LCODE_FIXTURE:service,XDG_CONFIG_HOME:join(service,'config'),XDG_DATA_HOME:join(service,'data'),XDG_CACHE_HOME:join(service,'cache'),XDG_STATE_HOME:join(service,'state'),TEMP:join(service,'temp'),TMP:join(service,'temp'),NO_PROXY:'localhost,127.0.0.1',OPENCODE_DISABLE_MODELS_FETCH:'1',OPENCODE_DISABLE_CLAUDE_CODE:'1'};
+  delete env.LUMEN_RUNE_PI_PROBE;
+  if(pi) Object.assign(env,{PI_CODING_AGENT_DIR:service,PI_OFFLINE:'1',LUMEN_RUNE_PI_PROBE:'1'});
   if (editorOnly) env.LUMEN_RUNE_EDITOR_ONLY='1';
   else delete env.LUMEN_RUNE_EDITOR_ONLY;
   for(const key of ['OPENCODE_CONFIG','OPENCODE_CONFIG_DIR','OPENCODE_CONFIG_CONTENT','OPENCODE_DB','OPENCODE_TUI_CHANNEL','OPENCODE_PASSWORD','OPENCODE_SERVER_PASSWORD','LUMEN_FIXTURE_KEY'])delete env[key];
@@ -152,7 +164,8 @@ try {
   if(interactions){
     const log=(await readFile(join(service,'provider.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
     // A title-generation request can accompany the chat request.
-    if(!log.some(e=>e.event==='complete') || !log.some(e=>e.user?.content==='LUMEN_RICH_ACCEPTANCE')
+    if(!log.some(e=>e.event==='complete') || !log.some(e=>e.user?.content==='LUMEN_RICH_ACCEPTANCE' ||
+          (pi && e.authorized && e.user?.content?.some?.(part=>part.text==='LUMEN_RICH_ACCEPTANCE')))
         || /SELECTION_BODY|KEEP_DRAFT/.test(JSON.stringify(log)))
       throw Error('Expected a completed reply and no automatically submitted draft');
     if(await readFile(join(evidence,'edit/report.md'),'utf8')!==source)throw Error('Editor source changed');

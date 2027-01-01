@@ -4,8 +4,8 @@ import {execFileSync} from 'node:child_process';
 import {resolve,join,relative} from 'node:path';
 export const root=resolve(import.meta.dirname,'..');
 export const sha256=data=>createHash('sha256').update(data).digest('hex');
-const sourceFiles=['Cargo.toml','Cargo.lock','rust-toolchain.toml'];
-const sourceDirectories=['apps','crates','integrations','tests','examples','platforms','tools','assets'];
+const sourceFiles=['package.json','Cargo.toml','Cargo.lock','rust-toolchain.toml'];
+const sourceDirectories=['apps','crates','integrations','extensions','tests','examples','platforms','tools','assets'];
 
 export function sourceRevision(){
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true}).trim();
@@ -43,6 +43,11 @@ export async function sourceFingerprint({runeOnly=false}={}){
   for(const file of sourceFiles){
     hash.update(file+'\0');hash.update(await readFile(join(root,file)));hash.update('\0');
   }
-  for(const dir of sourceDirectories)await walk(join(root,runeOnly && dir==='apps'?'apps/lumen-rune':dir));
+  for(const dir of sourceDirectories){
+    if (runeOnly && dir==='apps') {
+      await walk(join(root,'apps/lumen-rune'));
+      await walk(join(root,'apps/lumen-tools'));
+    } else await walk(join(root,dir));
+  }
   return hash.digest('hex');
 }

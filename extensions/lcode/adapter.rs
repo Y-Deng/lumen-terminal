@@ -5,11 +5,11 @@ use std::{
     process::{Command, ExitCode},
 };
 
-fn command(root: &Path) -> Result<Command, String> {
+fn command(root: &Path, runtime: &Path) -> Result<Command, String> {
     let cli = root
         .join("opencode")
         .join(lumen_platform::paths::executable("opencode"));
-    let renderer = root
+    let renderer = runtime
         .join("bin")
         .join(lumen_platform::paths::executable("lumen-rich"));
     for file in [&cli, &renderer] {
@@ -75,8 +75,10 @@ fn run_owned(cmd: &mut Command) -> Result<i32, String> {
     }
 }
 fn run() -> Result<i32, String> {
-    if std::env::var("TERM_PROGRAM").as_deref() != Ok("LumenIced")
-        || std::env::var_os("LUMEN_MEDIA_DIR").is_none()
+    if !matches!(
+        std::env::var("TERM_PROGRAM").as_deref(),
+        Ok(lumen_protocol::TERMINAL_NAME | lumen_protocol::compat::LEGACY_TERMINAL)
+    ) || std::env::var_os("LUMEN_MEDIA_DIR").is_none()
     {
         return Err("Run lcode inside a Lumen terminal pane".into());
     }
@@ -85,10 +87,13 @@ fn run() -> Result<i32, String> {
         .parent()
         .and_then(Path::parent)
         .ok_or("Launcher must be in package/bin")?;
-    let mut cmd = command(root)?;
+    let runtime = std::env::var_os("LUMEN_HOME").map(std::path::PathBuf::from);
+    let mut cmd = command(root, runtime.as_deref().unwrap_or(root))?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     // The presentation fork discovers the normal OpenCode service and shares
     // its data. Only an explicit --standalone requests a separate backend.
+    // The pinned upstream adapter still negotiates the previous terminal identity.
+    cmd.env("TERM_PROGRAM", lumen_protocol::compat::LEGACY_TERMINAL);
     cmd.args(args);
     marker(true);
     #[cfg(windows)]
@@ -119,11 +124,24 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let pid_file = state.path().join("child-pid");
         let mut cmd = Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", "$child = Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 8' -PassThru; [IO.File]::WriteAllText($env:LUMEN_TEST_CHILD_PID, [string]$child.Id); [IO.File]::WriteAllText($env:LUMEN_OPENCODE_EXIT_FILE, 'normal-tui-exit'); Start-Sleep -Seconds 8"]);
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", "$child = Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 8' -PassThru; [IO.File]::WriteAllText($env:LUMEN_TEST_CHILD_PID, [string]$child.Id); [IO.File]::WriteAllText($env:LUMEN_OPENCODE_EXIT_FILE, 'normal-tui-exit'); Start-Sleep -Seconds 8; exit 24"]);
         cmd.env("LUMEN_TEST_CHILD_PID", &pid_file);
-        let start = std::time::Instant::now();
+        // PowerShell cold start on a busy runner can itself exceed six seconds.
+        // The PID file is closed immediately before the normal-exit receipt.
+        // Count from there, and reject a natural timeout (exit 24) as well as
+        // a launcher that tears down the job before the cleanup grace period.
         assert_eq!(run_owned(&mut cmd).unwrap(), 0);
-        assert!(start.elapsed() < std::time::Duration::from_secs(6));
+        let after_pid = std::fs::metadata(&pid_file)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap();
+        assert!(
+            (std::time::Duration::from_millis(1400)..std::time::Duration::from_secs(6))
+                .contains(&after_pid),
+            "unexpected exit latency after PID file: {after_pid:?}"
+        );
         let pid: u32 = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
         // The job closes asynchronously; give the kernel a short bounded reap window.
         for _ in 0..50 {
@@ -137,7 +155,7 @@ mod tests {
     #[test]
     fn launcher_uses_bundled_absolute_tools_without_overwriting_user_config() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(command(dir.path()).is_err());
+        assert!(command(dir.path(), dir.path()).is_err());
         for p in [
             dir.path()
                 .join("opencode")
@@ -149,7 +167,7 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, "fixture").unwrap();
         }
-        let cmd = command(dir.path()).unwrap();
+        let cmd = command(dir.path(), dir.path()).unwrap();
         assert!(Path::new(cmd.get_program()).is_absolute());
         assert!(!cmd.get_envs().any(
             |(name, _)| name.to_string_lossy().starts_with("XDG_") || name == "OPENCODE_CONFIG"

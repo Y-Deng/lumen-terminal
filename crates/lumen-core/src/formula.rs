@@ -95,7 +95,7 @@ fn valid_anchor(a: u32) -> bool {
 #[derive(Deserialize)]
 struct Frame {
     v: u8,
-    owner: String,
+    owner: lumen_protocol::PreviewOwner,
     cols: u16,
     rows: u16,
     foreground: String,
@@ -380,7 +380,16 @@ impl Formulas {
             let data = STANDARD.decode(bytes).ok()?;
             let f: Frame = serde_json::from_slice(&data).ok()?;
             if !matches!(f.v, 1..=3)
-                || f.owner != "nvim"
+                || (f.owner != lumen_protocol::PreviewOwner::Editor
+                    && !(f.owner == lumen_protocol::PreviewOwner::Plugin
+                        && f.v == 3
+                        && f.items.iter().all(|i| {
+                            i.kind == "image"
+                                && i.source.is_empty()
+                                && i.image
+                                    .and_then(|idx| f.images.get(idx))
+                                    .is_some_and(|id| lumen_media::media::valid_id(id))
+                        })))
                 || (f.cols, f.rows) != (cols, rows)
                 || f.items.len() > if f.v == 3 { 256 } else { 24 }
                 || f.images.len() > if f.v == 3 { 256 } else { 8 }
@@ -892,6 +901,23 @@ mod tests {
     }
 
     #[test]
+    fn plugin_frames_accept_only_pane_assets_and_can_clear() {
+        let mut f = Formulas::default();
+        let mut frame = serde_json::json!({"v":3,"owner":"plugin","cols":40,"rows":12,
+            "foreground":"#ffffff","background":"#14181b","images":["asset-test.lmp"],
+            "items":[{"kind":"image","image":0,"row":1,"col":2,"width":8,"height":3}]});
+        f.receive(STANDARD.encode(frame.to_string()).as_bytes(), 40, 12);
+        assert_eq!(f.errors, 0);
+        frame["images"][0] = serde_json::json!("../secret");
+        f.receive(STANDARD.encode(frame.to_string()).as_bytes(), 40, 12);
+        assert_eq!(f.errors, 1);
+        frame["items"] = serde_json::json!([]);
+        frame["images"] = serde_json::json!([]);
+        f.receive(STANDARD.encode(frame.to_string()).as_bytes(), 40, 12);
+        assert_eq!(f.errors, 1);
+        assert!(f.overlays.is_empty());
+    }
+    #[test]
     fn measured_baselines_and_reservations_validate_as_v3() {
         let data = serde_json::json!({"v":3,"owner":"nvim","cols":159,"rows":43,"foreground":"#c8d3f5","background":"#222436",
             "images":["asset-test.lmp"],"items":[{"kind":"math","inline":true,"height":2,"above":0,
@@ -940,6 +966,24 @@ mod tests {
         }
     }
 
+    // Synchronize on the requested result, not a fixed number of sleeps.
+    // Publishing even a tiny private media file can take > 500ms on a busy CI host.
+    fn await_frame(f: &mut Formulas, count: usize, errors: usize) {
+        let deadline = Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            f.poll();
+            if f.errors >= errors && f.overlays.len() == count {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "preview timed out: overlays={} errors={}",
+                f.overlays.len(),
+                f.errors
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
     #[test]
     fn dense_slots_share_rasters_and_follow_supplementary_private_cells() {
         let mut core = crate::core::Core::new(64, 24);
@@ -961,13 +1005,7 @@ mod tests {
             64,
             24,
         );
-        for _ in 0..200 {
-            core.formulas.poll();
-            if core.formulas.overlays.len() == 256 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        await_frame(&mut core.formulas, 256, 0);
         assert_eq!(core.formulas.overlays.len(), 256);
         assert_eq!(core.formulas.placements(&core.term).len(), 256);
         assert_eq!(core.formulas.errors, 0);
@@ -1003,13 +1041,7 @@ mod tests {
         let frame = serde_json::json!({"v":3,"owner":"nvim","cols":40,"rows":12,"foreground":"#ffffff","background":"#14181b","images":[id],"items":[{"id":"slot","kind":"math","image":0,"source":"not LaTeX; must never compile","anchor":57344,"row":0,"col":0,"width":4,"height":3,"inline":true}]});
         let encoded = STANDARD.encode(serde_json::to_vec(&frame).unwrap());
         core.formulas.receive(encoded.as_bytes(), 40, 12);
-        for _ in 0..100 {
-            core.formulas.poll();
-            if !core.formulas.overlays.is_empty() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        await_frame(&mut core.formulas, 1, 0);
         let handle = core.formulas.overlays[0].raster.handle.id();
         let fg = alacritty_terminal::vte::ansi::Color::Spec(alacritty_terminal::vte::ansi::Rgb {
             r: 20,
@@ -1096,13 +1128,7 @@ mod tests {
                 .receive(STANDARD.encode(frame.to_string()).as_bytes(), 40, 12);
         };
         send(&mut core, &frame);
-        for _ in 0..100 {
-            core.formulas.poll();
-            if !core.formulas.overlays.is_empty() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        await_frame(&mut core.formulas, 1, 0);
         let handle = core.formulas.overlays[0].raster.handle.id();
         let slot: String = (0xf0000..0xf0006)
             .map(|n| char::from_u32(n).unwrap())
@@ -1214,19 +1240,18 @@ mod tests {
                 80,
                 24,
             );
-            for _ in 0..30 {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                f.poll();
-            }
         };
         send(&mut f, &frame);
+        await_frame(&mut f, 1, 0);
         assert_eq!(f.overlays.len(), 1);
         frame["items"][0]["pan_x"] = serde_json::json!(1.1);
         send(&mut f, &frame);
+        await_frame(&mut f, 0, 1);
         assert!(f.overlays.is_empty());
         frame["items"][0]["pan_x"] = serde_json::json!(0.5);
         frame["images"][0] = serde_json::json!("../asset-escape.lmp");
         send(&mut f, &frame);
+        await_frame(&mut f, 0, 2);
         assert!(f.overlays.is_empty());
         assert!(f.errors >= 2);
         f.close_session();

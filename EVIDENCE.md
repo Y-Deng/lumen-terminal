@@ -1,3 +1,218 @@
+# Rune alpha.20 · Windows x64 · 2027-01-01
+
+本轮证据目录 W 相对长期工作区是 `../../work/gui20`，只保存在本机。命令摘要略去本地的 Lumen-Build.ps1 启动器，所有安装、插件状态、测试与卸载均指向专用目录。以下通过的命令退出码为 0，负向用例单独标注。
+
+## E20-1
+
+基于 c4752fc，在 feature/rune-alpha20 构建程序提交 `ef7b55d83c84ca88f093e3c7e0745b8e9b91f24a`，树 `071f24dbec736998f4a97989a4987b4f82e428ca`。Windows 10.0.26300，PowerShell 7.7.0，Python 3.12.13，Rune 521264d，使用已校验的 LUMEN_RUNE_CHECKOUT、LUMEN_RUNE_SHARED_INPUT 与共享 target。测试和开发配置关闭调试信息，CARGO_NET_OFFLINE=true。
+
+| 范围 | 命令 | 本地证据 |
+|---|---|---|
+| 工作区 | `cargo +1.91.1 test --offline --locked --workspace` | shared-final.log，148 通过，4 忽略，含两个计时基准、Poppler 夹具和下文单跑的真实 Yazi |
+| 代码质量 | `cargo +1.91.1 clippy --workspace --all-targets --locked --offline -- -D warnings`、`cargo +1.91.1 fmt --all --check`、`cargo +1.99.1 fmt --manifest-path runtime/rune-build/Cargo.toml --check` | lint4.log、fmt4.log、fmtrune.log |
+| 依赖和组件 | `node tools/check-architecture.mjs --rune`、`node --test tools/opencode/patches.test.mjs platforms/windows/components.test.mjs` | arch.log、node.log，架构检查及 5 项 Node 测试通过 |
+| Rune 发布构建 | `pwsh -NoProfile -File apps/lumen-rune/build.ps1 -Offline` | release.log，Rust 1.99.1，49 通过、1 忽略。上游存在弃用及未使用导入警告 |
+| 安装器 | `npm run setup:windows -- --offline --cache ABSOLUTE_CACHE --output OUT` | setup.log，重复执行的发布测试不叠加计数 |
+
+初期 GUI 探针超时或卡在静态帧（firstgui.log、gui3/failure.txt、gui4/frame.txt）。改为让探针只在自身可见的测试窗口上触发尺寸变化，等待有效截图。gui5 的状态断言通过，但人工检查发现图像没有显示，改成直接绘制解码像素并复查 gui6 和最终安装版。lint3.log 的 Clippy 检查曾因测试模块后出现新函数返回 101，调整顺序后重跑通过。
+
+## E20-2
+
+Inno Setup 6.4.3 两次使用 `/ISOLATED=1 /NOICONS /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 和单独的 /DIR，分别指定 core 和 core,nvim,yazi,lcode。固定组件含 Neovim。两次安装返回 0，见 core-install.log、full-install.log。清单 sourceDirty=false，程序和 SDK 归属 E20-1 的源码提交。之后 5e97fd2 追加验收脚本，不改动安装内容。
+
+- `python platforms/windows/plugin-sdk.py FULL OUT` 打包，sdk-archive.log。解压后 621 项，含 sdk.json，本机检查器、SDK、文档和依赖许可文件按索引核对。Windows x64 下用 Python 隔离模式执行 SDK，测试工程在源码树和安装目录之外。插件源码目录中额外放入 unused.py，输出只有 plugin.json 和 view.gui.json。
+- `pwsh -NoProfile -File tests/plugin-editor/gui.ps1 -Runtime FULL -Python PYTHON -Sdk SDK -Results NEW_DIR`，第二次加 `-ProcessView`。纯 GUI 运行时启用 LUMEN_GUI_ONLY=1，另一组为可信 Python 插件调用 display.gui。分别从真实 PowerShell 运行 `lumen plugin run labboard`，控件通过应用内键盘探针测试。两组 gui.json 内容相同，主图、公式和表格可见，Muon 将 4 条记录筛到 1 条，Tab 切到第 2 页并清空筛选，Esc 返回同一个窗格 1。插件退出码 0，移除成功。记录在 gui-standalone、gui-process，各自包含 panel.png、filter.png、page.png。两张 filter.png 的 SHA-256 同为 `dd49d3b90dde802c51cd11c3cd0ca2b56887112edea6b9beddb8a11946669d97`，没有断言不同窗口尺寸的截图全部相同。
+- `python tests/plugin-editor/sdk_lifecycle.py CORE SDK NEW_DIR`，gui-lifecycle.log、gui-lifecycle/checks.json。20 项通过，7 项预期返回 1。SDK 与安装版分别拒绝 editor.write 越权和 execute 动作。拒绝 GUI 更新为 Python，旧版仍可回退。禁用、卸载后均不能启动。
+- 两次执行 `pwsh -NoProfile -File platforms/windows/test-plugins.ps1 -Runtime RUNTIME -Results NEW_DIR -Python PYTHON`，核心安装加 `-CoreOnly`。撤销 display 后进程不再获得该授权，拒绝未声明的 editor.write，恢复 display 生效。GUI-only 拒绝进程插件。并发运行保护、退出码 23、授权清理、数据保留、升级、失败升级、回滚和卸载如预期。见 lifecycle-core.log、lifecycle-full.log。两个 freeze 目录共 14 份快照，每份含 15 个宿主文件。所有快照 SHA-256 同为 `ec804b8427fe0d7c5f65507385534ca5b78f29675be74a12994493e9b252babd`。
+
+## E20-3
+
+本机真实 Rune 通过 RTX 5060 Ti / DX12 运行。使用专门的临时测试环境与回环服务，不使用个人模型账户。
+
+- `python tests/plugin-editor/test_bridge.py`，LUMEN_TEST_NVIM 指向核心安装。editor.log 中 8 项通过，100 次选区请求 P50/P95/P99 为 29.91/53.19/68.12 ms，仅为本机本次样本。
+- `pwsh -NoProfile -File tests/plugin-editor/windows.ps1 -Runtime FULL -Python PYTHON -Results NEW_DIR`。首次在 VISUAL 状态等待 GPU 截图超时，见 science/failure.txt、science.log，退出 1。调整测试脚本使两类探针都能触发自身窗口重绘，未修改已装程序。复测 science2.log、science2/verified.json 通过。选中 2, 4, 6, 8，统计浮窗返回均值 5，寄存器写回，文件未改，回到原窗格，媒体与 Shell 已释放。
+- `node apps/lumen-rune/typeset-smoke.mjs CORE NEW_DIR --editor-only`，preview.log。Markdown 5，TeX 8，编辑公式时 7，离开恢复 8，分屏及换行均为 16。
+- `node apps/lumen-rune/typeset-smoke.mjs FULL NEW_DIR --interactions-tabs`，lcode.log 与 lcode/interactions.json。Lcode 跳至 report.md 第 3 行第 5 列，保留未保存缓冲区，返回前后回复定位一致，追加选区和路径测试通过。
+- LUMEN_TEST_RUNTIME 指向完整安装，`cargo +1.91.1 test --offline --locked -p lumen-launchers --test yazi_shell -- --ignored --nocapture`，yazi.log。ConPTY 下实际执行 Yazi，q 和 Q 在含中文的路径中均符合预期。
+- 从完整安装目录注册示例 Pi，第一次 `lumen plugin run pi --setup` 因默认离线 npm 缓存缺 yaml 包失败（setup-pi.log，退出 1）。使用已有 Pi 项目依赖缓存后成功（setup-pi2.log，1.12.0）。停止测试状态下的 Lcode 后用 `node apps/lumen-rune/typeset-smoke.mjs FULL NEW_DIR --pi` 验证，pi.log 与 pi/interactions.json 记录跳转至同一位置、保留未保存内容和回复位置。设置 LUMEN_PLUGIN_DATA 后 `python tests/pi/test_pi.py` 7 项通过，含本地 RPC。随后恢复该状态下的 Lcode 并移除 Pi，见 unregister-pi.log。
+
+## E20-4
+
+本机长期工作区的上一级 outputs 中保留以下交付物。二进制仅在本地，两个包都有同名 .sha256 文件。再次核对原有 alpha.16 至 alpha.19 安装器与各自校验文件，四份都一致，见 W/original-installer.sha256。
+
+| 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| Lumen-Setup-0.1.0-alpha.20-windows-x64.exe | 183100415 | `4fb0c7c4af5c9eb2cb152b9f9859124433ef81ab9912250d43c3d842114bd06e` |
+| Lumen-Plugin-SDK-0.1.0-alpha.20-windows-x64.zip | 1723442 | `6d55018e400fab52269fabb11f5e916ef0f3e1028ceb28a40467c2798a35bb1e` |
+
+独立测试生成的两文件示例目录移至 outputs/Lumen-Labboard-alpha.20。在 Lumen 中通过 `lumen plugin install ABSOLUTE_PATH` 安装，通过 `lumen plugin run labboard` 打开。测试没有向个人安装注册插件。
+
+所有 GUI 回归之后逐个重算安装文件 SHA-256。核心安装 7913 个文件一致，缺少的 716 项恰为 components.json 中未选择的 Yazi、Lcode 项。完整安装 8629 项全部一致，见 core-verified.json、full-verified.json。仅针对这两次隔离安装调用卸载器，均返回 0，安装路径已消失，见 full-remove.log、core-remove.log。独立 SDK 解压副本按 ZIP 逐项核对后回收，保留 sdk-verified.json。未动个人安装和旧包。
+
+---
+
+以下为历史记录。
+
+# Rune alpha.19 · Windows x64 验证记录 · 2027-01-01
+
+本轮本地证据目录记作 `W`，相对长期工作区为 `../../work/host19`。安装程序在 `../Lumen-Setup-0.1.0-alpha.19-windows-x64.exe`，另有同名 `.exe.sha256`。日志、发行资产和临时路径不进入 Git。命令从本分支仓库根执行，RUNTIME、PYTHON、OUT 分别代指隔离安装根、Python 解释器和不存在的结果目录。复测请使用新的输出路径及独立 LUMEN_PLUGIN_STATE。
+
+## E19-1
+
+本地分支 `refactor/plugin-host-alpha19`，基线 `de56cf6`，生成二进制的源码提交 `e3bee06fb326065bbf93cc8ba7757b07de6e7ab9`，Git 树 `0d33a13a8d9b9aeaafdfdfffce33201bbb118d9b`。manifest.json 记录 sourceDirty=false。后续只有交付文档变化。Windows 10.0.26300 x64、PowerShell 7、Node 24.19.0、Python 3.12.13、Neovim 0.12.6、RTX 5060 Ti / DX12，Rune 源码固定在 `521264d37095fc50112d955e08dfcfebd3f56433`。以下成功命令退出码均为 0。
+
+| 范围 | 命令摘要 | 结果和 W 内证据 |
+| --- | --- | --- |
+| 共享工作区 | `cargo +1.91.1 test --offline --locked --workspace` | 145 通过，4 忽略，含宿主 20 项，shared4.log。Yazi 后单独运行，余下为两个计时测试和 Poppler 外部夹具 |
+| 边界和静态检查 | `node tools/check-architecture.mjs --rune` 与 `cargo +1.91.1 clippy --workspace --all-targets --locked --offline -- -D warnings` | arch-final.log、clippy.log |
+| 发行装配 | `node --test tools/opencode/patches.test.mjs platforms/windows/components.test.mjs` | 5 通过，node.log |
+| Rune | `pwsh -NoProfile -File apps/lumen-rune/build.ps1 -Offline` | Rust 1.99.1 release 测试 49 通过，1 个 CPU 基准忽略，build4.log、setup.log 两次运行不重复累计 |
+| 安装器 | `npm run setup:windows -- --offline --cache ABSOLUTE_CACHE --output OUT` | setup.log、build-scope.json。生成时使用本地既有下载缓存和 LUMEN_RUNE_CHECKOUT。安装包 182733137 字节，SHA-256 为 `4fdf5c706785a58d638e484e05d76ceb2f38843b3bb4a61a38c32942c6907dec` |
+
+回归过程中曾出现 Store 初始化缺少 policy（first.log，E0063）、Program::Child 与 navigation 尚未接入（build-init.log、release2.log，E0599、E0433）以及 rustdoc 缺少 OUT_DIR（shared3.log），这些构建未用于交付。完成接口迁移和构建输入准备后重跑了上表各项。Windows 环境创建目录联接受限，改为从核实过的上游检出生成本地构建输入。没有改写原检出。
+
+## E19-2
+
+安装器用 `/ISOLATED=1 /NOICONS /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 指定不同的 /DIR，分别选择 core 和 core,nvim,yazi,lcode。两个进程均为 0，见 core-install.log、full-install.log。两种安装分别运行 `pwsh -NoProfile -File platforms/windows/test-plugins.ps1 -Runtime RUNTIME -Results OUT -Python PYTHON`，核心版补 `-CoreOnly`，均为 0。
+
+- 先读取 Lumen-Rune.exe、bin 下全部程序及 sdk，再在安装目录以外创建带中文和空格路径的 counter 插件。拒绝 API 99 的首次安装，核对清单并显式安装兼容的 1.0.0，停用、启用、配置 cm，升级 2.0.0 后保留配置。拒绝 API 99 的 3.0.0 后仍可运行 2.0.0。回滚 1.0.0 成功。模拟崩溃返回预期码 23，双实例运行时阻止更新和删除。退出后可卸载，授权已清理，独立数据保留，移除后命令不可用。见 lifecycle-core.log、lifecycle-full.log。
+- 两种安装的 freeze-core/ 和 freeze-full/ 均有 baseline、installed、updated、failed-update、rolled-back、removed 六份 JSON。共 12 份，每份含 13 个文件，快照本身的 SHA-256 全部为 `6ac3b6d585717d643dbfd1f58477489efc4498bf83fd3c2b6407b1dfe6740bac`。其中 Lumen-Rune.exe 为 `e730a6406b5ba3d05a4bd03af4ddd3dc50951cc35cc75a2b8ed87cfe331473a3`。脚本没有调用编译器或修改安装树。
+
+## E19-3
+
+下列回归均通过，退出码 0。客户端使用隔离状态和本地测试数据，无个人账号或付费调用。
+
+- `python tests/plugin-editor/test_bridge.py` 指向核心安装的 Neovim，8 项通过，editor.log。100 次选区请求 P50/P95/P99 为 21.00/28.63/30.94 ms，仅为此次样本。
+- `node apps/lumen-rune/typeset-smoke.mjs RUNTIME OUT --editor-only` 在无 Lcode、Yazi 组件的核心安装中运行。Markdown 5、TeX 8 个矢量预览，进入公式变 7、离开恢复 8，分屏及换行后 16。退出无残留，preview.log。
+- `pwsh -NoProfile -File tests/plugin-editor/windows.ps1 -Runtime RUNTIME -Python PYTHON -Results OUT` 在完整安装中实际选区并启动统计浮窗。结果写回寄存器，modified=false，浮窗剩余 0，预览目录与 Shell 正常释放。见 science.log、science/editor-result.json、science/plugin-result.json。
+- 同一 smoke 脚本以 `--interactions-tabs` 验证 Lcode。通过 `lumen plugin install` 独立安装示例 Pi，使用离线 npm 缓存 `lumen plugin run pi --setup`，停用 Lcode 后以 `--pi` 验证 Pi 1.12.0。两次均跳到 report.md 第 3 行第 5 列，未保存缓冲区保持原状，追加选区与路径保留原草稿，返回时 before 和 after 相同。见 lcode、pi 各目录 interactions.json 与截图。随后恢复测试状态下的 Lcode，`python tests/pi/test_pi.py` 7 项通过（pi-unit.log），移除测试 Pi（unregister-pi.log）。
+- `LUMEN_TEST_RUNTIME` 指向完整安装，`cargo +1.91.1 test --offline --locked -p lumen-launchers --test yazi_shell -- --ignored --nocapture` 通过真实 ConPTY 验证 q/Q 在中文路径下切换和保留父 Shell 目录，见 yazi.log。
+
+## E19-4
+
+GUI 回归后按安装清单重新核验 SHA-256，核心版已选文件 7911 个一致，716 个未选，完整版 8627 个一致，见 core-verified.json、full-verified.json。仅卸载两套隔离测试实例，均返回 0，见 core-remove.log、full-remove.log。交付目录复核 alpha.16、.17、.18 三份旧安装器与 prior.sha256 一致。没有向远程写入。未进行 macOS 或 Linux 原生测试。
+
+---
+
+以下为历史记录，版本、验证和授权仅适用于当时的任务。
+
+# Rune alpha.18 · Pi 验收记录 · 2026-12-31
+
+Windows x64 10.0.26300，RTX 5060 Ti（Rune wgpu DX12），PowerShell 7，Node.js 24.19.0，npm 11.17.0（Pi 安装）和 11.18.0（宿主打包），Python 3.12.13，Neovim 0.12.6。W 表示本机仓库外的 `../../work/pi18/`，仅保留本机复验材料。下列通过的命令退出码均为 0。供应商请求由回环服务接收，未登录个人账号。
+
+## P1 版本与交付
+
+- 本地 `feature/pi-client` 基于 `df2240caa77e06873f1c3456de794083941425bb`。实现 `9a50c11`，修正及验收代码 `095a023671a6271e864805395662276907f7afe8`，安装清单源码树 `df88dd7f4e35a303b27155d44e6db49511c7a01d`，sourceDirty 为 false。后续说明文件另行提交。没有推送、标签或远端发行。
+- `npm run setup:windows -- --offline --output W/out2` 使用预备缓存，日志 `W/out2.log`。验收后将生成的程序及同名 .sha256 移到 `../Lumen-Setup-0.1.0-alpha.18-windows-x64.exe` 及其旁边。共 182,777,135 字节，未签名，SHA-256 为 `3716cb2f691f21f97c7a984456a7acf1b0015652b63895e35f36f6ea4a479fff`。同目录 alpha.16 和 alpha.17 安装程序的摘要均与各自原校验文件相符。
+- 安装程序包含插件源码与 npm 锁文件。注册并显式执行 `lumen plugin run pi --setup` 才准备 Pi 引擎。首次要联网或有完整缓存。复现步骤见 [Pi 指南](docs/plugin-development/pi.md)。
+
+## P2 编译与回归
+
+- `cargo +1.91.1 test --workspace --locked` 默认并发时 4 个预览测试超时，退出 101，见 `W/shared.log`。设置 `RUST_TEST_THREADS=2` 后原命令 142 通过，4 忽略（计时、重放、Poppler、Yazi），见 `W/shared2.log`。没有据此判定并发延迟问题已修复。
+- `cargo +1.91.1 clippy --workspace --all-targets --locked -- -D warnings` 通过，见 `W/clippy.log`。`pwsh -NoProfile -File apps/lumen-rune/build.ps1 -Offline` 与最终安装器构建各运行 Rune 相关测试 49 通过、1 忽略，见 `W/rune2.log`、`W/out2.log`。
+- `node --test tools/opencode/patches.test.mjs platforms/windows/components.test.mjs` 5 通过，`node tools/check-architecture.mjs --rune` 通过，见 `W/node.log` 和 `W/arch.log`。
+
+## P3 真实引擎与编辑器
+
+- `W/ship-engine.log` 记录首次安装 121 个 npm 包，禁用安装脚本，校验 Pi 1.12.0。指定隔离的 `LUMEN_PLUGIN_DATA` 后运行 `python tests/pi/test_pi.py`，7 项全通过，包含实际 Pi RPC 在临时工程读文件、流式中文、中止、恢复会话、新建会话、切换模型及显式 Agent 写文件。最初取消请求产生连接中断日志，随后新增切换用例暴露 `KeyError: model`，见 `W/unit1.log` 和 `W/unit3.log`。按引擎实际返回的 data 结构修正后复验通过，见 `W/unit4.log`。
+- 设置 `LUMEN_TEST_NVIM` 指向随附程序，运行 `python tests/plugin-editor/test_bridge.py`。首次在默认临时目录 5 个错误，改用短路径 TEMP、TMP 后重测，新增双接收端测试后 8 项全通过。包含指定接收端、拒收和过期、重启后旧目标、中文位置、一次性返回、本地 Lcode 兼容测试。见 `W/bridge.log`、`W/bridge4.log`。100 次选区请求 P50/P95/P99 为 45.86/51.81/54.37 ms，仅是该组桥接测试。
+
+## P4 Windows 安装与窗口验收
+
+- 早期探针在主动清缓存后过早截图，出现空白，已调整为等待可见票据绘制。先用 `9a50c11` 的候选安装器运行 `/ISOLATED=1 /COMPONENTS="core"`，doctor 确认未装 Lcode。Pi 浮窗和标签页两轮均通过，见 `W/ship.log`、`W/doctor18.log`、`W/ship-float.log`、`W/ship-tabs.log`。
+- 最终 `095a023` 安装器以 `/ISOLATED=1 /NOICONS /COMPONENTS="core,nvim,yazi,lcode"` 装入 W/final。逐项核对 manifest.files 中的 8,626 个 SHA-256，全部相符。未指定 LUMEN_PYTHON，注册随包插件，复用已验证的隔离引擎。doctor、重复 setup、禁用 Pi 后拒绝启动、重新启用均符合预期。见 `W/final.log`、`W/verified.log`。
+- 停用 Lcode 后运行下列前两项，重新启用 Lcode 后运行第三项。APP 指隔离安装目录。每项均通过，见 W 下同名 .log 及结果目录中的 interactions.json。
+
+~~~text
+node apps/lumen-rune/typeset-smoke.mjs APP W/final-float --pi
+node apps/lumen-rune/typeset-smoke.mjs APP W/final-tabs --pi --interactions-tabs
+node apps/lumen-rune/typeset-smoke.mjs APP W/final-lcode --interactions-tabs
+~~~
+
+- 三轮均检查选区、拖动分屏、复制、跨目录跳到未保存的 report.md 第 3 行第 5 列，返回前后可见排版标识及位置逐项相等，草稿保留并可追加选区。Pi 两轮各只有一次测试请求，无自动提交草稿，见各自 offline/provider.jsonl。核阅 `W/final-float/return.png` 与 `W/final-tabs/image.png`，可见中文行内分式、表格及本地图片。探针还检查翻页、缓存恢复和退出时窗格预览清理。稳定帧截图不能证明逐帧都无空白。
+- 两套隔离状态均执行 `plugin remove pi`，列表已无 Pi。候选和最终隔离安装卸载成功，见 `W/ship-remove.log`、`W/final-remove.log`。W 内保留测试日志、合成工程、截图及复验缓存。日常安装和凭据未用于验收。
+- 本次没有验证真实提供商和 OAuth、物理快捷键或输入法、混合 DPI、长时压力、macOS 或 Linux。没有验证所有上游扩展兼容性。
+
+---
+
+以下为历史记录，版本、授权和验证范围均以当时为准。
+
+# Rune alpha.17 验收证据 · 2026-12-31
+
+本机 Windows x64 10.0.26300，NVIDIA GeForce RTX 5060 Ti，Rune wgpu DX12。PowerShell 7，Node.js 24，Python 3.12，Neovim 0.12.6。以下 W 代表本次工作区内相对仓库根目录的 `../../work/a17/`，运行结果留在本机。通过的脚本、Cargo 及 Node 命令退出码均为 0，另行标注的负例为预期拒绝。测试采用隔离状态、合成内容和本地夹具。不会把 PTY 记录、用户路径和运行包放进公开仓库。
+
+## P1 · 可复现构建与版本控制
+
+- 本次开始和推送前均复核 main `3b57f72186f6a7148395b2a4d3162e03adebfe65`。一个工作树，SSH origin 指向 Y-Deng/lumen-terminal。GH API 确认公开、未归档、可写，用户另行明确授权公开开发分支。范围包括宿主 73452b3、编辑器 ec35ade、Rune 和装配 c97e194、性能与测试 dd44abb、指南 f0a371a。
+- `git push -u origin HEAD:refs/heads/feature/rune-plugin-architecture` 后用 `git ls-remote` 比对得到 `f0a371a9d53aa4e6500cb52427c5c666c9458f56`。卸载文件保护 39e1f59、回收时限测试 4ece448、空目录清理 917c5e4 均分别提交并推送。交付安装程序记录源码 `917c5e4797708874f804d8e823f7c0fab0369fc2`，树 `c0f2db8d14ab70a94009f267f303519a15463066`，sourceDirty 为 false。用 git ls-remote 核对上述提交。随后 e8d126d 记录性能，4764289 在 Unix 按所有者释放锁并补回归，Windows 保留 File 类型别名。验收记录另作 Markdown 提交。Windows 安装程序在更改 Unix 解锁前构建。未创建版本标签、PR 或 Release。
+- `cargo +1.91.1 test --workspace --locked`，141 通过、4 忽略（W/ws5.log、ws7.log、ws9.log）。其中包含 512 个三节点依赖图、运行期租约、清单冒认、权限确认、分片导航等。两个忽略项随后通过真实 Yazi 与 Poppler 夹具单独运行（W/cwd.log、poppler.log）。另两个性能专用测试不计入通过数。
+- `cargo +1.91.1 clippy --workspace --all-targets --locked -- -D warnings`（W/lint5.log、lint7.log、lint9.log）、两个工作区 fmt --check、`node tools/check-architecture.mjs --rune`（W/architecture5.log）、`node --test tools/opencode/patches.test.mjs platforms/windows/components.test.mjs` 5 通过（W/node5.log、node8.log）。Linux 打包脚本通过 node --check，macOS 的 package.py 通过 Python AST 检查。
+- `pwsh -NoProfile -File apps/lumen-rune/build.ps1 -Offline` 与 Setup 内重跑 `cargo +1.99.1 test --release --locked --offline --manifest-path apps/lumen-rune/Cargo.toml`，49 通过、1 忽略，随后 release build 成功。上游 Rune 构建仍有编译警告，见 W/build5.log、setup1.log、setup2.log、setup3.log。
+
+- [最新源码的 GitHub Actions 52949648765](https://github.com/Y-Deng/lumen-terminal/actions/runs/52949648765) 对应 `4764289431106144e2201f9c1da5dc9b7dc1302f`，工作流和全部六项作业均为 success。回读了 Ubuntu 与 macOS 的锁测试日志。后续四份 Markdown 交接文件不改变程序，CI 配置忽略纯 Markdown 更新。Windows 安装程序对应 917c5e4，不包含后来的 Unix 专用改动。
+- 交接提交前核对单一工作树，无其他暂存、未跟踪或待提交源码。已审阅的改动仅为 TASK、STATUS、EVIDENCE 和 HANDOFF。核验范围包括本轮涉及的 12 份 Markdown 文档（四份交接文档只检查新段落），84 个相对路径均存在，59 处 W 证据路径可访问。历史副本沿用 Git 记录，未新建工作树。
+
+## P2–P5 · Windows 功能
+
+- W/guard5/verified.json 保存 `apps/lumen-rune/test-guards.ps1` 的五个窗口场景。包括 WM_CLOSE 取消与确认、最后一个 Shell 退出、手动和启动恢复 32 个标签（activeIndex 19）、交换与浮窗缩放后 PID 保持、透明按键、Kitty 负层级采样 100/100/100/0。窗格测试通过 Windows 消息与应用的测试入口驱动。
+- W/headless/results.txt 对应内置 nvim.exe 执行 `--headless -u NONE -n -i NONE -l tests/neovim/<名称>.lua`。nvim_dense、nvim_image_only、nvim_lineheight、nvim_math、nvim_position、nvim_rich、nvim_math_size、nvim_layout、nvim_rune_scroll 全部通过。另用 pdflatex 和原生 PDF 解码跑 nvim_tikz （W/tikz.log），覆盖启用、光标展开、导言片段变化、语法错误与缓存清理。
+- W/pdf5.log 来自 `node apps/lumen-rune/typeset-smoke.mjs RUNTIME RESULTS --pdf`，实测翻页和退出。Markdown 5 个矢量，TeX 8，进入公式 7，退出恢复 8，双分屏与换行各 16。W/float5.log 使用 --interactions，W/lc3.log 使用 --interactions-tabs，含原位复制、两种分屏、编辑器跨子目录定位 report.md 第 3 行第 5 列、保留未保存缓冲和回复锚点、选区追加到未发送的草稿。测试中使用实际 TUI 与回环模型，未验证线上账户。
+- W/editor/sdk-check.log 运行 `tests/plugin-editor/test_bridge.py`，7 项通过，使用真实 Neovim 和 TypeScript 适配，另有旧桥 14 项（W/editor/legacy3.json）。100 次串行选区请求 P50/95/99 为 39.22/77.78/236.51 ms，含夹具调度，编译同时进行。不能视作键盘输入延迟。
+- W/cliB.log 运行 `platforms/windows/test-plugins.ps1`，含错误 API、设置、升级、回退、故意退出 23、双实例、忙碌移除被拒绝、退出后移除和用户数据保留。W/editor/gui4/verified.json 验证设置目录、真实编辑器选区、应用键盘入口 Alt+Shift+M、浮窗显示、l 寄存器返回、源文件哈希和所有媒体目录清理。计算 n=4，均值 5，样本标准差 2.58199，按键到结果标记 524 ms。
+- 实际执行 `cargo +1.91.1 test --locked -p lumen-platform --test yazi_shell -- --ignored --nocapture` 通过 q 与 Q 的父 Shell 切目录、Unicode 路径和临时文件清理。W/perf/q17c 和[采样点摘要](docs/performance/yazi-preview.json)说明系统 PATH 下图像和 PDF 切换与退出。
+- 首次安装 W/post-tests.txt、第二次 W/final-tests.txt 与交付构建 W/ship-tests.txt 各 10 次退出码均为 0。完整安装运行 test-plugins、tests/plugin-editor/windows.ps1、tests/plugin-perf/yazi.ps1 -CheckDirectory -SystemOnly、typeset-smoke 默认及 --interactions-tabs、test-focus、test-guards、test-icon。只装核心时运行 typeset-smoke --pdf 与 test-guards。另在首次核心安装上通过 test-focus 和同一 SDK 示例（W/minimal-focus.log 和 W/minimal-editor/verified.json）。测试脚本各用独立结果路径，未替换日常安装。
+- W/ship-yazi/result.json 的 PNG 命中 35/49，PDF 49/49，切换至文本及退出后为零。W/ship-navigation.log 记录 Lcode 回复返回、选区与草稿。W/ship-guards/verified.json 与 W/ship-core-guards/verified.json 记录布局、按键、PID、退出保护。W/ship-focus.log 记录 plain.md 32、mixed.md 69、mixed.tex 53 项，原文件不变。统计示例从快捷键到结果标记，交付版完整版用时 323 ms（W/ship-editor/verified.json），首次构建核心版用时 312 ms（W/minimal-editor/verified.json），结果均为 5 与 2.58199，源文件不变且记录了卸载。W/ship-editor/plugins.png 与 W/ship-editor/math.png 是实际窗口采样，用于核对内容和布局。
+- 从 [开发教程](docs/plugin-development/editor.md) 直接提取 selection-count 的两个代码块，Python AST 解析后在核心版运行 inspect、install、doctor、disable、enable、remove、doctor，均为 0（W/docs-check.log）。此处没有直接测试该片段的 Alt+Shift+Y。完整渲染链路使用 science 示例。
+- 用只声明 display 权限的独立 Python 插件执行 `lumen plugin run paper`，在真实 PowerShell 窗格收到 math、paragraph、table、plot、image、pdf 六条有正尺寸的显示消息。检查 W/sdk2/terminal/frames.json、image.png 和 pdf.png，实际窗口可见公式、粗体段落、表格、曲线、PNG 与 PDF 页面。退出 Shell 和移除插件均成功。这是安装器修正前的核心程序。
+- [GitHub Actions 52943728940](https://github.com/Y-Deng/lumen-terminal/actions/runs/52943728940) 的提交为 f0a371a。回读六项结论均为 success，分别覆盖 ubuntu-24.04、macos-latest、windows-latest 的 Rune 与共享工作区。没有验证另外两个系统的真实窗口和安装程序。工作流忽略纯 Markdown 提交，后续验收文档与程序提交分开记录。
+
+## P6 · Windows 性能
+
+采用 `./tests/plugin-perf/windows.ps1 -Runtime RUNTIME -Results RESULTS -WindowCapture` 及 `node tests/plugin-perf/summary.mjs --window-capture RESULTS`。使用真实 PowerShell 和 Neovim 进程，按目标窗口注入消息，比较时均用 PrintWindow 读回。W/coreBench.json、W/rebaseBench.json、W/allBench.json 为安装后顺序复测，均通过脚本断言。复测使用首次安装的运行目录，两个新版主程序哈希一致，旧版与本次使用的安装程序相互独立。本轮核心与完整环境的测量针对首次安装，后续打包不应当被视作重新跑过全部性能场景，见 P7。
+
+- 按 alpha.16 全组件、alpha.17 核心、alpha.17 全组件排序。Neovim 输入 P95 为 22.497 / 22.982 / 21.120 ms，滚动为 25.408 / 23.329 / 22.322 ms。图文连续变化 P95 为 24.402 / 24.033 / 23.518 ms。2,402 行文档收齐 204 下和 168 上，跳转到 1803 行后均有 10 个矢量和 2 张图。三个突发输入场景均为 96 个字符、96 个滚轮事件和 288 行位移，中文消息回显相同。未测试物理键盘到面板发光的全链路。
+- 初测及复测存在慢样本，不作整体加速承诺。特别是复测中旧版最慢滚动 416.782 ms，完整版排版批次 P95 达 304.802 ms。分批复核结果及更早的 Yazi 进程开销见[测量文档](docs/performance/README.md)。保留 W/workerCompare/runs.txt 的原始摘要。
+- 负载测试使用两个不同 ID 的插件各 32 次，8 路并发，验证自身身份、数据目录、授权文件和退出清理，64/64 完成（W/stress.log）。核心版另用无额外权限插件输出 20,000 行。W/bulkCorePlugin/test/bulk.json 记录了完整计数、后续命令及退出码 0。从按下回车到检测到写端完成标记耗时 981 ms，未测最后一帧的显示时间。
+
+## P7 · 安装、修复与回退测试
+
+- 使用已校验的下载缓存，在 Git 干净时运行 `npm run setup:windows -- --offline --output NEW_DIR`。独立构建目录重新装配固定版本的 Rune、34 个 LazyVim 插件与 Lcode，未从历史安装中借用依赖。只验收现有工具链和锁定缓存下的离线构建。W/setup3.log 记录测试和打包。新安装运行 `lumen doctor`、`lumen plugin doctor`，见 W/ship-installs.log。
+- W/payload-vs-candidate.json 对比前两次装配，8,618 项中有 5 个哈希不同，包括 nvim-sources.pack、OpenCode 二进制和两份对应清单、components.json。最终包已重跑 Windows 功能测试。没有证明不同构建能产生字节级相同的安装程序。
+- 使用 `pwsh -NoProfile -File platforms/windows/test-setup.ps1 -Setup NEW_EXE -PreviousSetup ALPHA16_EXE -Results NEW_TEST_DIR`。W/shipSetup.log 及 W/shipSetup/ 内保留 Inno 日志。在中文目录内，依次验证最小安装、增装 Yazi、故意缺失 adapter.exe 时诊断返回非零、修复、取消选装保留定制模板、完整安装、逐文件比对 8,618 项哈希。卸载后只剩新建的用户文件和在完整安装后修改的 yazi.toml。
+- 使用本机原版 alpha.16 安装程序进行完整安装，另外创建 local.txt 并改动旧版 ya.exe。在原目录升级到新版核心再增装两个插件。核验旧版未改动的 yazi.exe 与 opencode.exe 已移除，改动过的 ya.exe 和自建文件在升级时保留。卸载整个程序后保留 local.txt。原 alpha.16 卸载记录仍会删除受管的 ya.exe（见 W/shipSetup/remove-upgrade.log），不要把修改过的发行文件当作用户数据存放位置。
+- 本地交付文件以仓库为起点，`../Lumen-Setup-0.1.0-alpha.17-windows-x64.exe`（182,718,858 字节）及同名 .sha256，SHA-256 为 `c3a7c4caf410dcfec18e58d667be4d78fd2c14137d010c22723186a7c50734b0`。原 `../Lumen-Setup-0.1.0-alpha.16-windows-x64.exe` 保留，SHA-256 为 `be3bcd613086b8b2904e8550b1a231cabee840e97b9dcaddab4453377e7d5d0c`。未向 GitHub 上传运行文件。
+- W/ship-installs.log 记录两次独立安装。程序和预览进程 SHA-256 分别为 `2625e1a886e4630d4c7b2c9ebbb6bf74777f4d9ccb997b917ecb40f2460901f6`、`e6423ed8eb65ed143007a7f1a02cd50c05ea9a7f8382258939447dc3a5526178`，与性能复测相同。W/installed-bytes.json 汇总清单中实际安装的文件，核心 7,902 项共 345,485,580 字节，完整 8,618 项共 648,298,744 字节，差约 288.8 MiB。该统计不含卸载器、清单文件本身、用户缓存与文件系统分配开销。
+- 核心与完整安装的两套窗口用例结束后，分别运行独立卸载器并断言安装路径消失，均通过（W/final-removal.log）。在定制配置用例中，清理时只删除当前清单已知且哈希相符的可选文件，路径含重解析点时跳过，目录只对空目录执行移除。
+- 真实窗口与编辑器用例复现时，用自建的短路径替换下方 APP、OUT、PYTHON。各 OUT 必须不同。退出码与具体日志对应 W/ship-tests.txt。图形测试应串行执行，结果目录不能占用日常配置和安装位置。
+
+~~~powershell
+pwsh -NoProfile -File platforms/windows/test-plugins.ps1 -Runtime APP -Results OUT -Python PYTHON
+pwsh -NoProfile -File tests/plugin-editor/windows.ps1 -Runtime APP -Results OUT -Python PYTHON
+pwsh -NoProfile -File tests/plugin-perf/yazi.ps1 -Runtime APP -Results OUT -CheckDirectory -SystemOnly
+node apps/lumen-rune/typeset-smoke.mjs APP OUT
+node apps/lumen-rune/typeset-smoke.mjs APP OUT --interactions-tabs
+node apps/lumen-rune/typeset-smoke.mjs APP OUT --pdf
+node apps/lumen-rune/test-focus.mjs APP OUT
+pwsh -NoProfile -File apps/lumen-rune/test-guards.ps1 -RuneDir APP -Results OUT
+pwsh -NoProfile -File apps/lumen-rune/test-icon.ps1 -RuneDir APP -Results OUT
+~~~
+
+交付包没有 Authenticode 签名。文件摘要用于完整性核对，不能验证发布者身份。用户日常安装未被替换。程序代码与最新开发分支的差异见本页 P1 和下方的 Unix 修复记录。
+
+## 失败记录、处理及证据边界
+
+- 首轮构建 W/build1.log 报 Option 字符串类型不一致。修正后重新构建并跑测试。编辑器早期集成有注册状态格式不一致、可视选区未就绪问题。改为明确等待 VISUAL 状态，再检查实际选区、寄存器和源码。早期截图位于 W/editor/gui1 至 gui3，不能当作通过证据。
+- W/ws4.log 中 private_cache_v2 与 popup_clips 两项在固定等待后失败，改成等待结果就绪并设超时，随后两次完整工作区验证成功。较早的屏幕直接取样受遮挡影响，多轮可比较结果统一选用客户区读回。首个 SDK 探针起初在进程关闭前无法读取已打开的跟踪文件，退出后能解码，第二次 W/sdk2 在进程退出后统一核验。早期大输出测试由 Windows 阻止了临时 PowerShell 脚本，改用显式安装的无额外权限 Python 插件，没有更改执行策略。
+- 首次安装流程 W/installerTest.log 退出码 1。Inno 报告卸载成功，但实际遗留 701 个受管文件。将可选文件的哈希校验挪到真正的卸载时，保留额外或已变化的文件。W/dry-remove.log 的 723 文件夹具和 W/finalSetup.log 均通过。复核发现新装整包卸载后仍有 688 个空目录，修复程序按清单从子目录到父目录尝试非递归删除，跳过重解析点。第一次空目录夹具留下空根目录，补充清理后 W/dry-final.log 的 726 文件夹具验收通过。清理过程不枚举用户目录、不递归删除用户文件。
+- [39e1f59 的 Windows 作业](https://github.com/Y-Deng/lumen-terminal/actions/runs/52946761060/job/163926155299) 退出码 1，normal_ui_exit_deadline 测试的 6 秒上限从 PowerShell 启动前开始，作业记录两项约 8.08 秒。日志不足以确定启动本身占了多少时间。现在从写 PID 文件的时间起算，紧接着发出正常退出信号，并区分自然超时的退出码 24。生产代码的 1,500 ms 时限不变。本机连续三轮通过（W/owned7-1.log 至 owned7-3.log），[测试修正后的 6 项 CI](https://github.com/Y-Deng/lumen-terminal/actions/runs/52947869191) 均通过。
+- [917c5e4 的 Ubuntu 共享库作业](https://github.com/Y-Deng/lumen-terminal/actions/runs/52948831746/job/163933080142) 返回 101，依赖回退后再启用时得到 registry.writer 忙碌提示。未能从 CI 日志确认具体哪个进程持有描述符。4764289 在 Unix 增加主动解锁，对同一文件保留一份重复描述符，断言所有者存活时写入被拒、离开作用域后写锁可用、旧副本关闭后新锁仍生效。Windows 继续采用原有锁行为，W/plugin9.log 中平台库 24 项通过、1 项忽略。[Ubuntu 日志](https://github.com/Y-Deng/lumen-terminal/actions/runs/52949648765/job/163936010434)和 [macOS 日志](https://github.com/Y-Deng/lumen-terminal/actions/runs/52949648765/job/163936010513)都确认原故障测试和新增的 dropping_registry_lock_does_not_wait_for_inherited_descriptors 通过。
+- `Get-Counter` 无法打开 GPU 性能计数器，CIM 拒绝访问。系统级 GPU 数据不能替代单进程测量。没有真实 Linux 或 macOS 窗口证据。未做手动拼音候选、长时间压力测试和云端模型调用。
+- Windows 测试使用的安装目录与中间装配目录用后回收。W 中留存日志、测试输入、截图和结果摘要供排错，未上传个人路径和原始终端记录。已核对并清理旧测试包、隔离安装和 11 个测量目录中共 13,200 个临时矢量文件，保留原始统计 JSON。Git 仅保留源码、通用夹具和可分享的测量结果。
+
+---
+
+以下为旧任务原始证据。不得将以往版本结果视为 alpha.17 复测。
+
 # Rune 单前端验证 · 2026-12-28
 
 本机 Windows x64、PowerShell 7、Node 24.19.0、Rust 1.91.1 / 1.99.1，离线 Cargo 缓存。下文 W 为 `C:/Users/DengYongjie/Documents/Codex/2026-10-15/ze/work/ro1228`。命令名对应 `W/logs/<名称>.log` 和同名 JSON（时间、工作目录、命令、退出码）。运行包、测试目录和日志均在 Git 之外。下文未另列退出码的通过项均为 0。

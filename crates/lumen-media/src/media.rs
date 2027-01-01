@@ -601,6 +601,28 @@ fn gif_plays(bytes: &[u8]) -> u32 {
     1
 }
 
+/// Decode inline PNG, never a path or a URL. Check dimensions before allocating.
+pub fn widget_png(encoded: &str) -> Result<image::RgbaImage, String> {
+    use base64::Engine;
+    if encoded.len() > 524288 {
+        return Err("PNG 超出限制".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|e| e.to_string())?;
+    let mut decoder =
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(1024);
+    limits.max_image_height = Some(1024);
+    limits.max_alloc = Some(16 << 20);
+    decoder.limits(limits);
+    decoder
+        .decode()
+        .map(|p| p.into_rgba8())
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod disk_budget_tests {
     use super::*;

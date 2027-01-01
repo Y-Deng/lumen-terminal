@@ -25,8 +25,64 @@ struct Tile {
     height: f32,
     bytes: usize,
 }
+type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+type Reply = (u32, Option<(Page, Option<String>)>);
+
+fn read_reply(root: &std::path::Path, ticket: u32) -> Option<(Page, Option<String>)> {
+    let name = ticket_name(&format!("{ticket:06x}")).ok()?;
+    let (w, h, bytes) = lumen_media::media::read_vector(root, &name).ok()?;
+    let (page, copy) = Page::decode_reply(&bytes).ok()?;
+    ((page.width, page.height) == (w, h)).then(|| (page, copy.map(str::to_owned)))
+}
+
+// No thread for ordinary terminals or editors. Never wait for disk, JSON or
+// binary vector decoding while painting a reply. Dropping either channel
+// cancels queued work; the new pane cannot receive results from its predecessor.
+struct Loader {
+    tx: std::sync::mpsc::SyncSender<u32>,
+    rx: std::sync::mpsc::Receiver<Reply>,
+    pending: std::collections::BTreeSet<u32>,
+    failed: LinkedHashMap<u32, std::time::Instant>,
+    wake: Wake,
+}
+impl Loader {
+    fn new(root: std::path::PathBuf, wake: Wake) -> Self {
+        let (tx, input) = std::sync::mpsc::sync_channel(8);
+        let (out, rx) = std::sync::mpsc::sync_channel(2);
+        let notify = wake.clone();
+        std::thread::spawn(move || {
+            for id in input {
+                if out.send((id, read_reply(&root, id))).is_err() {
+                    break;
+                }
+                notify();
+            }
+        });
+        Self {
+            tx,
+            rx,
+            pending: Default::default(),
+            failed: Default::default(),
+            wake,
+        }
+    }
+    fn request(&mut self, id: u32) {
+        if self.pending.contains(&id)
+            || self
+                .failed
+                .get(&id)
+                .is_some_and(|at| at.elapsed().as_millis() < 500)
+        {
+            return;
+        }
+        if self.tx.try_send(id).is_ok() {
+            self.pending.insert(id);
+        }
+    }
+}
 #[derive(Default)]
 pub struct Cache {
+    loader: Option<Loader>,
     tiles: LinkedHashMap<Key, Tile>,
     // Source lifetime is independent of zoom and of the much larger GPU tiles.
     sources: LinkedHashMap<u32, String>,
@@ -204,19 +260,16 @@ impl Cache {
         }
         // A copy can race the first frame or span already evicted canvases.
         // Only resolve the current pane's validated ticket. Never use screen text as a path.
-        let name = ticket_name(&format!("{ticket:06x}")).ok()?;
-        let (w, h, bytes) = lumen_media::media::read_vector(root?, &name).ok()?;
-        let (scene, source) = Page::decode_reply(&bytes).ok()?;
-        let text = source?;
-        if (scene.width, scene.height) != (w, h) || text.is_empty() {
-            return None;
-        }
-        self.remember(ticket, text);
-        Some(text.to_owned())
+        let (_, copy) = read_reply(root?, ticket)?;
+        let text = copy.filter(|t| !t.is_empty())?;
+        self.remember(ticket, &text);
+        Some(text)
     }
     fn insert(&mut self, key: Key, tile: Tile) {
         self.total += tile.bytes;
-        self.tiles.insert(key, tile);
+        if let Some(old) = self.tiles.insert(key, tile) {
+            self.total -= old.bytes;
+        }
         while self.tiles.len() > 1 && (self.total > BUDGET || self.tiles.len() > 384) {
             if let Some((_, t)) = self.tiles.pop_front() {
                 self.total -= t.bytes
@@ -231,41 +284,71 @@ impl Cache {
         self.preview_count += 1;
         Some(self.tiles.get_refresh(&key)?.canvas.clone())
     }
+    pub fn end_replies(&mut self) {
+        if self.loader.take().is_some() {
+            let expired: Vec<_> = self
+                .tiles
+                .keys()
+                .filter(|k| matches!(k, Key::Reply(..)))
+                .copied()
+                .collect();
+            for key in expired {
+                if let Some(old) = self.tiles.remove(&key) {
+                    self.total -= old.bytes;
+                }
+            }
+        }
+        self.sources.clear();
+        self.reply_count = 0;
+    }
+    fn receive(&mut self, scale: f32) {
+        // Limit GUI-only shape construction. Coalesce wakes, but never lose
+        // the remainder of a batch when a frame consumes its draw allowance.
+        for _ in 0..3 {
+            let Some(loader) = self.loader.as_mut() else {
+                return;
+            };
+            let Ok((ticket, reply)) = loader.rx.try_recv() else {
+                return;
+            };
+            loader.pending.remove(&ticket);
+            if let Some((page, source)) = reply {
+                if let Some(text) = source {
+                    self.remember(ticket, &text)
+                } else {
+                    self.sources.remove(&ticket);
+                }
+                self.insert(Key::Reply(ticket, scale.to_bits()), canvas(page, scale));
+            } else {
+                loader.failed.insert(ticket, std::time::Instant::now());
+                if loader.failed.len() > 256 {
+                    loader.failed.pop_front();
+                }
+            }
+        }
+        if let Some(loader) = &self.loader {
+            (loader.wake)()
+        }
+    }
     pub fn replies(&mut self, core: &Core, scale: f32, mut panel: El) -> El {
         self.reply_count = 0;
         if !core.presentation.capture_keys {
-            self.sources.clear();
+            self.end_replies();
             return panel;
         }
         let Some(root) = &core.formulas.media_dir else {
             return panel;
         };
-        let mut misses = 0;
+        self.receive(scale);
         for reg in regions(core) {
             let key = Key::Reply(reg.ticket, scale.to_bits());
             if !self.tiles.contains_key(&key) {
-                if misses >= 64 {
-                    continue;
+                if let Some(wake) = core.formulas.on_ready.as_ref() {
+                    self.loader
+                        .get_or_insert_with(|| Loader::new(root.path().into(), wake.clone()))
+                        .request(reg.ticket);
                 }
-                misses += 1;
-                let Ok(name) = ticket_name(&format!("{:06x}", reg.ticket)) else {
-                    continue;
-                };
-                let Ok((w, h, data)) = lumen_media::media::read_vector(root.path(), &name) else {
-                    continue;
-                };
-                let Ok((scene, source)) = Page::decode_reply(&data) else {
-                    continue;
-                };
-                if (scene.width, scene.height) != (w, h) {
-                    continue;
-                }
-                if let Some(text) = source {
-                    self.remember(reg.ticket, text);
-                } else {
-                    self.sources.remove(&reg.ticket);
-                }
-                self.insert(key, canvas(scene, scale));
+                continue;
             }
             let Some(t) = self.tiles.get_refresh(&key) else {
                 continue;
@@ -293,6 +376,32 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_bad_reply_does_not_spin_or_retain_a_worker_after_exit() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut loader = Loader::new(
+            std::env::temp_dir(),
+            std::sync::Arc::new(move || {
+                let _ = tx.send(());
+            }),
+        );
+        for _ in 0..100 {
+            loader.request(0);
+        }
+        assert_eq!(loader.pending.len(), 1);
+        rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        let mut cache = Cache {
+            loader: Some(loader),
+            ..Cache::default()
+        };
+        cache.receive(1.);
+        let loader = cache.loader.as_mut().unwrap();
+        loader.request(0);
+        assert!(loader.pending.is_empty());
+        cache.end_replies();
+        assert!(cache.loader.is_none());
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(2)).is_err());
+    }
     #[test]
     fn reply_index_survives_tile_eviction_but_not_session_exit() {
         let mut cache = Cache::default();

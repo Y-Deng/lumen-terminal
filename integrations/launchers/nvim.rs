@@ -3,6 +3,13 @@ use std::{
     path::Path,
     process::{Command, ExitCode},
 };
+fn editor_state() -> Result<std::path::PathBuf, String> {
+    if let Some(p) = std::env::var_os("LUMEN_NVIM_STATE").filter(|p| !p.is_empty()) {
+        return Ok(std::path::PathBuf::from(p));
+    }
+    Ok(lumen_platform::paths::state_home()?.join("nvim-0.6"))
+}
+
 fn copy_profile(source: &Path, dest: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dest)?;
     for entry in std::fs::read_dir(source)? {
@@ -89,6 +96,18 @@ fn command(root: &Path, state: &Path) -> Result<Command, String> {
         root.join("integrations/nvim/bootstrap.lua"),
     );
     cmd.env("LUMEN_HOME", root);
+    cmd.env_remove("LUMEN_NAV_TOKEN");
+    if let Some(media) = std::env::var_os("LUMEN_MEDIA_DIR") {
+        let file = Path::new(&media).join(".navigation");
+        if file
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == 32)
+        {
+            if let Ok(token) = std::fs::read_to_string(file) {
+                cmd.env("LUMEN_NAV_TOKEN", token);
+            }
+        }
+    }
     cmd.env("TERM_PROGRAM", "LumenIced");
     let mut paths = vec![root.join("nvim/bin")];
     if let Some(path) = std::env::var_os("PATH") {
@@ -114,7 +133,7 @@ fn main() -> ExitCode {
             .parent()
             .and_then(Path::parent)
             .ok_or("Launcher must be in package/bin")?;
-        let state = lumen_platform::paths::editor_state()?;
+        let state = editor_state()?;
         let mut cmd = command(root, &state)?;
         cmd.args(std::env::args_os().skip(1));
         #[cfg(unix)]

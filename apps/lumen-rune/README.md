@@ -1,8 +1,8 @@
 # Lumen Rune
 
-## Windows x64 · 0.1.0-alpha.16
+## Windows x64 · 0.1.0-alpha.17
 
-运行 Windows 安装程序，选择要使用的组件。可在开始菜单中启动 Lumen Rune。选择 Neovim 后，命令行输入 `nvim "$env:LUMEN_HOME\sample.md"` 即可试用公式和表格预览。完整使用流程见[项目首页](../../README.md)。
+运行 Windows 安装程序，选择要使用的组件。可在开始菜单中启动 Lumen Rune。核心环境已含 Neovim 和 LazyVim。命令行输入 `nvim "$env:LUMEN_HOME\sample.md"` 即可试用公式和表格预览。完整使用流程见[项目首页](../../README.md)。
 
 - 按 `Ctrl+P` 进入窗格模式，`Ctrl+T` 进入标签模式，`X` 请求关闭对应窗格或标签。按 `Ctrl+G` 开关快捷键透传。[完整键位表](../../README.md#zellij-风格的窗格和标签操作)
 - 用 `Ctrl+H` 后接方向键，可以交换平铺窗格或移动浮窗。`Ctrl+N` 后接方向键或加减键可调整大小。两种模式都支持连按，`Esc` 或 `Enter` 返回。Neovim、Lcode 等全屏程序中使用 `Ctrl+Shift+P/H/N` 进入对应模式。
@@ -126,7 +126,7 @@ rustup toolchain install 1.99.1 --profile minimal
 npm run setup:windows
 ~~~
 
-输出文件为 dist/Lumen-Setup-0.1.0-alpha.16-windows-x64.exe 和对应 SHA-256 文件。构建脚本拒绝覆盖已有安装程序。如需更换输出路径，可传入新的目录。
+输出文件为 dist/Lumen-Setup-0.1.0-alpha.17-windows-x64.exe 和对应 SHA-256 文件。构建脚本拒绝覆盖已有安装程序。如需更换输出路径，可传入新的目录。
 
 ~~~powershell
 npm run setup:windows -- --output D:\delivery --cache D:\lumen-cache
@@ -135,7 +135,7 @@ npm run setup:windows -- --output D:\delivery --cache D:\lumen-cache
 - 首次联网获取 Rune 固定提交、Rust 锁文件依赖、Neovim、ConPTY、Yazi、34 个插件，以及 OpenCode 源码、Bun、pnpm、Inno Setup 编译器和语言文件。文件固定值位于 platforms/windows 的输入清单、integrations/nvim/plugins.lock.json 和 integrations/opencode/build/pnpm-lock.yaml。安装时无需下载这些资源。
 - Lcode 在临时上游源码树中打补丁，使用冻结的 pnpm 锁和源文件映射，禁用安装脚本及工作区符号链接。脚本生成依赖声明和构建记录，不从个人 Neovim 或系统 OpenCode 复制内容。
 - 默认下载缓存为 runtime/windows/downloads。再次构建可加 --offline，需保留该缓存及 pnpm 存储、Rune 检出、Rust 工具链和 Cargo 缓存。校验不符时停止，检查报错指向的缓存文件后再重试。
-- 安装器支持 full、minimal、custom。重装前退出 Lumen。用户设置与插件状态在程序目录外。安装目录中的应用文件由安装器管理，不要将个人文档或配置放在其中。组件选择不会修改系统 PATH。四个命令入口在支持硬链接的磁盘上共享一份辅助程序，工作进程依然独立。
+- 安装器支持 full、minimal、custom。三种模式均包含 Neovim 与 LazyVim，Yazi 和 Lcode 可独立选择。按 Ctrl+, 打开[插件管理](../../README.md#插件)。重装前退出 Lumen。用户设置与插件状态在程序目录外。安装目录中的应用文件由安装器管理，不要将个人文档或配置放在其中。组件选择不会修改系统 PATH。四个命令入口在支持硬链接的磁盘上共享一份辅助程序，工作进程依然独立。
 - manifest.json 记录完整发行文件。components.json 按组件记录安装文件和大小。最小版缺少未选项符合预期。命令行诊断只检查选中组件的大小及存在性。
 - Windows 系统 PDF 引擎在本地渲染，TikZ 需额外的 pdflatex，使用模型需 OpenCode 凭据。没有捆绑系统 TeX 环境或用户凭据。
 
@@ -143,11 +143,14 @@ npm run setup:windows -- --output D:\delivery --cache D:\lumen-cache
 
 ~~~powershell
 node --test platforms/windows/components.test.mjs
-$setup = (Resolve-Path 'dist/Lumen-Setup-0.1.0-alpha.16-windows-x64.exe').Path
+$setup = (Resolve-Path 'dist/Lumen-Setup-0.1.0-alpha.17-windows-x64.exe').Path
 $run = Join-Path $PWD ('work/accept-' + [guid]::NewGuid().ToString('N'))
 & ./platforms/windows/test-setup.ps1 -Setup $setup -Results "$run/install"
 $app='apps/lumen-rune'
 $dest="$env:LOCALAPPDATA\Programs\Lumen" # 已完成完整安装的目录
+$python = (Get-Command python.exe).Source
+pwsh -NoProfile -File ./platforms/windows/test-plugins.ps1 -Runtime $dest -Python $python -Results "$run/plugins"
+pwsh -NoProfile -File ./tests/plugin-editor/windows.ps1 -Runtime $dest -Python $python -Results "$run/editor"
 & "$app/test-icon.ps1" -RuneDir $dest -Results "$run/icons"
 & "$app/test-guards.ps1" -RuneDir $dest -Results "$run/guards"
 node "$app/test-focus.mjs" $dest "$run/focus"

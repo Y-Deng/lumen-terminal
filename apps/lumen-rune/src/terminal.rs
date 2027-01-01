@@ -16,8 +16,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub struct PluginLaunch {
+    pub id: String,
+    pub command: String,
+    pub origin: Option<std::path::PathBuf>,
+}
 pub struct Terminal {
     pub id: u64,
+    pub guest: Option<crate::ui::guest::Guest>,
+    guest_wake: Waker,
     session: Option<Session<Batch>>,
     startup: Option<mpsc::Receiver<Result<Session<Batch>, String>>>,
     pending: Vec<u8>,
@@ -32,12 +39,22 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    pub fn new(id: u64, root: &Path, cwd: &Path, wake: Waker, testing: bool) -> Self {
+    pub fn new(
+        id: u64,
+        root: &Path,
+        cwd: &Path,
+        wake: Waker,
+        testing: bool,
+        launch: Option<PluginLaunch>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let ready = Arc::new(AtomicBool::new(false));
         let preview = Arc::new(AtomicBool::new(false));
         let mut core = Core::new(120, 35);
         core.formulas.accept_vectors = true;
+        if let Some(plugin) = launch.as_ref() {
+            core.title = plugin.command.clone();
+        }
         let (root, cwd) = (root.to_owned(), cwd.to_owned());
         let notify = |flag: Arc<AtomicBool>| -> Waker {
             let wake = wake.clone();
@@ -49,13 +66,22 @@ impl Terminal {
         };
         core.formulas.on_ready = Some(notify(preview.clone()));
         let output = notify(ready.clone());
+        let guest_wake = wake.clone();
         // Only ConPTY initialization moves off the GUI thread. All grid changes
         // and queued keystrokes are consumed by the owner of this particular ID.
         std::thread::spawn(move || {
             let mut decoder = Decoder::default();
             let result = Session::spawn_mapped(
                 &root,
-                lumen_platform::DEFAULT_SHELL,
+                match launch.as_ref() {
+                    Some(p) => lumen_plugin_host::activation::pane(
+                        &root,
+                        &p.id,
+                        &p.command,
+                        p.origin.as_deref(),
+                    ),
+                    None => lumen_platform::session::Program::Shell(lumen_platform::DEFAULT_SHELL),
+                },
                 &cwd,
                 (120, 35),
                 testing,
@@ -69,6 +95,8 @@ impl Terminal {
         Self {
             id,
             core,
+            guest: None,
+            guest_wake,
             session: None,
             startup: Some(rx),
             pending: vec![],
@@ -128,6 +156,7 @@ impl Terminal {
         self.startup = None;
         match result {
             Ok(session) => {
+                self.core.navigation_token = Some(session.navigation_token.clone());
                 self.core.formulas.media_dir = Some(session.media_dir.clone());
                 let _ = session.resize(self.core.cols, self.core.rows);
                 self.session = Some(session);
@@ -169,6 +198,10 @@ impl Terminal {
         }
     }
     pub fn paste(&mut self, text: &str) {
+        if let Some(g) = &mut self.guest {
+            g.append(text);
+            return;
+        }
         let clean = text.replace('\x1b', "").replace("\r\n", "\n");
         let message = if self.core.term.mode().contains(TermMode::BRACKETED_PASTE) {
             format!("\x1b[200~{clean}\x1b[201~")
@@ -236,7 +269,27 @@ impl Terminal {
             self.core.graphics.tick(Instant::now());
             tx.wake_after(Duration::from_millis(16));
         }
+        if !self.alt_screen() {
+            self.guest = None;
+        }
+        if let Some(id) = self.core.pending_view.take()
+            && self.alt_screen()
+            && self.guest.is_none()
+            && let Some(dir) = self.media_dir()
+        {
+            self.guest = Some(crate::ui::guest::Guest::open(
+                dir.join(format!("gui-{id}.json")),
+                self.guest_wake.clone(),
+            ));
+            dirty = true;
+        }
+        if let Some(g) = &mut self.guest {
+            dirty |= g.poll(self.guest_wake.clone());
+        }
         if dirty {
+            if !self.core.presentation.capture_keys {
+                self.surface.vectors.end_replies();
+            }
             self.invalidate();
         }
         dirty
@@ -313,6 +366,10 @@ impl Terminal {
         self.forward_key(e)
     }
     pub fn forward_key(&mut self, e: &KeyEvent) -> bool {
+        if let Some(g) = &mut self.guest {
+            g.key(e);
+            return true;
+        }
         if let Some(bytes) = encode(e, *self.core.term.mode()) {
             self.send(bytes);
             true

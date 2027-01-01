@@ -33,6 +33,8 @@ pub struct Core {
     pub rows: u16,
     pub title: String,
     pub presentation: crate::presentation::Presentation,
+    pub navigation_token: Option<String>,
+    pub pending_view: Option<String>,
     editor_navigation: Option<EditorNavigation>,
     synchronized: Vec<Token>,
     synchronized_bytes: usize,
@@ -63,6 +65,8 @@ impl Core {
             rows,
             title: String::new(),
             presentation: crate::presentation::Presentation::default(),
+            navigation_token: None,
+            pending_view: None,
             editor_navigation: None,
             synchronized: vec![],
             synchronized_bytes: 0,
@@ -182,7 +186,17 @@ impl Core {
                         continue;
                     }
                     if self.term.mode().contains(TermMode::ALT_SCREEN) {
-                        if let Some(event) = EditorNavigation::parse(&v) {
+                        if let Some(id) = self
+                            .navigation_token
+                            .as_deref()
+                            .and_then(|t| lumen_protocol::view_session(&v, t))
+                        {
+                            self.pending_view = Some(id);
+                        } else if let Some(event) = self
+                            .navigation_token
+                            .as_deref()
+                            .and_then(|t| EditorNavigation::authorized(&v, t))
+                        {
                             self.editor_navigation = Some(event);
                         } else {
                             self.formulas.receive(&v, self.cols, self.rows);
@@ -235,6 +249,7 @@ impl Core {
                             }
                         }
                         self.editor_navigation = None;
+                        self.pending_view = None;
                         self.formulas.close_session();
                     }
                 }
@@ -360,6 +375,26 @@ pub fn palette(i: usize) -> Rgb {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn navigation_requires_pane_credential_even_when_fragmented() {
+        let mut core = super::Core::new(80, 24);
+        core.feed(b"\x1b[?1049h");
+        core.feed(b"\x1b]777;lumen;{\"control\":\"editor-navigation\",\"event\":\"return\"}\x07");
+        assert!(core.take_editor_navigation().is_none());
+        core.navigation_token = Some("local-secret".into());
+        for token in ["", "remote", "local-secret"] {
+            let packet=format!("\x1b]777;lumen;{{\"control\":\"editor-navigation\",\"event\":\"return\",\"navToken\":\"{token}\"}}\x07");
+            for n in 1..=packet.len() {
+                for chunk in packet.as_bytes().chunks(n) {
+                    core.feed(chunk);
+                }
+                assert_eq!(
+                    core.take_editor_navigation().is_some(),
+                    token == "local-secret"
+                );
+            }
+        }
+    }
     use super::*;
     #[test]
     fn chunked_private_modes_save_history_only_for_screen_swap() {
